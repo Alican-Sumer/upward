@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "workout",
-    "slug": "workout",
+    "name": "Upward",
+    "slug": "upward",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -20,6 +20,10 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-font",
+      "expo-splash-screen"
+    ]
   }
 }
