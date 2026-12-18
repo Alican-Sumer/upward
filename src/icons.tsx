@@ -22,14 +22,6 @@ function StrokeIcon({ color, width, height, viewBox, strokeWidth, children }: St
   );
 }
 
-export function Moon({ color }: { color: string }) {
-  return (
-    <Svg width={22.5} height={34} viewBox="990 110 203 308">
-      <Path fill={color} d="M1192 118A153 153 0 1 0 1192 410A155 155 0 0 1 1192 118Z" />
-    </Svg>
-  );
-}
-
 export function ArrowRightIcon({ color }: IconProps) {
   return (
     <StrokeIcon color={color} width={13} height={12} viewBox="0 0 13 12" strokeWidth={1.4}>
@@ -73,13 +65,11 @@ export function ClipboardIcon({ color }: IconProps) {
 
 // Tab bar icons share a 22pt box and a 1.75pt rounded stroke.
 
-export function GlobeIcon({ color }: IconProps) {
+export function CompassIcon({ color }: IconProps) {
   return (
-    <StrokeIcon color={color} width={22} height={22} viewBox="62 796 264 264" strokeWidth={21}>
-      <Circle cx={194} cy={928} r={120} />
-      <Path d="M134 826V842C134 865 150 880 172 880C190 880 196 892 196 906C196 918 205 928 218 928C231 928 240 918 240 906C240 890 250 880 266 880H302" />
-      <Path d="M76 916H108C124 916 134 926 134 942C134 962 146 974 160 976C174 978 182 988 182 1004V1046" />
-      <Path d="M230 1042V990C230 972 240 964 256 964H306" />
+    <StrokeIcon color={color} width={22} height={22} viewBox="0 0 22 22" strokeWidth={1.75}>
+      <Circle cx={11} cy={11} r={10} />
+      <Path d="M15.1 6.9L12.6 12.6L6.9 15.1L9.4 9.4Z" />
     </StrokeIcon>
   );
 }
@@ -94,11 +84,12 @@ export function DumbbellIcon({ color }: IconProps) {
   );
 }
 
-export function ProfileIcon({ color }: IconProps) {
+export function TrophyIcon({ color }: IconProps) {
   return (
     <StrokeIcon color={color} width={22} height={22} viewBox="0 0 22 22" strokeWidth={1.75}>
-      <Circle cx={11} cy={5.4} r={4.4} />
-      <Path d="M11 12.9C6.2 12.9 2.7 15 2.7 17.9C2.7 20.4 5.6 21.1 11 21.1C16.4 21.1 19.3 20.4 19.3 17.9C19.3 15 15.8 12.9 11 12.9Z" />
+      <Path d="M6 1.9H16V8.4C16 11.4 13.8 13.6 11 13.6C8.2 13.6 6 11.4 6 8.4Z" />
+      <Path d="M6 4.2H3.5C2.5 4.2 1.8 5 1.95 6C2.3 8.3 3.8 9.8 6.3 10.1M16 4.2H18.5C19.5 4.2 20.2 5 20.05 6C19.7 8.3 18.2 9.8 15.7 10.1" />
+      <Path d="M11 13.6V17M8 17H14A1.4 1.4 0 0 1 15.4 18.4V20.6H6.6V18.4A1.4 1.4 0 0 1 8 17Z" />
     </StrokeIcon>
   );
 }

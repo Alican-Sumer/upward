@@ -17,8 +17,6 @@ export const colors = {
   primaryPressed: '#2F7DE6',
   primaryRim: '#7FE3FF',
   onPrimary: '#FFFFFF',
-
-  avatar: '#F5BC93',
 };
 
 export const fonts = {

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -33,12 +34,11 @@ export function HomeScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Your profile"
-            hitSlop={8}
-            style={({ pressed }) => [styles.avatar, pressed && styles.dimmed]}
+            hitSlop={4}
+            style={({ pressed }) => pressed && styles.dimmed}
           >
-            <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
-              A
-            </Text>
+            {/* 5s of the idle wind loop, then the head turn, repeating. */}
+            <Image source={require('../assets/profile.webp')} style={styles.avatar} />
           </Pressable>
         </View>
 
@@ -119,19 +119,12 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.skyBottom },
   dimmed: { opacity: 0.55 },
 
-  header: { flexDirection: 'row', paddingHorizontal: 21 },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.avatar,
-  },
-  avatarText: { fontFamily: fonts.semiBold, fontSize: 12, color: '#FFFFFF' },
+  header: { flexDirection: 'row', marginTop: 1.5, paddingHorizontal: 16 },
+  // The robot pops out above its circle; the circle itself is 60pt wide.
+  avatar: { width: 80, aspectRatio: 669 / 583 },
 
   title: {
-    marginTop: 70,
+    marginTop: 32.5,
     fontFamily: fonts.display,
     fontSize: 37,
     lineHeight: 47,

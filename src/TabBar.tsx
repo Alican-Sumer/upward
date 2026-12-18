@@ -1,14 +1,14 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { DumbbellIcon, GlobeIcon, ProfileIcon } from './icons';
+import { CompassIcon, DumbbellIcon, TrophyIcon } from './icons';
 import { colors, shadows } from './theme';
 
 const ACTIVE_TAB = 'Workout';
 
 const TABS = [
-  { label: 'Discover', Icon: GlobeIcon },
+  { label: 'Discover', Icon: CompassIcon },
   { label: 'Workout', Icon: DumbbellIcon },
-  { label: 'Profile', Icon: ProfileIcon },
+  { label: 'Rankings', Icon: TrophyIcon },
 ];
 
 export const TAB_BAR_HEIGHT = 62;
