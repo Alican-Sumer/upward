@@ -1,0 +1,329 @@
+import { LinearGradient } from 'expo-linear-gradient';
+import { useMemo } from 'react';
+import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+
+import { HapticPressable } from './HapticPressable';
+import { ChevronRightIcon, ProfileIcon } from './icons';
+import { colors, fonts, shadows } from './theme';
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const PROFILE_ROW = 44;
+const MONTH_ROW = 46;
+const WEEKDAY_ROW = 24;
+const DATE_ROW = 50;
+const TOP_GAP = 10;
+const BOTTOM_GAP = 8;
+const NOTCH_HEIGHT = 14;
+
+/** Height of the closed sheet, including its bottom notch, below the top inset. */
+export const CALENDAR_CLOSED_HEIGHT =
+  TOP_GAP + PROFILE_ROW + 12 + WEEKDAY_ROW + DATE_ROW + BOTTOM_GAP + NOTCH_HEIGHT;
+
+type Day = { date: Date; inMonth: boolean; isToday: boolean };
+
+function buildMonth(today: Date) {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const offset = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const rowCount = Math.ceil((offset + daysInMonth) / 7);
+  const rows: Day[][] = [];
+  for (let r = 0; r < rowCount; r++) {
+    const row: Day[] = [];
+    for (let c = 0; c < 7; c++) {
+      const date = new Date(year, month, 1 - offset + r * 7 + c);
+      row.push({
+        date,
+        inMonth: date.getMonth() === month,
+        isToday: date.toDateString() === today.toDateString(),
+      });
+    }
+    rows.push(row);
+  }
+  return {
+    title: `${MONTHS[month]} ${year}`,
+    rows,
+    todayRow: Math.floor((offset + today.getDate() - 1) / 7),
+    todayColumn: today.getDay(),
+  };
+}
+
+type Props = {
+  topInset: number;
+  /** 0 = this week only, 1 = whole month. */
+  progress: Animated.Value;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+};
+
+export function CalendarHeader({ topInset, progress, expanded, onExpandedChange }: Props) {
+  const month = useMemo(() => buildMonth(new Date()), []);
+  const dragDistance = MONTH_ROW + (month.rows.length - 1) * DATE_ROW;
+
+  const panResponder = useMemo(() => {
+    const drag = { start: 0 };
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderGrant: () =>
+        progress.stopAnimation((value) => {
+          drag.start = value;
+        }),
+      onPanResponderMove: (_, g) =>
+        progress.setValue(Math.min(1, Math.max(0, drag.start + g.dy / dragDistance))),
+      onPanResponderRelease: (_, g) => {
+        let open = drag.start + g.dy / dragDistance > 0.5;
+        if (g.vy > 0.4) open = true;
+        if (g.vy < -0.4) open = false;
+        onExpandedChange(open);
+      },
+      onPanResponderTerminate: () => onExpandedChange(drag.start > 0.5),
+    });
+  }, [progress, dragDistance, onExpandedChange]);
+
+  const monthRowHeight = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, MONTH_ROW],
+    extrapolate: 'clamp',
+  });
+  const gridHeight = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [DATE_ROW, month.rows.length * DATE_ROW],
+    extrapolate: 'clamp',
+  });
+  const gridShift = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-month.todayRow * DATE_ROW, 0],
+    extrapolate: 'clamp',
+  });
+  const fadeIn = progress.interpolate({
+    inputRange: [0.15, 0.85],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+
+  return (
+    <View style={styles.root} {...panResponder.panHandlers}>
+      <View style={styles.sheet}>
+        <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+        <View style={[styles.content, { paddingTop: topInset + TOP_GAP }]}>
+          <View style={styles.profileRow}>
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel="Your profile, level 1"
+              hitSlop={6}
+              style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+            >
+              <ProfileIcon color={colors.onPrimary} size={20} />
+            </HapticPressable>
+            <View style={styles.level}>
+              <Text style={styles.levelText} maxFontSizeMultiplier={1}>
+                Lv.1
+              </Text>
+              <View style={styles.xpTrack}>
+                <View style={styles.xpFill} />
+              </View>
+            </View>
+          </View>
+
+          <Animated.View style={[styles.monthRow, { height: monthRowHeight, opacity: fadeIn }]}>
+            <Text style={styles.monthTitle} maxFontSizeMultiplier={1}>
+              {month.title}
+            </Text>
+            <HapticPressable
+              accessibilityRole="button"
+              hitSlop={8}
+              style={({ pressed }) => [styles.scheduleLink, pressed && styles.pressed]}
+            >
+              <Text style={styles.scheduleText} maxFontSizeMultiplier={1}>
+                View Schedule
+              </Text>
+              <ChevronRightIcon color={colors.onPrimaryMuted} />
+            </HapticPressable>
+          </Animated.View>
+
+          <View style={styles.weekdays}>
+            {WEEKDAYS.map((day, column) => (
+              <Text
+                key={day}
+                maxFontSizeMultiplier={1}
+                style={[styles.weekday, column === month.todayColumn && styles.weekdayToday]}
+              >
+                {day}
+              </Text>
+            ))}
+          </View>
+
+          <Animated.View style={[styles.grid, { height: gridHeight }]}>
+            <Animated.View style={{ transform: [{ translateY: gridShift }] }}>
+              {month.rows.map((row, index) => (
+                <Animated.View
+                  key={row[0].date.toISOString()}
+                  style={[styles.dateRow, index !== month.todayRow && { opacity: fadeIn }]}
+                >
+                  {row.map(({ date, inMonth, isToday }) => (
+                    <View
+                      key={date.toISOString()}
+                      style={styles.dateCell}
+                      accessibilityLabel={date.toDateString()}
+                    >
+                      <View style={[styles.dateBadge, isToday && styles.dateBadgeToday]}>
+                        <Text
+                          maxFontSizeMultiplier={1}
+                          style={[
+                            styles.date,
+                            !inMonth && styles.dateOutside,
+                            isToday && styles.dateToday,
+                          ]}
+                        >
+                          {date.getDate()}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </Animated.View>
+              ))}
+            </Animated.View>
+          </Animated.View>
+        </View>
+      </View>
+
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? 'Show this week only' : 'Show the whole month'}
+        hitSlop={{ top: 10, bottom: 14, left: 24, right: 24 }}
+        onPress={() => onExpandedChange(!expanded)}
+        style={styles.notch}
+      >
+        <Svg width={92} height={NOTCH_HEIGHT} viewBox={`0 0 92 ${NOTCH_HEIGHT}`}>
+          <Path
+            d={`M0 0H92C78 0 74 ${NOTCH_HEIGHT} 62 ${NOTCH_HEIGHT}H30C18 ${NOTCH_HEIGHT} 14 0 0 0Z`}
+            fill={colors.brandGradient[2]}
+          />
+        </Svg>
+        <View style={styles.grabber} />
+      </HapticPressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { position: 'absolute', top: 0, left: 0, right: 0 },
+  sheet: {
+    overflow: 'hidden',
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
+    borderCurve: 'continuous',
+    boxShadow: shadows.brand,
+  },
+  content: { paddingHorizontal: 16, paddingBottom: BOTTOM_GAP },
+  pressed: { opacity: 0.6 },
+
+  profileRow: {
+    height: PROFILE_ROW,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 4,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.65)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  level: { gap: 6 },
+  levelText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 15,
+    letterSpacing: 0.2,
+    color: colors.onPrimary,
+  },
+  xpTrack: {
+    width: 132,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  xpFill: {
+    width: '9%',
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: colors.onPrimary,
+    boxShadow: '0 0 8px rgba(255, 255, 255, 0.9)',
+  },
+
+  monthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    overflow: 'hidden',
+    paddingHorizontal: 4,
+  },
+  monthTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 20,
+    letterSpacing: -0.3,
+    color: colors.onPrimary,
+  },
+  scheduleLink: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  scheduleText: { fontFamily: fonts.medium, fontSize: 14, color: colors.onPrimaryMuted },
+
+  weekdays: { height: WEEKDAY_ROW, flexDirection: 'row', alignItems: 'center' },
+  weekday: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    color: colors.onPrimaryMuted,
+  },
+  weekdayToday: { fontFamily: fonts.semiBold, color: colors.onPrimary },
+
+  grid: { overflow: 'hidden' },
+  dateRow: { height: DATE_ROW, flexDirection: 'row' },
+  dateCell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  dateBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateBadgeToday: {
+    backgroundColor: colors.onPrimary,
+    boxShadow: '0 0 14px rgba(255, 255, 255, 0.55)',
+  },
+  date: { fontFamily: fonts.semiBold, fontSize: 18, color: colors.onPrimary },
+  dateOutside: { color: 'rgba(255, 255, 255, 0.4)' },
+  dateToday: { color: colors.brandDeep },
+
+  notch: { alignSelf: 'center', marginTop: -1, alignItems: 'center' },
+  grabber: {
+    position: 'absolute',
+    top: 2,
+    width: 30,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.75)',
+  },
+});

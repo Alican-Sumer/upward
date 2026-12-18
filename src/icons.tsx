@@ -30,7 +30,11 @@ export function ArrowRightIcon({ color }: IconProps) {
   );
 }
 
-export function SearchIcon({ color, size = 16, strokeWidth = 2 }: IconProps & { strokeWidth?: number }) {
+export function SearchIcon({
+  color,
+  size = 16,
+  strokeWidth = 2,
+}: IconProps & { strokeWidth?: number }) {
   return (
     <StrokeIcon
       color={color}
@@ -49,6 +53,41 @@ export function PlusIcon({ color }: IconProps) {
   return (
     <StrokeIcon color={color} width={16} height={16} viewBox="0 0 16 16" strokeWidth={2.2}>
       <Path d="M8 1.6V14.4M1.6 8H14.4" />
+    </StrokeIcon>
+  );
+}
+
+export function ChevronRightIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={8} height={13} viewBox="0 0 8 13" strokeWidth={1.6}>
+      <Path d="M1.5 1.5L6.5 6.5L1.5 11.5" />
+    </StrokeIcon>
+  );
+}
+
+export function PlayIcon({ color, size = 18 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 18 18">
+      <Path
+        fill={color}
+        d="M4.6 2.6C4.6 1.6 5.7 1 6.5 1.6L15.3 7.6C16 8.1 16 9.9 15.3 10.4L6.5 16.4C5.7 17 4.6 16.4 4.6 15.4Z"
+      />
+    </Svg>
+  );
+}
+
+export function BoltIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={20} height={20} viewBox="1193 796 264 264" strokeWidth={22}>
+      <Path d="M1336 810L1220 933Q1208 952 1230 952H1310Q1326 952 1322 967L1299 1039Q1300 1056 1314 1046L1430 923Q1442 904 1420 904H1340Q1324 904 1328 889L1351 817Q1350 800 1336 810Z" />
+    </StrokeIcon>
+  );
+}
+
+export function CloseIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={16} height={16} viewBox="0 0 16 16" strokeWidth={1.9}>
+      <Path d="M2.5 2.5L13.5 13.5M13.5 2.5L2.5 13.5" />
     </StrokeIcon>
   );
 }
@@ -80,6 +119,21 @@ export function DumbbellIcon({ color }: IconProps) {
       <Rect x={3.9} y={3.4} width={4.1} height={15.2} rx={1.8} />
       <Rect x={14} y={3.4} width={4.1} height={15.2} rx={1.8} />
       <Path d="M8 11H14M0.9 8.2V13.8M21.1 8.2V13.8" />
+    </StrokeIcon>
+  );
+}
+
+export function ProfileIcon({ color, size = 22 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 22 22"
+      strokeWidth={(1.75 * 22) / size}
+    >
+      <Circle cx={11} cy={5.4} r={4.4} />
+      <Path d="M11 12.9C6.2 12.9 2.7 15 2.7 17.9C2.7 20.4 5.6 21.1 11 21.1C16.4 21.1 19.3 20.4 19.3 17.9C19.3 15 15.8 12.9 11 12.9Z" />
     </StrokeIcon>
   );
 }

@@ -1,130 +1,147 @@
-import { Image } from 'expo-image';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { type ComponentRef, useCallback, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ArrowRightIcon, ClipboardIcon, PlusIcon, SearchIcon } from './icons';
-import { SkyBackground } from './SkyBackground';
-import { TAB_BAR_HEIGHT, TabBar } from './TabBar';
+import { CALENDAR_CLOSED_HEIGHT, CalendarHeader } from './CalendarHeader';
+import { HapticPressable } from './HapticPressable';
+import { ArrowRightIcon, PlayIcon } from './icons';
+import { TAB_BAR_HEIGHT, tabBarBottomOffset } from './TabBar';
 import { colors, fonts, shadows } from './theme';
 
 // The layout is tightly sized, so limit how far system font scaling can stretch it.
 const MAX_FONT_SCALE = 1.15;
 
-export function HomeScreen() {
+export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const compact = width < 385;
-  const tabBarBottom = Math.max(insets.bottom - 12, 12);
+  const tabBarBottom = tabBarBottomOffset(insets.bottom);
+
+  const blurTarget = useRef<ComponentRef<typeof View>>(null);
+  const [calendarProgress] = useState(() => new Animated.Value(0));
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const setCalendarExpanded = useCallback(
+    (open: boolean) => {
+      // Opening: catch taps on the blur right away. Closing: wait until the sheet has
+      // settled, so no re-render lands mid-animation.
+      if (open) setCalendarOpen(true);
+      calendarProgress.stopAnimation((from) => {
+        const target = open ? 1 : 0;
+        Animated.timing(calendarProgress, {
+          toValue: target,
+          duration: 180 + 200 * Math.abs(target - from),
+          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          useNativeDriver: false,
+        }).start(({ finished }) => {
+          if (finished && !open) setCalendarOpen(false);
+        });
+      });
+    },
+    [calendarProgress],
+  );
 
   return (
     <View style={styles.screen}>
-      <SkyBackground topInset={insets.top} />
-
-      <ScrollView
-        alwaysBounceVertical={false}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingTop: insets.top + 15,
-          paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 16,
-        }}
-      >
-        <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Your profile"
-            hitSlop={4}
-            style={({ pressed }) => pressed && styles.dimmed}
-          >
-            {/* 5s of the idle wind loop, then the head turn, repeating. */}
-            <Image source={require('../assets/profile.webp')} style={styles.avatar} />
-          </Pressable>
-        </View>
-
-        <Text
-          accessibilityRole="header"
-          maxFontSizeMultiplier={1}
-          style={[styles.title, compact && styles.titleCompact]}
+      <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+        <ScrollView
+          alwaysBounceVertical={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: 'center',
+            paddingTop: insets.top + CALENDAR_CLOSED_HEIGHT + 16,
+            paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24,
+          }}
         >
-          {'Leave your\nlimits behind.'}
-        </Text>
-
-        <View style={styles.card}>
           <Text
             accessibilityRole="header"
-            style={styles.sectionTitle}
-            maxFontSizeMultiplier={MAX_FONT_SCALE}
+            maxFontSizeMultiplier={1}
+            style={[styles.title, compact && styles.titleCompact]}
           >
-            Routines
+            {'Leave your\nlimits behind.'}
           </Text>
-          <View style={styles.tiles}>
-            <Tile icon={<ClipboardIcon color={colors.text} />} label="New Routine" />
-            <Tile
-              icon={<SearchIcon color={colors.text} size={22} strokeWidth={1.6} />}
-              label="Explore Routines"
-            />
-          </View>
 
-          <Pressable accessibilityRole="button" style={styles.start}>
-            {({ pressed }) => (
-              <LinearGradient
-                colors={[colors.primaryRim, colors.primary, colors.primaryRim]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.startRim}
-              >
-                <View style={[styles.startFill, pressed && styles.startFillPressed]}>
-                  <PlusIcon color={colors.onPrimary} />
-                  <Text style={styles.startText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    Start Empty Workout
-                  </Text>
-                </View>
-              </LinearGradient>
-            )}
-          </Pressable>
-        </View>
+          <HapticPressable
+            accessibilityRole="button"
+            onPress={onStartWorkout}
+            style={({ pressed }) => [styles.start, pressed && styles.startPressed]}
+          >
+            <LinearGradient colors={colors.brandGradient} style={styles.startFill}>
+              <View style={styles.startSheen} />
+              <PlayIcon color={colors.onPrimary} />
+              <Text style={styles.startText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Start Workout
+              </Text>
+            </LinearGradient>
+          </HapticPressable>
 
+          <HapticPressable
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.guide, pressed && styles.guidePressed]}
+          >
+            <Text style={styles.guideText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              How to get started
+            </Text>
+            <ArrowRightIcon color={colors.icon} />
+          </HapticPressable>
+        </ScrollView>
+      </BlurTargetView>
+
+      {/* Blurs the screen behind the open calendar; tapping it closes the calendar. */}
+      <Animated.View
+        pointerEvents={calendarOpen ? 'auto' : 'none'}
+        style={[StyleSheet.absoluteFill, { opacity: calendarProgress }]}
+      >
         <Pressable
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.guide, pressed && styles.guidePressed]}
+          accessibilityLabel="Close calendar"
+          style={StyleSheet.absoluteFill}
+          onPress={() => setCalendarExpanded(false)}
         >
-          <Text style={styles.guideText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            How to get started
-          </Text>
-          <ArrowRightIcon color={colors.icon} />
+          <BlurView
+            blurTarget={blurTarget}
+            blurMethod="dimezisBlurView"
+            intensity={28}
+            tint="light"
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.scrim} />
         </Pressable>
-      </ScrollView>
+      </Animated.View>
 
-      <TabBar bottom={tabBarBottom} />
+      <CalendarHeader
+        topInset={insets.top}
+        progress={calendarProgress}
+        expanded={calendarOpen}
+        onExpandedChange={setCalendarExpanded}
+      />
     </View>
   );
 }
 
-function Tile({ icon, label }: { icon: ReactNode; label: string }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}
-    >
-      {icon}
-      <Text style={styles.tileText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.skyBottom },
-  dimmed: { opacity: 0.55 },
+  screen: { flex: 1, backgroundColor: colors.background },
 
-  header: { flexDirection: 'row', marginTop: 1.5, paddingHorizontal: 16 },
-  // The robot pops out above its circle; the circle itself is 60pt wide.
-  avatar: { width: 80, aspectRatio: 669 / 583 },
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(8, 28, 72, 0.14)',
+  },
 
   title: {
-    marginTop: 32.5,
     fontFamily: fonts.display,
     fontSize: 37,
     lineHeight: 47,
@@ -134,67 +151,47 @@ const styles = StyleSheet.create({
   },
   titleCompact: { fontSize: 33, lineHeight: 42, letterSpacing: -1.4 },
 
-  card: {
+  start: {
     alignSelf: 'center',
     width: '94.6%',
     maxWidth: 480,
-    marginTop: 18.5,
-    padding: 8,
-    borderRadius: 32,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-    boxShadow: shadows.card,
+    marginTop: 26,
+    borderRadius: 30,
+    boxShadow: shadows.brand,
   },
-  start: { marginTop: 8 },
-  startRim: { height: 52, padding: 1, borderRadius: 26 },
+  startPressed: { transform: [{ scale: 0.98 }] },
   startFill: {
-    flex: 1,
+    height: 60,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 11,
-    borderRadius: 25,
-    backgroundColor: colors.primary,
+    gap: 10,
+    overflow: 'hidden',
+    borderRadius: 30,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
   },
-  startFillPressed: { backgroundColor: colors.primaryPressed },
-  startText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
-
-  sectionTitle: {
-    marginTop: 12,
-    marginBottom: 12,
-    marginLeft: 14,
+  // A soft highlight across the top half gives the button a polished, glassy edge.
+  startSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '50%',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  startText: {
     fontFamily: fonts.semiBold,
     fontSize: 17,
-    letterSpacing: -0.3,
-    color: colors.text,
-  },
-  tiles: { flexDirection: 'row', gap: 8 },
-  tile: {
-    flex: 1,
-    minHeight: 96,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 11,
-    paddingHorizontal: 6,
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    backgroundColor: colors.tile,
-  },
-  tilePressed: { backgroundColor: colors.tilePressed },
-  tileText: {
-    fontFamily: fonts.medium,
-    fontSize: 15,
     letterSpacing: -0.2,
-    textAlign: 'center',
-    color: colors.text,
+    color: colors.onPrimary,
   },
 
   guide: {
     alignSelf: 'center',
     height: 40,
-    marginTop: 10,
+    marginTop: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

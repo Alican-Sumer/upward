@@ -1,37 +1,50 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
+import { HapticPressable } from './HapticPressable';
 import { CompassIcon, DumbbellIcon, TrophyIcon } from './icons';
 import { colors, shadows } from './theme';
 
-const ACTIVE_TAB = 'Workout';
+export type TabName = 'Discover' | 'Workout' | 'Rankings';
 
 const TABS = [
   { label: 'Discover', Icon: CompassIcon },
   { label: 'Workout', Icon: DumbbellIcon },
   { label: 'Rankings', Icon: TrophyIcon },
-];
+] as const;
 
 export const TAB_BAR_HEIGHT = 62;
 
-export function TabBar({ bottom }: { bottom: number }) {
+/** Distance from the bottom of the screen to the floating tab bar. */
+export function tabBarBottomOffset(bottomInset: number) {
+  return Math.max(bottomInset - 12, 12);
+}
+
+type Props = {
+  bottom: number;
+  active: TabName;
+  onChange: (tab: TabName) => void;
+};
+
+export function TabBar({ bottom, active, onChange }: Props) {
   return (
     <View style={[styles.bar, { bottom }]} accessibilityRole="tablist">
       {TABS.map(({ label, Icon }) => {
-        const active = label === ACTIVE_TAB;
+        const selected = label === active;
         return (
-          <Pressable
+          <HapticPressable
             key={label}
             accessibilityRole="tab"
             accessibilityLabel={label}
-            accessibilityState={{ selected: active }}
+            accessibilityState={{ selected }}
+            onPress={() => onChange(label)}
             style={({ pressed }) => [
               styles.tab,
-              active && styles.tabActive,
-              pressed && !active && styles.tabPressed,
+              selected && styles.tabActive,
+              pressed && !selected && styles.tabPressed,
             ]}
           >
             <Icon color={colors.text} />
-          </Pressable>
+          </HapticPressable>
         );
       })}
     </View>
