@@ -9,8 +9,11 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ActiveWorkoutScreen } from './src/ActiveWorkoutScreen';
+import { CreateRoutineScreen } from './src/CreateRoutineScreen';
 import { HomeScreen } from './src/HomeScreen';
 import { LeaderboardScreen } from './src/LeaderboardScreen';
+import type { Routine } from './src/routines';
 import { StartWorkoutMenu } from './src/StartWorkoutMenu';
 import { TabBar, tabBarBottomOffset, type TabName } from './src/TabBar';
 
@@ -42,6 +45,10 @@ function Tabs() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<TabName>('Workout');
   const [startMenuOpen, setStartMenuOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  // A fresh Create a Routine screen (and fresh animation values) every time it opens.
+  const [createKey, setCreateKey] = useState(0);
+  const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
   return (
@@ -64,8 +71,29 @@ function Tabs() {
       <StartWorkoutMenu
         visible={startMenuOpen}
         onClose={() => setStartMenuOpen(false)}
+        onStartRoutine={(routine) => {
+          setWorkout({ routine, id: Date.now() });
+          setStartMenuOpen(false);
+        }}
+        onCreateRoutine={() => {
+          setStartMenuOpen(false);
+          setCreateKey((key) => key + 1);
+          setCreating(true);
+        }}
         blurTarget={blurTarget}
       />
+      <CreateRoutineScreen
+        key={createKey}
+        visible={creating}
+        onClose={() => setCreating(false)}
+      />
+      {workout && (
+        <ActiveWorkoutScreen
+          key={workout.id}
+          routine={workout.routine}
+          onFinish={() => setWorkout(null)}
+        />
+      )}
     </View>
   );
 }

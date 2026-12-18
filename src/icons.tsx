@@ -92,6 +92,14 @@ export function CloseIcon({ color }: IconProps) {
   );
 }
 
+export function ChevronLeftIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={16} height={16} viewBox="0 0 16 16" strokeWidth={1.9}>
+      <Path d="M10.5 2.5L5 8L10.5 13.5" />
+    </StrokeIcon>
+  );
+}
+
 export function ClipboardIcon({ color }: IconProps) {
   return (
     <StrokeIcon color={color} width={22} height={22} viewBox="0 0 22 22" strokeWidth={1.6}>
@@ -144,6 +152,36 @@ export function TrophyIcon({ color }: IconProps) {
       <Path d="M6 1.9H16V8.4C16 11.4 13.8 13.6 11 13.6C8.2 13.6 6 11.4 6 8.4Z" />
       <Path d="M6 4.2H3.5C2.5 4.2 1.8 5 1.95 6C2.3 8.3 3.8 9.8 6.3 10.1M16 4.2H18.5C19.5 4.2 20.2 5 20.05 6C19.7 8.3 18.2 9.8 15.7 10.1" />
       <Path d="M11 13.6V17M8 17H14A1.4 1.4 0 0 1 15.4 18.4V20.6H6.6V18.4A1.4 1.4 0 0 1 8 17Z" />
+    </StrokeIcon>
+  );
+}
+
+export function CheckIcon({ color, size = 14 }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={size} height={size} viewBox="0 0 16 16" strokeWidth={2.4}>
+      <Path d="M3 8.5L6.5 12L13 4.5" />
+    </StrokeIcon>
+  );
+}
+
+export function MinusIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={14} height={14} viewBox="0 0 16 16" strokeWidth={2.2}>
+      <Path d="M2.5 8H13.5" />
+    </StrokeIcon>
+  );
+}
+
+export function TrashIcon({ color, size = 16 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      strokeWidth={(1.7 * 16) / size}
+    >
+      <Path d="M2.4 4.2H13.6M6.2 4.2V2.6H9.8V4.2M3.8 4.2L4.6 13.4H11.4L12.2 4.2M6.6 7V10.8M9.4 7V10.8" />
     </StrokeIcon>
   );
 }

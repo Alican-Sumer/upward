@@ -320,6 +320,7 @@ const styles = StyleSheet.create({
   emblem: { marginTop: 14 },
   leagueName: {
     marginTop: 10,
+    paddingHorizontal: 6,
     fontFamily: fonts.display,
     fontSize: 32,
     letterSpacing: -1.2,

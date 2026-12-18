@@ -3,8 +3,16 @@ import { useMemo } from 'react';
 import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
+import {
+  FLAME_BADGE_BODY_Y,
+  FLAME_BADGE_HEIGHT,
+  FLAME_BADGE_WIDTH,
+  FlameBadge,
+  FlameIcon,
+} from './Flame';
 import { HapticPressable } from './HapticPressable';
 import { ChevronRightIcon, ProfileIcon } from './icons';
+import { CURRENT_STREAK, isStreakDay } from './streakData';
 import { colors, fonts, shadows } from './theme';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -26,7 +34,9 @@ const MONTHS = [
 const PROFILE_ROW = 44;
 const MONTH_ROW = 46;
 const WEEKDAY_ROW = 24;
-const DATE_ROW = 50;
+const DATE_ROW = 56;
+// Every date sits in a flame-sized box so streak and plain days line up.
+const DATE_CIRCLE = 38;
 const TOP_GAP = 10;
 const BOTTOM_GAP = 8;
 const NOTCH_HEIGHT = 14;
@@ -35,7 +45,7 @@ const NOTCH_HEIGHT = 14;
 export const CALENDAR_CLOSED_HEIGHT =
   TOP_GAP + PROFILE_ROW + 12 + WEEKDAY_ROW + DATE_ROW + BOTTOM_GAP + NOTCH_HEIGHT;
 
-type Day = { date: Date; inMonth: boolean; isToday: boolean };
+type Day = { date: Date; inMonth: boolean; isToday: boolean; isStreak: boolean };
 
 function buildMonth(today: Date) {
   const year = today.getFullYear();
@@ -52,6 +62,7 @@ function buildMonth(today: Date) {
         date,
         inMonth: date.getMonth() === month,
         isToday: date.toDateString() === today.toDateString(),
+        isStreak: isStreakDay(date, today),
       });
     }
     rows.push(row);
@@ -123,22 +134,36 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
         <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
         <View style={[styles.content, { paddingTop: topInset + TOP_GAP }]}>
           <View style={styles.profileRow}>
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel="Your profile, level 1"
-              hitSlop={6}
-              style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
-            >
-              <ProfileIcon color={colors.onPrimary} size={20} />
-            </HapticPressable>
-            <View style={styles.level}>
-              <Text style={styles.levelText} maxFontSizeMultiplier={1}>
-                Lv.1
-              </Text>
-              <View style={styles.xpTrack}>
-                <View style={styles.xpFill} />
+            <View style={styles.profile}>
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Your profile, level 1"
+                hitSlop={6}
+                style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+              >
+                <ProfileIcon color={colors.onPrimary} size={20} />
+              </HapticPressable>
+              <View style={styles.level}>
+                <Text style={styles.levelText} maxFontSizeMultiplier={1}>
+                  Lv.1
+                </Text>
+                <View style={styles.xpTrack}>
+                  <View style={styles.xpFill} />
+                </View>
               </View>
             </View>
+
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel={`${CURRENT_STREAK} day streak`}
+              hitSlop={6}
+              style={({ pressed }) => [styles.streak, pressed && styles.pressed]}
+            >
+              <FlameIcon size={15} />
+              <Text style={styles.streakText} maxFontSizeMultiplier={1}>
+                {CURRENT_STREAK}
+              </Text>
+            </HapticPressable>
           </View>
 
           <Animated.View style={[styles.monthRow, { height: monthRowHeight, opacity: fadeIn }]}>
@@ -176,13 +201,18 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
                   key={row[0].date.toISOString()}
                   style={[styles.dateRow, index !== month.todayRow && { opacity: fadeIn }]}
                 >
-                  {row.map(({ date, inMonth, isToday }) => (
+                  {row.map(({ date, inMonth, isToday, isStreak }, column) => (
                     <View
                       key={date.toISOString()}
                       style={styles.dateCell}
-                      accessibilityLabel={date.toDateString()}
+                      accessibilityLabel={`${date.toDateString()}${isStreak ? ', streak day' : ''}`}
                     >
-                      <View style={[styles.dateBadge, isToday && styles.dateBadgeToday]}>
+                      <View style={styles.dateBox}>
+                        {isStreak ? (
+                          <FlameBadge filled={isToday} delay={column * 140} />
+                        ) : (
+                          isToday && <View style={styles.todayCircle} />
+                        )}
                         <Text
                           maxFontSizeMultiplier={1}
                           style={[
@@ -239,9 +269,23 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'space-between',
     paddingHorizontal: 4,
   },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  streak: {
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 12,
+    paddingRight: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  streakText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
   avatar: {
     width: 40,
     height: 40,
@@ -302,18 +346,30 @@ const styles = StyleSheet.create({
   grid: { overflow: 'hidden' },
   dateRow: { height: DATE_ROW, flexDirection: 'row' },
   dateCell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  dateBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dateBadgeToday: {
+  dateBox: { width: FLAME_BADGE_WIDTH, height: FLAME_BADGE_HEIGHT },
+  // Centered on the flame's round body, so the number sits in the same place either way.
+  todayCircle: {
+    position: 'absolute',
+    top: FLAME_BADGE_BODY_Y - DATE_CIRCLE / 2,
+    left: (FLAME_BADGE_WIDTH - DATE_CIRCLE) / 2,
+    width: DATE_CIRCLE,
+    height: DATE_CIRCLE,
+    borderRadius: DATE_CIRCLE / 2,
     backgroundColor: colors.onPrimary,
     boxShadow: '0 0 14px rgba(255, 255, 255, 0.55)',
   },
-  date: { fontFamily: fonts.semiBold, fontSize: 18, color: colors.onPrimary },
+  date: {
+    position: 'absolute',
+    top: FLAME_BADGE_BODY_Y - DATE_CIRCLE / 2,
+    left: 0,
+    right: 0,
+    height: DATE_CIRCLE,
+    lineHeight: DATE_CIRCLE,
+    textAlign: 'center',
+    fontFamily: fonts.semiBold,
+    fontSize: 18,
+    color: colors.onPrimary,
+  },
   dateOutside: { color: 'rgba(255, 255, 255, 0.4)' },
   dateToday: { color: colors.brandDeep },
 

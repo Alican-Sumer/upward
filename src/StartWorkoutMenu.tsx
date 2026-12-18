@@ -1,22 +1,157 @@
-import { BlurView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { type ComponentRef, type ReactNode, type RefObject, useEffect, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Animated,
+  BackHandler,
+  Easing,
+  Pressable,
+  ScrollView,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from 'react-native';
 
-import { HapticPressable } from './HapticPressable';
-import { BoltIcon, ChevronRightIcon, ClipboardIcon, CloseIcon, PlusIcon } from './icons';
+import { BrandFill } from './BrandFill';
+import { buttonHaptic, HapticPressable } from './HapticPressable';
+import { ConfirmDialog } from './ConfirmDialog';
+import { ChevronLeftIcon, CloseIcon, TrashIcon } from './icons';
+import {
+  CATEGORIES,
+  type CategoryId,
+  FREESTYLE,
+  POPULAR_ROUTINES,
+  type Routine,
+  routinesIn,
+} from './routines';
+import { deleteRoutine, useSavedRoutines } from './savedRoutines';
 import { colors, fonts, shadows } from './theme';
+
+// The wash circle starts this small (as a fraction of its full size) at the button's center.
+const WASH_START_SCALE = 0.02;
+const SHINE_WIDTH = 72;
+const SHINE_EVERY_MS = 5000;
+const SHINE_SWEEP_MS = 900;
+const CARD_GAP = 12;
+// How many exercises a routine card lists before summing up the rest.
+const CARD_PREVIEW = 5;
+
+type Point = { x: number; y: number };
+type Step = 'options' | 'sources' | 'mine' | 'popular';
+
+const PARENT: Record<Step, Step | null> = {
+  options: null,
+  sources: 'options',
+  mine: 'sources',
+  popular: 'sources',
+};
 
 type Props = {
   visible: boolean;
   onClose: () => void;
+  /** Called once the wash has covered the screen; the workout screen takes over from here. */
+  onStartRoutine: (routine: Routine) => void;
+  /** Opens the Create a Routine flow. */
+  onCreateRoutine?: () => void;
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
 };
 
 /** The choices shown after tapping Start Workout, centered over a blurred screen. */
-export function StartWorkoutMenu({ visible, onClose, blurTarget }: Props) {
+export function StartWorkoutMenu({
+  visible,
+  onClose,
+  onStartRoutine,
+  onCreateRoutine,
+  blurTarget,
+}: Props) {
+  // Routines built with Create a Routine come first, then the starter ones.
+  // (The starter routines are seeded into the same store, so every one can be deleted.)
+  const myRoutines = useSavedRoutines();
+  // Deleting a routine asks first, in a dialog over the blurred menu.
+  const menuBlur = useRef<ComponentRef<typeof View>>(null);
+  const [pendingDelete, setPendingDelete] = useState<Routine | null>(null);
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
+
+  // Every step shares the same blurred backdrop; only the panel in front changes.
+  const [step, setStep] = useState<Step>('options');
+  const [stepShown] = useState(() => new Animated.Value(1));
+  const [panelOpacity] = useState(() => Animated.multiply(progress, stepShown));
+  const goTo = (next: Step) => {
+    Animated.timing(stepShown, {
+      toValue: 0,
+      duration: 120,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      setStep(next);
+      Animated.timing(stepShown, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    });
+  };
+  const back = () => {
+    const parent = PARENT[step];
+    if (parent) goTo(parent);
+    else onClose();
+  };
+
+  // Android's back gesture steps back through the menu before closing it.
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      back();
+      return true;
+    });
+    return () => sub.remove();
+  });
+
+  // Picking a workout floods the screen with brand blue, growing out from the button's center.
+  const [wash, setWash] = useState<Point | null>(null);
+  const [washScale] = useState(() => new Animated.Value(WASH_START_SCALE));
+  // Counter-scales the gradient inside the circle so it stays pinned to the screen.
+  const [washInverse] = useState(() => Animated.divide(1, washScale));
+
+  // Floods the screen from `center`, then hands over to whatever opens next.
+  const washInto = (center: Point, then: () => void) => {
+    if (wash) return;
+    setWash(center);
+    washScale.setValue(WASH_START_SCALE);
+    Animated.timing(washScale, {
+      toValue: 1,
+      duration: 560,
+      easing: Easing.bezier(0.4, 0, 0.2, 1),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      // The next screen mounts on top with the same gradient, so dropping the wash is seamless.
+      if (!finished) {
+        setWash(null);
+        return;
+      }
+      then();
+      // Keep the wash a beat longer: the next screen mounts above it with the same gradient,
+      // and dropping the wash in the same instant can flash the menu for a frame.
+      setTimeout(() => setWash(null), 300);
+    });
+  };
+  const start = (routine: Routine, center: Point) =>
+    washInto(center, () => onStartRoutine(routine));
+
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
   if (visible && !mounted) setMounted(true);
 
@@ -27,94 +162,579 @@ export function StartWorkoutMenu({ visible, onClose, blurTarget }: Props) {
       easing: visible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
       useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished && !visible) setMounted(false);
+      if (finished && !visible) {
+        setMounted(false);
+        setStep('options');
+        stepShown.setValue(1);
+      }
     });
-  }, [visible, progress]);
+  }, [visible, progress, stepShown]);
 
-  if (!mounted) return null;
+  if (!mounted && !wash) return null;
 
   const panel = {
-    opacity: progress,
+    opacity: panelOpacity,
     transform: [
       { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
       { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+      { translateX: stepShown.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) },
     ],
   };
 
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
-        <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose}>
-          <BlurView
-            blurTarget={blurTarget}
-            blurMethod="dimezisBlurView"
-            intensity={32}
-            tint="light"
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={styles.scrim} />
-        </Pressable>
-      </Animated.View>
-
-      <View style={styles.center} pointerEvents="box-none">
-        <Animated.View style={[styles.options, panel]}>
-          <Option
-            icon={<ClipboardIcon color={colors.onPrimary} />}
-            title="Choose a Routine"
-            description="Pick from your list of existing workout plans."
-            onPress={onClose}
-          />
-          <Option
-            icon={<PlusIcon color={colors.onPrimary} />}
-            title="Create a Routine"
-            onPress={onClose}
-          />
-          <Option
-            icon={<BoltIcon color={colors.onPrimary} />}
-            title="Start Empty Workout"
-            onPress={onClose}
-          />
-
-          <HapticPressable
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-            hitSlop={8}
-            onPress={onClose}
-            style={({ pressed }) => [styles.close, pressed && styles.closePressed]}
-          >
-            <CloseIcon color={colors.text} />
-          </HapticPressable>
-        </Animated.View>
+  let content: ReactNode;
+  if (step === 'options') {
+    content = (
+      <View style={styles.column}>
+        <Option
+          title="Choose a Routine"
+          description="Use one of your saved plans, or browse routines published by the community and popular go-to programs."
+          onPress={() => goTo('sources')}
+          shine
+        />
+        <Option
+          title="Create a Routine"
+          onPress={(center) => (onCreateRoutine ? washInto(center, onCreateRoutine) : onClose())}
+        />
+        <Option title="Start Empty Workout" onPress={(center) => start(FREESTYLE, center)} />
+        <Controls onClose={onClose} />
       </View>
+    );
+  } else if (step === 'sources') {
+    content = (
+      <View style={styles.column}>
+        <Option
+          title="Your Routines"
+          description={`The ${myRoutines.length} plans you've saved.`}
+          onPress={() => goTo('mine')}
+        />
+        <Option
+          title="Popular Routines"
+          description="Proven programs and splits, from Push / Pull / Legs to StrongLifts 5×5."
+          onPress={() => goTo('popular')}
+        />
+        <Controls onBack={back} onClose={onClose} />
+      </View>
+    );
+  } else if (step === 'popular') {
+    content = (
+      <FilteredCarousel
+        screenWidth={screenWidth}
+        onStart={start}
+        footer={<Controls onBack={back} onClose={onClose} />}
+      />
+    );
+  } else {
+    content = (
+      <RoutineCarousel
+        title="Your Routines"
+        routines={myRoutines}
+        screenWidth={screenWidth}
+        onStart={start}
+        onDelete={setPendingDelete}
+        empty="No saved routines yet. Build one with Create a Routine, or save a freestyle workout when you finish."
+        footer={<Controls onBack={back} onClose={onClose} />}
+      />
+    );
+  }
+
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents={visible || wash ? 'auto' : 'none'}>
+      <BlurTargetView ref={menuBlur} style={StyleSheet.absoluteFill}>
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
+          <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose}>
+            <BlurView
+              blurTarget={blurTarget}
+              blurMethod="dimezisBlurView"
+              intensity={32}
+              tint="light"
+              style={StyleSheet.absoluteFill}
+            />
+            <View style={styles.scrim} />
+          </Pressable>
+        </Animated.View>
+
+        <View style={styles.center} pointerEvents="box-none">
+          <Animated.View style={[styles.panel, panel]}>{content}</Animated.View>
+        </View>
+      </BlurTargetView>
+
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        title={`Delete “${pendingDelete?.name ?? ''}”?`}
+        detail="It will be removed from Your Routines. Your workout history stays."
+        confirmLabel="Delete Routine"
+        blurTarget={menuBlur}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) deleteRoutine(pendingDelete.id);
+          setPendingDelete(null);
+        }}
+      />
+
+      {wash && (
+        <Wash
+          origin={wash}
+          screenWidth={screenWidth}
+          screenHeight={screenHeight}
+          scale={washScale}
+          inverse={washInverse}
+        />
+      )}
     </View>
   );
 }
 
-type OptionProps = { icon: ReactNode; title: string; description?: string; onPress: () => void };
+/** The round white buttons under each step: back (when there is somewhere to go) and close. */
+function Controls({ onBack, onClose }: { onBack?: () => void; onClose: () => void }) {
+  return (
+    <View style={styles.controls}>
+      {onBack && (
+        <RoundButton label="Back" onPress={onBack}>
+          <ChevronLeftIcon color={colors.text} />
+        </RoundButton>
+      )}
+      <RoundButton label="Close" onPress={onClose}>
+        <CloseIcon color={colors.text} />
+      </RoundButton>
+    </View>
+  );
+}
 
-function Option({ icon, title, description, onPress }: OptionProps) {
+function RoundButton({
+  label,
+  onPress,
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  children: ReactNode;
+}) {
   return (
     <HapticPressable
       accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={8}
+      onPress={onPress}
+      style={({ pressed }) => [styles.round, pressed && styles.roundPressed]}
+    >
+      {children}
+    </HapticPressable>
+  );
+}
+
+/** A pressable that reports its own center in window coordinates, where the wash grows from. */
+function CenterPressable({
+  onPress,
+  style,
+  pressedStyle,
+  accessibilityLabel,
+  accessibilityHint,
+  onLayout,
+  children,
+}: {
+  onPress: (center: Point) => void;
+  style: StyleProp<ViewStyle>;
+  pressedStyle: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  onLayout?: (width: number) => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<ComponentRef<typeof HapticPressable>>(null);
+  return (
+    <HapticPressable
+      ref={ref}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      onPress={() =>
+        ref.current?.measureInWindow((x, y, w, h) => onPress({ x: x + w / 2, y: y + h / 2 }))
+      }
+      onLayout={onLayout ? (e) => onLayout(e.nativeEvent.layout.width) : undefined}
+      style={({ pressed }) => [style, pressed && pressedStyle]}
+    >
+      {children}
+    </HapticPressable>
+  );
+}
+
+type CarouselProps = {
+  title: string;
+  routines: Routine[];
+  screenWidth: number;
+  onStart: (routine: Routine, center: Point) => void;
+  footer: ReactNode;
+  /** Shown between the title and the cards, e.g. filter chips. */
+  filters?: ReactNode;
+  /** When given, each card gets a delete button in its top-right corner. */
+  onDelete?: (routine: Routine) => void;
+  /** What to say when there are no routines. */
+  empty?: string;
+  /** Changing this (e.g. picking another filter) starts again from the first card. */
+  resetKey?: string;
+};
+
+/** One routine at a time, swiped sideways, with the next card peeking in from the edge. */
+function RoutineCarousel({
+  title,
+  routines,
+  screenWidth,
+  onStart,
+  footer,
+  filters,
+  onDelete,
+  empty,
+  resetKey = '',
+}: CarouselProps) {
+  const cardWidth = Math.min(screenWidth - 64, 400);
+  const sidePadding = (screenWidth - cardWidth) / 2;
+  const interval = cardWidth + CARD_GAP;
+  const [rawIndex, setIndex] = useState(0);
+  // Deleting the last card leaves the index past the end, so keep it in range.
+  const index = Math.max(0, Math.min(rawIndex, routines.length - 1));
+
+  // A new filter starts again from the first card; a deletion keeps your place.
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (shownKey !== resetKey) {
+    setShownKey(resetKey);
+    setIndex(0);
+  }
+
+  if (routines.length === 0) {
+    return (
+      <View style={styles.carousel}>
+        <View style={styles.carouselHeader}>
+          <Text accessibilityRole="header" style={styles.carouselTitle} maxFontSizeMultiplier={1.2}>
+            {title}
+          </Text>
+        </View>
+        {filters}
+        <Text style={styles.emptyText} maxFontSizeMultiplier={1.2}>
+          {empty ?? 'Nothing here yet.'}
+        </Text>
+        {footer}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.carousel}>
+      <View style={styles.carouselHeader}>
+        <Text accessibilityRole="header" style={styles.carouselTitle} maxFontSizeMultiplier={1.2}>
+          {title}
+        </Text>
+        <Text style={styles.carouselCount} maxFontSizeMultiplier={1.2}>
+          {index + 1} of {routines.length}
+        </Text>
+      </View>
+
+      {filters}
+
+      <ScrollView
+        key={resetKey}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        decelerationRate="fast"
+        snapToInterval={interval}
+        snapToAlignment="start"
+        disableIntervalMomentum
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const next = Math.round(e.nativeEvent.contentOffset.x / interval);
+          const clamped = Math.max(0, Math.min(routines.length - 1, next));
+          if (clamped !== index) {
+            // A click each time a new card settles into the middle.
+            buttonHaptic();
+            setIndex(clamped);
+          }
+        }}
+        contentContainerStyle={{ paddingHorizontal: sidePadding, gap: CARD_GAP }}
+      >
+        {routines.map((routine) => (
+          <RoutineCard
+            key={routine.id}
+            routine={routine}
+            width={cardWidth}
+            onStart={onStart}
+            onDelete={onDelete}
+          />
+        ))}
+      </ScrollView>
+
+      <View style={styles.dots} accessibilityElementsHidden>
+        {routines.map((routine, i) => (
+          <View key={routine.id} style={[styles.dot, i === index && styles.dotActive]} />
+        ))}
+      </View>
+
+      {footer}
+    </View>
+  );
+}
+
+/** Every popular routine in one carousel, narrowed by category chips. */
+function FilteredCarousel({
+  screenWidth,
+  onStart,
+  footer,
+}: {
+  screenWidth: number;
+  onStart: (routine: Routine, center: Point) => void;
+  footer: ReactNode;
+}) {
+  const [filter, setFilter] = useState<CategoryId | 'all'>('all');
+  const routines = useMemo(
+    () => (filter === 'all' ? POPULAR_ROUTINES : routinesIn(filter)),
+    [filter],
+  );
+  const chips: { id: CategoryId | 'all'; name: string }[] = [
+    { id: 'all', name: 'All' },
+    ...CATEGORIES,
+  ];
+  return (
+    <RoutineCarousel
+      title="Popular Routines"
+      routines={routines}
+      resetKey={filter}
+      screenWidth={screenWidth}
+      onStart={onStart}
+      footer={footer}
+      filters={
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chips}
+          contentContainerStyle={styles.chipsContent}
+        >
+          {chips.map(({ id, name }) => (
+            <HapticPressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityState={{ selected: id === filter }}
+              onPress={() => setFilter(id)}
+              style={({ pressed }) => [
+                styles.chip,
+                id === filter && styles.chipActive,
+                pressed && styles.roundPressed,
+              ]}
+            >
+              <Text
+                style={[styles.chipText, id === filter && styles.chipTextActive]}
+                maxFontSizeMultiplier={1.2}
+              >
+                {name}
+              </Text>
+            </HapticPressable>
+          ))}
+        </ScrollView>
+      }
+    />
+  );
+}
+
+function RoutineCard({
+  routine,
+  width,
+  onStart,
+  onDelete,
+}: {
+  routine: Routine;
+  width: number;
+  onStart: (routine: Routine, center: Point) => void;
+  onDelete?: (routine: Routine) => void;
+}) {
+  const preview = routine.exercises.slice(0, CARD_PREVIEW);
+  const more = routine.exercises.length - preview.length;
+  return (
+    <View style={[styles.card, { width }]}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      {onDelete && (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${routine.name}`}
+          hitSlop={8}
+          onPress={() => onDelete(routine)}
+          style={({ pressed }) => [styles.cardDelete, pressed && styles.cardDeletePressed]}
+        >
+          <TrashIcon color={colors.onPrimary} />
+        </HapticPressable>
+      )}
+      <Text
+        style={[styles.cardSession, onDelete && styles.cardRoomForDelete]}
+        maxFontSizeMultiplier={1.2}
+      >
+        {routine.session}
+      </Text>
+      <Text
+        style={[styles.cardTitle, onDelete && styles.cardRoomForDelete]}
+        maxFontSizeMultiplier={1.2}
+      >
+        {routine.name}
+      </Text>
+      <Text style={styles.cardSummary} maxFontSizeMultiplier={1.2}>
+        {routine.summary}
+      </Text>
+
+      <View style={styles.cardDivider} />
+
+      <View style={styles.cardExercises}>
+        {preview.map((exercise, i) => (
+          <View key={`${exercise.name}-${i}`} style={styles.cardExercise}>
+            <Text style={styles.cardExerciseName} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+              {exercise.name}
+            </Text>
+            <Text style={styles.cardExerciseSets} maxFontSizeMultiplier={1.2}>
+              {exercise.sets} × {exercise.reps}
+            </Text>
+          </View>
+        ))}
+        {more > 0 && (
+          <Text style={styles.cardMore} maxFontSizeMultiplier={1.2}>
+            + {more} more
+          </Text>
+        )}
+      </View>
+
+      <CenterPressable
+        accessibilityLabel={`Start ${routine.name}`}
+        onPress={(center) => onStart(routine, center)}
+        style={styles.cardStart}
+        pressedStyle={styles.cardStartPressed}
+      >
+        <Text style={styles.cardStartText} maxFontSizeMultiplier={1.2}>
+          Start Workout
+        </Text>
+      </CenterPressable>
+    </View>
+  );
+}
+
+type WashProps = {
+  origin: Point;
+  screenWidth: number;
+  screenHeight: number;
+  scale: Animated.Value;
+  inverse: Animated.AnimatedDivision;
+};
+
+/** A circle centered on the button that grows until it covers the farthest screen corner. */
+function Wash({ origin: { x, y }, screenWidth, screenHeight, scale, inverse }: WashProps) {
+  const radius = Math.hypot(Math.max(x, screenWidth - x), Math.max(y, screenHeight - y));
+  const size = radius * 2;
+  return (
+    <Animated.View
+      style={[
+        styles.wash,
+        {
+          left: x - radius,
+          top: y - radius,
+          width: size,
+          height: size,
+          borderRadius: radius,
+          transform: [{ scale }],
+        },
+      ]}
+    >
+      <Animated.View style={{ width: size, height: size, transform: [{ scale: inverse }] }}>
+        <BrandFill
+          style={{
+            position: 'absolute',
+            left: radius - x,
+            top: radius - y,
+            width: screenWidth,
+            height: screenHeight,
+          }}
+        />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+type OptionProps = {
+  title: string;
+  description?: string;
+  /** Called with the button's center, in window coordinates. */
+  onPress: (center: Point) => void;
+  /** Sweep a highlight across the button every few seconds to draw the eye. */
+  shine?: boolean;
+};
+
+function Option({ title, description, onPress, shine = false }: OptionProps) {
+  const [width, setWidth] = useState(0);
+  const [sweep] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (!shine || width === 0) return;
+    const animation = Animated.sequence([
+      Animated.delay(600),
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(sweep, {
+            toValue: 1,
+            duration: SHINE_SWEEP_MS,
+            easing: Easing.inOut(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.delay(SHINE_EVERY_MS - SHINE_SWEEP_MS),
+        ]),
+      ),
+    ]);
+    sweep.setValue(0);
+    animation.start();
+    return () => animation.stop();
+  }, [shine, width, sweep]);
+
+  return (
+    <CenterPressable
       accessibilityHint={description}
       onPress={onPress}
-      style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+      onLayout={shine ? setWidth : undefined}
+      style={styles.option}
+      pressedStyle={styles.optionPressed}
     >
-      <LinearGradient colors={colors.brandGradient} style={styles.badge}>
-        {icon}
-      </LinearGradient>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      {shine && width > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.shine,
+            {
+              transform: [
+                {
+                  translateX: sweep.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-SHINE_WIDTH * 2, width + SHINE_WIDTH],
+                  }),
+                },
+                { rotate: '18deg' },
+              ],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[
+              'rgba(255, 255, 255, 0)',
+              'rgba(255, 255, 255, 0.42)',
+              'rgba(255, 255, 255, 0)',
+            ]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      )}
+
       <View style={styles.optionText}>
         <Text style={styles.optionTitle} maxFontSizeMultiplier={1.2}>
           {title}
         </Text>
-        {description && (
+        {description ? (
           <Text style={styles.optionDescription} maxFontSizeMultiplier={1.2}>
             {description}
           </Text>
-        )}
+        ) : null}
       </View>
-      <ChevronRightIcon color={colors.iconFaint} />
-    </HapticPressable>
+    </CenterPressable>
   );
 }
 
@@ -135,51 +755,47 @@ const styles = StyleSheet.create({
     left: 0,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  panel: { width: '100%', alignItems: 'center' },
+  column: {
+    width: '100%',
+    maxWidth: 480,
+    gap: 10,
+    alignItems: 'center',
     paddingHorizontal: 20,
   },
-  options: { width: '100%', maxWidth: 440, gap: 10, alignItems: 'center' },
+
   option: {
     width: '100%',
     minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    paddingLeft: 14,
-    paddingRight: 18,
+    justifyContent: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 22,
     borderRadius: 24,
     borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-    boxShadow: shadows.card,
+    overflow: 'hidden',
+    boxShadow: shadows.brand,
   },
-  optionPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tile },
-  badge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: '0 4px 12px rgba(0, 69, 245, 0.3)',
-  },
-  optionText: { flex: 1, gap: 3 },
+  optionPressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
+  shine: { position: 'absolute', top: -30, bottom: -30, left: 0, width: SHINE_WIDTH },
+  optionText: { gap: 3 },
   optionTitle: {
     fontFamily: fonts.semiBold,
     fontSize: 17,
     letterSpacing: -0.3,
-    color: colors.text,
+    color: colors.onPrimary,
   },
   optionDescription: {
     fontFamily: fonts.medium,
     fontSize: 13.5,
     lineHeight: 18,
-    color: colors.icon,
+    color: 'rgba(255, 255, 255, 0.88)',
   },
-  close: {
+
+  controls: { flexDirection: 'row', justifyContent: 'center', gap: 14, marginTop: 8 },
+  round: {
     width: 48,
     height: 48,
-    marginTop: 8,
     borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
@@ -188,5 +804,129 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     boxShadow: shadows.floating,
   },
-  closePressed: { transform: [{ scale: 0.94 }] },
+  roundPressed: { transform: [{ scale: 0.94 }] },
+
+  carousel: { width: '100%', alignItems: 'center' },
+  carouselHeader: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: 36,
+    marginBottom: 12,
+  },
+  carouselTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 22,
+    letterSpacing: -0.5,
+    color: colors.text,
+  },
+  carouselCount: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
+
+  card: {
+    padding: 22,
+    paddingBottom: 18,
+    overflow: 'hidden',
+    borderRadius: 30,
+    borderCurve: 'continuous',
+    boxShadow: shadows.brand,
+  },
+  cardDelete: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 1,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  cardDeletePressed: { transform: [{ scale: 0.92 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
+  cardRoomForDelete: { paddingRight: 44 },
+  emptyText: {
+    maxWidth: 320,
+    marginVertical: 30,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+    color: colors.text,
+  },
+  cardSession: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    color: colors.onPrimaryMuted,
+  },
+  cardTitle: {
+    marginTop: 6,
+    fontFamily: fonts.semiBold,
+    fontSize: 26,
+    letterSpacing: -0.7,
+    color: colors.onPrimary,
+  },
+  cardSummary: {
+    marginTop: 4,
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    color: 'rgba(255, 255, 255, 0.88)',
+  },
+  cardDivider: {
+    height: 1,
+    marginVertical: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  cardExercises: { gap: 10, marginBottom: 20 },
+  cardExercise: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardExerciseName: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimary },
+  cardExerciseSets: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
+  cardMore: { fontFamily: fonts.medium, fontSize: 14, color: colors.onPrimaryMuted },
+  cardStart: {
+    marginTop: 'auto',
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 26,
+    backgroundColor: colors.surface,
+  },
+  cardStartPressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
+  cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
+
+  dots: { flexDirection: 'row', gap: 6, marginTop: 16, marginBottom: 6 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(21, 24, 29, 0.22)' },
+  dotActive: { width: 18, backgroundColor: colors.brandDeep },
+
+  wash: { position: 'absolute', overflow: 'hidden' },
+
+  stepTitle: {
+    alignSelf: 'flex-start',
+    marginLeft: 4,
+    marginBottom: 2,
+    fontFamily: fonts.semiBold,
+    fontSize: 22,
+    letterSpacing: -0.5,
+    color: colors.text,
+  },
+
+  chips: { flexGrow: 0, marginBottom: 14 },
+  chipsContent: { gap: 8, paddingHorizontal: 32 },
+  chip: {
+    height: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 15,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    backgroundColor: colors.surface,
+    boxShadow: shadows.floating,
+  },
+  chipActive: { borderColor: colors.brandDeep, backgroundColor: colors.brandDeep },
+  chipText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
+  chipTextActive: { color: colors.onPrimary },
 });

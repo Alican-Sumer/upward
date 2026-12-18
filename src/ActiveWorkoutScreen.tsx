@@ -1,0 +1,1262 @@
+import { BlurTargetView, BlurView } from 'expo-blur';
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Animated,
+  BackHandler,
+  Easing,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { BrandFill } from './BrandFill';
+import { ConfirmDialog } from './ConfirmDialog';
+import { HapticPressable } from './HapticPressable';
+import { CloseIcon, PlusIcon } from './icons';
+import { EQUIPMENT } from './equipment';
+import type { LibraryExercise } from './exerciseLibrary';
+import { ExercisePicker } from './ExercisePicker';
+import { type Exercise, FREESTYLE, type Routine } from './routines';
+import { saveRoutine } from './savedRoutines';
+import { Stepper } from './Stepper';
+import { colors, fonts, shadows } from './theme';
+import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from './workoutHistory';
+
+const MAX_FONT_SCALE = 1.15;
+// A rough planning figure per remaining set, including rest.
+const MINUTES_PER_SET = 2.5;
+// A freestyle workout can use anything, so Add Exercise offers the whole library.
+const ALL_EQUIPMENT = new Set(EQUIPMENT.map((item) => item.id));
+
+// Weight is logged in one unit for now; switch both together to change it.
+const WEIGHT_UNIT = 'kg';
+const WEIGHT_STEP = 2.5;
+// An empty Olympic bar, for loaded lifts the user has never logged.
+const DEFAULT_WEIGHT = 20;
+// Moves that are usually done with just bodyweight start at zero ("BW").
+const BODYWEIGHT_MOVE = /pull-up|push-up|chin-up|\bdip\b|plank|leg raise|inverted row|bodyweight/i;
+
+type SetEntry = {
+  weight: number;
+  reps: number;
+  /** The saved row, so the set can be deleted if its exercise is removed. */
+  id?: Promise<number | undefined>;
+};
+
+function formatClock(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+function formatNumber(value: number) {
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function target(exercise: Exercise) {
+  return /\d$/.test(exercise.reps) ? `${exercise.reps} reps` : exercise.reps;
+}
+
+/** Timed holds like "45 s" count seconds instead of reps. */
+function isTimed(exercise: Exercise) {
+  return /\ds$/.test(exercise.reps.replace(/\s/g, ''));
+}
+
+/** The number to start the reps stepper at: the low end of the target ("6–8" → 6). */
+function targetReps(exercise: Exercise) {
+  const match = exercise.reps.match(/\d+/);
+  return match ? Number(match[0]) : 10;
+}
+
+function startingWeight(exercise: Exercise, category: Routine['category']) {
+  if (category === 'bodyweight') return 0;
+  return BODYWEIGHT_MOVE.test(exercise.name) && !/weighted/i.test(exercise.name)
+    ? 0
+    : DEFAULT_WEIGHT;
+}
+
+function formatWeight(weight: number) {
+  if (weight === 0) return 'BW';
+  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${WEIGHT_UNIT}`;
+}
+
+/** The rep count the user did most often, as a saved routine's target. */
+function typicalReps(sets: SetEntry[]) {
+  const counts = new Map<number, number>();
+  for (const { reps } of sets) counts.set(reps, (counts.get(reps) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+}
+
+function defaultRoutineName(startedAt: number) {
+  const day = new Date(startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `Freestyle · ${day}`;
+}
+
+type Props = {
+  routine: Routine;
+  onFinish: () => void;
+};
+
+/** The live workout: a running clock up top, then the exercise and set you're on. */
+export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
+  const insets = useSafeAreaInsets();
+  // Freestyle has no plan: exercises are added as the user goes, each with as many sets as they like.
+  const freestyle = routine.id === FREESTYLE.id;
+
+  const [startedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(startedAt);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+
+  const [exercises, setExercises] = useState<Exercise[]>(routine.exercises);
+  const [exerciseIndex, setExerciseIndex] = useState(0);
+  const [setIndex, setSetIndex] = useState(0);
+  // Every set finished this session, grouped by exercise (same order as `exercises`).
+  const [sessionLog, setSessionLog] = useState<SetEntry[][]>([]);
+  const [setStartedAt, setSetStartedAt] = useState(startedAt);
+  const [lastSetMs, setLastSetMs] = useState<number | null>(null);
+
+  // What the user actually lifted on the set they're about to complete.
+  const [weight, setWeight] = useState(() =>
+    exercises[0] ? startingWeight(exercises[0], routine.category) : DEFAULT_WEIGHT,
+  );
+  const [reps, setReps] = useState(() => (exercises[0] ? targetReps(exercises[0]) : 10));
+  // The most recent time this exercise was done, from the saved history.
+  const [lastTime, setLastTime] = useState<SetEntry | null>(null);
+
+  // The workout row is created up front so each set can be saved the moment it's done.
+  const workoutId = useRef<Promise<number> | null>(null);
+  useEffect(() => {
+    workoutId.current ??= startWorkout(routine, startedAt);
+    workoutId.current.catch((error) => console.warn('Could not save the workout', error));
+  }, [routine, startedAt]);
+
+  const current = exercises[exerciseIndex];
+  const logged = sessionLog[exerciseIndex] ?? [];
+  const setsDone = sessionLog.reduce((sum, sets) => sum + (sets?.length ?? 0), 0);
+  const totalSets = exercises.reduce((sum, exercise) => sum + exercise.sets, 0);
+  const allDone = !freestyle && exercises.length > 0 && !current;
+  const isLastSet =
+    !freestyle &&
+    current !== undefined &&
+    exerciseIndex === exercises.length - 1 &&
+    setIndex === current.sets - 1;
+
+  // Each new exercise starts from what the user did last time, or a sensible default.
+  useEffect(() => {
+    if (!current) return;
+    let cancelled = false;
+    lastSetOf(current.name)
+      .then((previous) => {
+        if (cancelled) return;
+        setLastTime(previous ? { weight: previous.weight, reps: previous.reps } : null);
+        setWeight(previous ? previous.weight : startingWeight(current, routine.category));
+        // A planned routine sets its own rep target; freestyle picks up where you left off.
+        if (freestyle && previous) setReps(previous.reps);
+      })
+      .catch((error) => console.warn('Could not read workout history', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [current, routine.category, freestyle]);
+
+  const completeSet = () => {
+    if (!current) return;
+    const finishedAt = Date.now();
+    const set = {
+      exercise: current.name,
+      setNumber: setIndex + 1,
+      weight,
+      reps,
+      durationMs: finishedAt - setStartedAt,
+      completedAt: finishedAt,
+    };
+    const id = workoutId.current
+      ?.then((workout) => logSet(workout, set))
+      .catch((error) => {
+        console.warn('Could not save the set', error);
+        return undefined;
+      });
+
+    setSessionLog((log) => {
+      const next = [...log];
+      next[exerciseIndex] = [...(next[exerciseIndex] ?? []), { weight, reps, id }];
+      return next;
+    });
+    setLastSetMs(finishedAt - setStartedAt);
+    setSetStartedAt(finishedAt);
+    if (freestyle || setIndex + 1 < current.sets) {
+      setSetIndex(setIndex + 1);
+    } else {
+      const next = exercises[exerciseIndex + 1];
+      setExerciseIndex(exerciseIndex + 1);
+      setSetIndex(0);
+      setLastTime(null);
+      if (next) {
+        setReps(targetReps(next));
+        setWeight(startingWeight(next, routine.category));
+      }
+    }
+  };
+
+  // Freestyle: Add Exercise opens the exercise library; picked ones queue up after the current.
+  const blurTarget = useRef<ComponentRef<typeof View>>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  /** Makes exercise `index` the current one, resuming its set count if it was started. */
+  const goToExercise = (index: number, list = exercises, log = sessionLog) => {
+    const exercise = list[index];
+    if (!exercise) return;
+    setExerciseIndex(index);
+    setSetIndex(log[index]?.length ?? 0);
+    setLastTime(null);
+    setReps(targetReps(exercise));
+    setWeight(startingWeight(exercise, routine.category));
+    setSetStartedAt(Date.now());
+  };
+  // Freestyle: each exercise has an ✕ that removes it (and its logged sets) after a confirm.
+  const [pendingRemoval, setPendingRemoval] = useState<number | null>(null);
+  const removeExercise = (index: number) => {
+    const ids = (sessionLog[index] ?? []).map((set) => set.id);
+    Promise.all(ids)
+      .then((saved) => deleteSets(saved.filter((id): id is number => id !== undefined)))
+      .catch((error) => console.warn('Could not delete the sets', error));
+
+    const list = exercises.filter((_, i) => i !== index);
+    const log = sessionLog.filter((_, i) => i !== index);
+    setExercises(list);
+    setSessionLog(log);
+    if (index < exerciseIndex) {
+      setExerciseIndex(exerciseIndex - 1);
+    } else if (index === exerciseIndex) {
+      // The next exercise moves up into its place; removing the last steps back one.
+      const next = Math.min(index, list.length - 1);
+      if (next >= 0) goToExercise(next, list, log);
+      else {
+        setExerciseIndex(0);
+        setSetIndex(0);
+      }
+    }
+  };
+  const removalName = pendingRemoval === null ? '' : (exercises[pendingRemoval]?.name ?? '');
+  const removalSets = pendingRemoval === null ? 0 : (sessionLog[pendingRemoval]?.length ?? 0);
+
+  const addExercises = (picked: LibraryExercise[]) => {
+    setPickerOpen(false);
+    if (picked.length === 0) return;
+    // Each library exercise brings a sensible starting prescription (e.g. 3 × 10, 2 × 30 s).
+    const added: Exercise[] = picked.map((item) => ({
+      name: item.name,
+      sets: item.sets,
+      reps: item.reps,
+    }));
+    const list = [...exercises, ...added];
+    setExercises(list);
+    // Adding means moving on: jump to the first new one. Earlier ones stay a tap away below.
+    goToExercise(exercises.length, list);
+  };
+
+  // Content rises in once the wash has filled the screen; the whole screen fades out on finish.
+  const [entrance] = useState(() => new Animated.Value(0));
+  const [exit] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: 360,
+      delay: 60,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [entrance]);
+
+  // Finish opens a centered confirmation; a freestyle session then offers to save itself.
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [finishStage, setFinishStage] = useState<'confirm' | 'save'>('confirm');
+  const [routineName, setRoutineName] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const leave = () => {
+    Animated.timing(exit, {
+      toValue: 0,
+      duration: 280,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => onFinish());
+  };
+  const endWorkout = () => {
+    const endedAt = Date.now();
+    workoutId.current
+      ?.then((id) => finishWorkout(id, endedAt))
+      .catch((error) => console.warn('Could not save the workout', error));
+    if (freestyle && setsDone > 0) {
+      setRoutineName(defaultRoutineName(startedAt));
+      setFinishStage('save');
+    } else {
+      leave();
+    }
+  };
+
+  const loggedExercises = exercises
+    .map((exercise, i) => ({ exercise, sets: sessionLog[i] ?? [] }))
+    .filter(({ sets }) => sets.length > 0);
+  const saveAsRoutine = () => {
+    if (saving) return;
+    setSaving(true);
+    const plan = {
+      name: routineName.trim() || defaultRoutineName(startedAt),
+      session: 'Custom',
+      exercises: loggedExercises.map(({ exercise, sets }) => ({
+        name: exercise.name,
+        sets: sets.length,
+        reps: String(typicalReps(sets)),
+      })),
+    };
+    const sets = plan.exercises.reduce((sum, exercise) => sum + exercise.sets, 0);
+    // Shows up in Your Routines right away, and is stored on the device for next time.
+    saveRoutine({
+      ...plan,
+      id: `freestyle-${startedAt}`,
+      summary: `${plan.exercises.length} exercises · ${sets} sets`,
+    });
+    leave();
+  };
+
+  // Android's back gesture closes whatever is open, or asks to finish.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pickerOpen) setPickerOpen(false);
+      else if (finishStage === 'confirm') setFinishOpen(!finishOpen);
+      return true;
+    });
+    return () => sub.remove();
+  });
+
+  // Exercises still to do. In freestyle, ones already logged are listed under Done instead.
+  const upNext = exercises
+    .map((exercise, i) => ({ exercise, i }))
+    .filter(({ i }) => i > exerciseIndex && !(freestyle && sessionLog[i]?.length));
+  const done = freestyle
+    ? exercises
+        .map((exercise, i) => ({ exercise, i, sets: sessionLog[i] ?? [] }))
+        .filter(({ i, sets }) => i !== exerciseIndex && sets.length > 0)
+    : [];
+  const volume = sessionLog.flat().reduce((sum, set) => sum + set.weight * set.reps, 0);
+  const minutesLeft = Math.ceil((totalSets - setsDone) * MINUTES_PER_SET);
+  const rise = {
+    opacity: entrance,
+    transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+  };
+
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity: exit }]}>
+      <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+        <BrandFill style={StyleSheet.absoluteFill} />
+
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 32 },
+          ]}
+        >
+          <Animated.View style={rise}>
+            <View style={styles.topBar}>
+              <View style={styles.titles}>
+                <Text style={styles.routineName} numberOfLines={1} maxFontSizeMultiplier={1.1}>
+                  {routine.name}
+                </Text>
+                <Text style={styles.sessionName} numberOfLines={1} maxFontSizeMultiplier={1.1}>
+                  {routine.session}
+                </Text>
+              </View>
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Finish workout"
+                onPress={() => {
+                  setFinishStage('confirm');
+                  setFinishOpen(true);
+                }}
+                style={({ pressed }) => [styles.finish, pressed && styles.finishPressed]}
+              >
+                <Text style={styles.finishText} maxFontSizeMultiplier={1}>
+                  Finish
+                </Text>
+              </HapticPressable>
+            </View>
+
+            <View
+              style={styles.clock}
+              accessible
+              accessibilityLabel={`Duration ${formatClock(now - startedAt)}`}
+            >
+              <Text style={styles.clockLabel} maxFontSizeMultiplier={1}>
+                DURATION
+              </Text>
+              <Text style={styles.clockTime} maxFontSizeMultiplier={1}>
+                {formatClock(now - startedAt)}
+              </Text>
+            </View>
+
+            <View style={styles.stats}>
+              {freestyle ? (
+                <>
+                  <Stat label="Sets" value={String(setsDone)} />
+                  <View style={styles.statDivider} />
+                  <Stat label="Exercises" value={String(loggedExercises.length)} />
+                  <View style={styles.statDivider} />
+                  <Stat label="Volume" value={`${formatNumber(volume)} ${WEIGHT_UNIT}`} />
+                </>
+              ) : (
+                <>
+                  <Stat label="Sets" value={totalSets ? `${setsDone}/${totalSets}` : '–'} />
+                  <View style={styles.statDivider} />
+                  <Stat
+                    label="Exercise"
+                    value={`${Math.min(exerciseIndex + 1, exercises.length)}/${exercises.length}`}
+                  />
+                  <View style={styles.statDivider} />
+                  <Stat label="Est. left" value={`${minutesLeft} min`} />
+                </>
+              )}
+            </View>
+
+            <View style={styles.card}>
+              {current ? (
+                <>
+                  <View style={styles.cardTop}>
+                    <Text style={styles.cardLabel} maxFontSizeMultiplier={1}>
+                      CURRENT EXERCISE
+                    </Text>
+                    <View style={styles.cardTopRight}>
+                      <View style={styles.setPill}>
+                        <Text style={styles.setPillText} maxFontSizeMultiplier={1}>
+                          {freestyle
+                            ? `Set ${setIndex + 1}`
+                            : `Set ${setIndex + 1} of ${current.sets}`}
+                        </Text>
+                      </View>
+                      {freestyle && (
+                        <HapticPressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${current.name}`}
+                          hitSlop={8}
+                          onPress={() => setPendingRemoval(exerciseIndex)}
+                          style={({ pressed }) => [styles.remove, pressed && styles.removePressed]}
+                        >
+                          <CloseIcon color={colors.icon} />
+                        </HapticPressable>
+                      )}
+                    </View>
+                  </View>
+
+                  <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {current.name}
+                  </Text>
+                  <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {freestyle
+                      ? lastTime
+                        ? `Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                        : `Suggested ${current.sets} × ${target(current)} · log as many as you like`
+                      : `${current.sets} sets · ${target(current)}${
+                          lastTime
+                            ? ` · Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                            : ''
+                        }`}
+                  </Text>
+
+                  {!freestyle && (
+                    <View style={styles.setTrack} accessibilityElementsHidden>
+                      {Array.from({ length: current.sets }, (_, i) => (
+                        <View
+                          key={i}
+                          style={[
+                            styles.setSegment,
+                            i === setIndex && styles.setSegmentCurrent,
+                            i < setIndex && styles.setSegmentDone,
+                          ]}
+                        >
+                          {i < setIndex && <BrandFill style={StyleSheet.absoluteFill} />}
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  <View style={styles.steppers}>
+                    <Stepper
+                      label="Weight"
+                      value={weight}
+                      onChange={setWeight}
+                      step={WEIGHT_STEP}
+                      max={1000}
+                      unit={WEIGHT_UNIT}
+                      format={(value) => (value === 0 ? 'BW' : null)}
+                    />
+                    <Stepper
+                      label={isTimed(current) ? 'Seconds' : 'Reps'}
+                      value={reps}
+                      onChange={setReps}
+                      step={isTimed(current) ? 5 : 1}
+                      min={1}
+                      max={isTimed(current) ? 600 : 100}
+                    />
+                  </View>
+
+                  {logged.length > 0 && (
+                    <View style={styles.logged}>
+                      {logged.map((set, i) => (
+                        <View key={i} style={styles.loggedSet}>
+                          <Text style={styles.loggedText} maxFontSizeMultiplier={1.1}>
+                            Set {i + 1} · {formatWeight(set.weight)} × {set.reps}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  <View style={styles.timers}>
+                    <Timer label="Set time" value={formatClock(now - setStartedAt)} />
+                    <Timer
+                      label="Last set"
+                      value={lastSetMs === null ? '–' : formatClock(lastSetMs)}
+                    />
+                  </View>
+
+                  <HapticPressable
+                    accessibilityRole="button"
+                    onPress={completeSet}
+                    style={({ pressed }) => [styles.complete, pressed && styles.completePressed]}
+                  >
+                    <BrandFill style={StyleSheet.absoluteFill} />
+                    <Text style={styles.completeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                      {isLastSet ? 'Complete Final Set' : 'Complete Set'}
+                    </Text>
+                  </HapticPressable>
+
+                  {freestyle && (
+                    <HapticPressable
+                      accessibilityRole="button"
+                      onPress={() => setPickerOpen(true)}
+                      style={({ pressed }) => [styles.addNext, pressed && styles.addNextPressed]}
+                    >
+                      <PlusIcon color={colors.brandDeep} />
+                      <Text style={styles.addNextText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        Add Exercise
+                      </Text>
+                    </HapticPressable>
+                  )}
+                </>
+              ) : (
+                <View style={styles.doneCard}>
+                  <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {allDone ? 'All sets done' : 'Freestyle session'}
+                  </Text>
+                  <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {allDone
+                      ? 'Great work. Tap Finish to wrap up your workout.'
+                      : 'The clock is running. Add your first exercise to start logging sets.'}
+                  </Text>
+                  {freestyle && (
+                    <HapticPressable
+                      accessibilityRole="button"
+                      onPress={() => setPickerOpen(true)}
+                      style={({ pressed }) => [styles.complete, pressed && styles.completePressed]}
+                    >
+                      <BrandFill style={StyleSheet.absoluteFill} />
+                      <View style={styles.addFirst}>
+                        <PlusIcon color={colors.onPrimary} />
+                        <Text style={styles.completeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                          Add Exercise
+                        </Text>
+                      </View>
+                    </HapticPressable>
+                  )}
+                </View>
+              )}
+            </View>
+
+            {upNext.length > 0 && (
+              <View style={styles.upNext}>
+                <Text
+                  accessibilityRole="header"
+                  style={styles.upNextTitle}
+                  maxFontSizeMultiplier={MAX_FONT_SCALE}
+                >
+                  Up next
+                </Text>
+                {upNext.map(({ exercise, i }) => (
+                  <ListRow
+                    key={`${exercise.name}-${i}`}
+                    index={i + 1}
+                    name={exercise.name}
+                    detail={`${exercise.sets} × ${exercise.reps}`}
+                    onPress={freestyle ? () => goToExercise(i) : undefined}
+                    onRemove={freestyle ? () => setPendingRemoval(i) : undefined}
+                  />
+                ))}
+              </View>
+            )}
+
+            {done.length > 0 && (
+              <View style={styles.upNext}>
+                <Text
+                  accessibilityRole="header"
+                  style={styles.upNextTitle}
+                  maxFontSizeMultiplier={MAX_FONT_SCALE}
+                >
+                  Done
+                </Text>
+                {done.map(({ exercise, i, sets }) => (
+                  <ListRow
+                    key={`${exercise.name}-${i}`}
+                    index={i + 1}
+                    name={exercise.name}
+                    detail={`${sets.length} ${sets.length === 1 ? 'set' : 'sets'} · top ${formatWeight(
+                      Math.max(...sets.map((set) => set.weight)),
+                    )}`}
+                    onPress={() => goToExercise(i)}
+                    onRemove={() => setPendingRemoval(i)}
+                  />
+                ))}
+              </View>
+            )}
+          </Animated.View>
+        </ScrollView>
+      </BlurTargetView>
+
+      <ConfirmDialog
+        visible={pendingRemoval !== null}
+        title={`Remove ${removalName}?`}
+        detail={
+          removalSets > 0
+            ? `Its ${removalSets} logged ${removalSets === 1 ? 'set' : 'sets'} will be deleted too.`
+            : undefined
+        }
+        confirmLabel="Remove Exercise"
+        blurTarget={blurTarget}
+        onCancel={() => setPendingRemoval(null)}
+        onConfirm={() => {
+          if (pendingRemoval !== null) removeExercise(pendingRemoval);
+          setPendingRemoval(null);
+        }}
+      />
+
+      <ExercisePicker
+        visible={pickerOpen}
+        equipment={ALL_EQUIPMENT}
+        setupName="Any equipment"
+        added={new Set(exercises.map((exercise) => exercise.name))}
+        onClose={() => setPickerOpen(false)}
+        onAdd={addExercises}
+      />
+
+      <Overlay
+        visible={finishOpen}
+        onDismiss={() => {
+          if (finishStage === 'confirm') setFinishOpen(false);
+        }}
+        blurTarget={blurTarget}
+        topInset={insets.top}
+      >
+        {finishStage === 'confirm' ? (
+          <>
+            <Text
+              accessibilityRole="header"
+              style={styles.overlayTitle}
+              maxFontSizeMultiplier={1.2}
+            >
+              End this workout?
+            </Text>
+            <Text style={styles.overlayDetail} maxFontSizeMultiplier={1.2}>
+              {formatClock(now - startedAt)}
+              {freestyle
+                ? ` · ${setsDone} ${setsDone === 1 ? 'set' : 'sets'} logged`
+                : totalSets
+                  ? ` · ${setsDone} of ${totalSets} sets done`
+                  : ''}
+            </Text>
+
+            <HapticPressable
+              accessibilityRole="button"
+              onPress={endWorkout}
+              style={({ pressed }) => [styles.endButton, pressed && styles.endButtonPressed]}
+            >
+              <Text style={styles.endButtonText} maxFontSizeMultiplier={1.2}>
+                End Workout
+              </Text>
+            </HapticPressable>
+
+            <RoundClose label="Cancel, keep going" onPress={() => setFinishOpen(false)} />
+          </>
+        ) : (
+          <>
+            <Text
+              accessibilityRole="header"
+              style={styles.overlayTitle}
+              maxFontSizeMultiplier={1.2}
+            >
+              Save as a routine?
+            </Text>
+            <Text style={styles.overlayDetail} maxFontSizeMultiplier={1.2}>
+              {loggedExercises.length} {loggedExercises.length === 1 ? 'exercise' : 'exercises'} ·{' '}
+              {setsDone} {setsDone === 1 ? 'set' : 'sets'}. Do it again any time from Your Routines.
+            </Text>
+
+            <TextInput
+              value={routineName}
+              onChangeText={setRoutineName}
+              placeholder="Routine name"
+              placeholderTextColor={colors.icon}
+              returnKeyType="done"
+              onSubmitEditing={saveAsRoutine}
+              selectTextOnFocus
+              style={[styles.search, styles.nameField]}
+              maxFontSizeMultiplier={1.2}
+              accessibilityLabel="Routine name"
+            />
+
+            <HapticPressable
+              accessibilityRole="button"
+              disabled={saving}
+              onPress={saveAsRoutine}
+              style={({ pressed }) => [styles.saveButton, pressed && styles.completePressed]}
+            >
+              <BrandFill style={StyleSheet.absoluteFill} />
+              <Text style={styles.endButtonText} maxFontSizeMultiplier={1.2}>
+                Save Routine
+              </Text>
+            </HapticPressable>
+
+            <HapticPressable
+              accessibilityRole="button"
+              disabled={saving}
+              hitSlop={8}
+              onPress={leave}
+              style={({ pressed }) => [styles.notNow, pressed && styles.notNowPressed]}
+            >
+              <Text style={styles.notNowText} maxFontSizeMultiplier={1.2}>
+                Not now
+              </Text>
+            </HapticPressable>
+          </>
+        )}
+      </Overlay>
+    </Animated.View>
+  );
+}
+
+type OverlayProps = {
+  visible: boolean;
+  onDismiss: () => void;
+  blurTarget: RefObject<ComponentRef<typeof View> | null>;
+  topInset: number;
+  /** Sit near the top instead of the middle, leaving room for the keyboard. */
+  alignTop?: boolean;
+  children: ReactNode;
+};
+
+/** A panel over the blurred, darkened workout. Tapping the backdrop calls onDismiss. */
+function Overlay({ visible, onDismiss, blurTarget, topInset, alignTop, children }: OverlayProps) {
+  const [shown] = useState(() => new Animated.Value(0));
+  const [mounted, setMounted] = useState(visible);
+  // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
+  if (visible && !mounted) setMounted(true);
+
+  useEffect(() => {
+    Animated.timing(shown, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? 240 : 180,
+      easing: visible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && !visible) setMounted(false);
+    });
+  }, [visible, shown]);
+
+  if (!mounted) return null;
+
+  return (
+    <Animated.View
+      style={[StyleSheet.absoluteFill, { opacity: shown }]}
+      pointerEvents={visible ? 'auto' : 'none'}
+    >
+      <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onDismiss}>
+        <BlurView
+          blurTarget={blurTarget}
+          blurMethod="dimezisBlurView"
+          intensity={36}
+          tint="dark"
+          style={StyleSheet.absoluteFill}
+        />
+        <View style={styles.overlayScrim} />
+      </Pressable>
+
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[
+          styles.overlayBody,
+          alignTop && { justifyContent: 'flex-start', paddingTop: topInset + 28 },
+        ]}
+        pointerEvents="box-none"
+      >
+        <Animated.View
+          style={[
+            styles.overlayPanel,
+            {
+              transform: [
+                { translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+                { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+              ],
+            },
+          ]}
+        >
+          {children}
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </Animated.View>
+  );
+}
+
+function RoundClose({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={8}
+      onPress={onPress}
+      style={({ pressed }) => [styles.cancel, pressed && styles.cancelPressed]}
+    >
+      <CloseIcon color={colors.text} />
+    </HapticPressable>
+  );
+}
+
+function ListRow({
+  index,
+  name,
+  detail,
+  onPress,
+  onRemove,
+}: {
+  index: number;
+  name: string;
+  detail: string;
+  /** Freestyle rows can be tapped to make that exercise the current one. */
+  onPress?: () => void;
+  /** Shows an ✕ at the end of the row. */
+  onRemove?: () => void;
+}) {
+  const content = (
+    <>
+      <Text style={styles.nextIndex} maxFontSizeMultiplier={1}>
+        {index}
+      </Text>
+      <Text style={styles.nextName} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {name}
+      </Text>
+      <Text style={styles.nextSets} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {detail}
+      </Text>
+      {onRemove && (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${name}`}
+          hitSlop={8}
+          onPress={onRemove}
+          style={({ pressed }) => [styles.rowRemove, pressed && styles.rowRemovePressed]}
+        >
+          <CloseIcon color={colors.onPrimary} />
+        </HapticPressable>
+      )}
+    </>
+  );
+  if (!onPress) return <View style={styles.nextRow}>{content}</View>;
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityHint="Makes this the current exercise"
+      onPress={onPress}
+      style={({ pressed }) => [styles.nextRow, pressed && styles.nextRowPressed]}
+    >
+      {content}
+    </HapticPressable>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text
+        style={styles.statValue}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={1}
+      >
+        {value}
+      </Text>
+      <Text style={styles.statLabel} maxFontSizeMultiplier={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function Timer({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.timer}>
+      <Text style={styles.timerLabel} maxFontSizeMultiplier={1}>
+        {label}
+      </Text>
+      <Text style={styles.timerValue} maxFontSizeMultiplier={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlayScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 18, 64, 0.3)',
+  },
+  overlayBody: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  overlayPanel: { width: '100%', maxWidth: 440, alignItems: 'center' },
+  overlayTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 24,
+    letterSpacing: -0.6,
+    textAlign: 'center',
+    color: colors.onPrimary,
+  },
+  overlayDetail: {
+    marginTop: 6,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: 'center',
+    color: 'rgba(255, 255, 255, 0.88)',
+    fontVariant: ['tabular-nums'],
+  },
+  endButton: {
+    width: '100%',
+    height: 60,
+    marginTop: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 30,
+    borderCurve: 'continuous',
+    backgroundColor: colors.danger,
+    boxShadow: '0 12px 32px rgba(255, 59, 78, 0.4)',
+  },
+  endButtonPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.dangerPressed },
+  endButtonText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
+  saveButton: {
+    width: '100%',
+    height: 60,
+    marginTop: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderRadius: 30,
+    borderCurve: 'continuous',
+    boxShadow: shadows.brand,
+  },
+  notNow: {
+    height: 44,
+    marginTop: 10,
+    paddingHorizontal: 22,
+    justifyContent: 'center',
+    borderRadius: 22,
+  },
+  notNowPressed: { backgroundColor: 'rgba(255, 255, 255, 0.12)' },
+  notNowText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
+  cancel: {
+    width: 48,
+    height: 48,
+    marginTop: 18,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    boxShadow: shadows.floating,
+  },
+  cancelPressed: { transform: [{ scale: 0.94 }] },
+
+  search: {
+    alignSelf: 'stretch',
+    height: 54,
+    marginTop: 18,
+    paddingHorizontal: 20,
+    borderRadius: 27,
+    backgroundColor: colors.surface,
+    fontFamily: fonts.medium,
+    fontSize: 16,
+    color: colors.text,
+  },
+  nameField: { marginTop: 20 },
+  suggestions: { alignSelf: 'stretch', marginTop: 10, flexGrow: 0 },
+  suggestionsContent: { gap: 6 },
+  suggestion: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    overflow: 'hidden',
+    borderRadius: 20,
+    borderCurve: 'continuous',
+  },
+  suggestionPlain: { backgroundColor: 'rgba(255, 255, 255, 0.94)' },
+  suggestionPressed: { backgroundColor: colors.tile },
+  suggestionText: { flex: 1, fontFamily: fonts.medium, fontSize: 16, color: colors.text },
+  customText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
+
+  content: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 18 },
+
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+  titles: { flex: 1, gap: 1 },
+  routineName: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },
+  sessionName: {
+    fontFamily: fonts.semiBold,
+    fontSize: 18,
+    letterSpacing: -0.3,
+    color: colors.onPrimary,
+  },
+  finish: {
+    height: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    borderRadius: 19,
+    backgroundColor: colors.danger,
+    boxShadow: '0 6px 18px rgba(255, 59, 78, 0.35)',
+  },
+  finishPressed: { transform: [{ scale: 0.96 }], backgroundColor: colors.dangerPressed },
+  finishText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.onPrimary },
+
+  clock: { alignItems: 'center', marginTop: 22 },
+  clockLabel: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    letterSpacing: 1.4,
+    color: colors.onPrimaryMuted,
+  },
+  clockTime: {
+    marginTop: 2,
+    // The black italic leans past its own box; padding keeps the last digit from clipping.
+    paddingHorizontal: 14,
+    fontFamily: fonts.display,
+    fontSize: 72,
+    lineHeight: 84,
+    letterSpacing: -2,
+    color: colors.onPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+
+  stats: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  stat: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 6 },
+  statValue: {
+    fontFamily: fonts.semiBold,
+    fontSize: 18,
+    letterSpacing: -0.3,
+    color: colors.onPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  statLabel: { fontFamily: fonts.medium, fontSize: 12, color: colors.onPrimaryMuted },
+  statDivider: { width: 1, height: 28, backgroundColor: 'rgba(255, 255, 255, 0.24)' },
+
+  card: {
+    marginTop: 18,
+    padding: 18,
+    borderRadius: 30,
+    borderCurve: 'continuous',
+    backgroundColor: colors.surface,
+    boxShadow: shadows.card,
+  },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cardTopRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  remove: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.tile,
+  },
+  removePressed: { transform: [{ scale: 0.92 }], backgroundColor: colors.tilePressed },
+  rowRemove: {
+    width: 30,
+    height: 30,
+    marginRight: -6,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  rowRemovePressed: { transform: [{ scale: 0.92 }], backgroundColor: 'rgba(255, 255, 255, 0.3)' },
+  cardLabel: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11.5,
+    letterSpacing: 1.2,
+    color: colors.icon,
+  },
+  setPill: {
+    height: 28,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: colors.tile,
+  },
+  setPillText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  exerciseName: {
+    marginTop: 12,
+    fontFamily: fonts.semiBold,
+    fontSize: 26,
+    letterSpacing: -0.7,
+    color: colors.text,
+  },
+  exerciseTarget: {
+    marginTop: 4,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    lineHeight: 21,
+    color: colors.icon,
+  },
+  setTrack: { marginTop: 16, flexDirection: 'row', gap: 6 },
+  setSegment: {
+    flex: 1,
+    height: 8,
+    overflow: 'hidden',
+    borderRadius: 4,
+    backgroundColor: colors.tile,
+  },
+  setSegmentCurrent: { backgroundColor: 'rgba(0, 123, 245, 0.28)' },
+  setSegmentDone: { backgroundColor: colors.brandDeep },
+  steppers: { marginTop: 16, gap: 8 },
+  logged: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  loggedSet: {
+    height: 30,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 69, 245, 0.16)',
+  },
+  loggedText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandDeep },
+  timers: { marginTop: 8, flexDirection: 'row', gap: 8 },
+  timer: {
+    flex: 1,
+    gap: 2,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    backgroundColor: colors.tile,
+  },
+  timerLabel: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
+  timerValue: {
+    fontFamily: fonts.semiBold,
+    fontSize: 20,
+    letterSpacing: -0.3,
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  complete: {
+    marginTop: 16,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderRadius: 28,
+    borderCurve: 'continuous',
+    boxShadow: shadows.brand,
+  },
+  completePressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
+  completeText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
+  addFirst: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  addNext: {
+    marginTop: 8,
+    height: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    borderRadius: 26,
+    borderCurve: 'continuous',
+    backgroundColor: colors.tile,
+  },
+  addNextPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tilePressed },
+  addNextText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
+  doneCard: { paddingBottom: 2 },
+
+  upNext: { marginTop: 22, gap: 8 },
+  upNextTitle: {
+    marginLeft: 4,
+    marginBottom: 2,
+    fontFamily: fonts.semiBold,
+    fontSize: 17,
+    letterSpacing: -0.3,
+    color: colors.onPrimary,
+  },
+  nextRow: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  nextRowPressed: { backgroundColor: 'rgba(255, 255, 255, 0.22)' },
+  nextIndex: {
+    width: 18,
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.onPrimaryMuted,
+  },
+  nextName: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimary },
+  nextSets: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
+});

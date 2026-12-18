@@ -20,6 +20,10 @@ export const colors = {
   // Upward brand gradient, applied top to bottom.
   brandGradient: ['#0045F5', '#007BF5', '#12B5F5'] as const,
   brandDeep: '#0045F5',
+
+  // Destructive or ending actions, like finishing a workout.
+  danger: '#FF3B4E',
+  dangerPressed: '#E52A3D',
 };
 
 export const fonts = {
