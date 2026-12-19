@@ -4,8 +4,8 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-nativ
 
 import { HapticPressable } from './HapticPressable';
 import { CloseIcon } from './icons';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 type Props = {
   visible: boolean;

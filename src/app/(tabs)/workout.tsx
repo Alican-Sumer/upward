@@ -2,11 +2,11 @@ import { BlurTargetView } from 'expo-blur';
 import { type ComponentRef, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { ActiveWorkoutScreen } from '../../ActiveWorkoutScreen';
-import { CreateRoutineScreen } from '../../CreateRoutineScreen';
-import { HomeScreen } from '../../HomeScreen';
+import { ActiveWorkoutScreen } from '../../components/workout/ActiveWorkoutScreen';
+import { CreateRoutineScreen } from '../../components/workout/CreateRoutineScreen';
+import { HomeScreen } from '../../components/screens/HomeScreen';
 import type { Routine } from '../../routines';
-import { StartWorkoutMenu } from '../../StartWorkoutMenu';
+import { StartWorkoutMenu } from '../../components/workout/StartWorkoutMenu';
 
 export default function WorkoutRoute() {
   const [startMenuOpen, setStartMenuOpen] = useState(false);

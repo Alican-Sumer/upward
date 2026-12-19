@@ -2,7 +2,7 @@ import { Tabs, type Href, router, usePathname } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { TabBar, tabBarBottomOffset, type TabName } from '../../TabBar';
+import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navigation/TabBar';
 
 const TAB_HREFS = {
   Workout: '/workout',

@@ -9,13 +9,13 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ActiveWorkoutScreen } from './src/ActiveWorkoutScreen';
-import { CreateRoutineScreen } from './src/CreateRoutineScreen';
-import { HomeScreen } from './src/HomeScreen';
-import { LeaderboardScreen } from './src/LeaderboardScreen';
+import { ActiveWorkoutScreen } from './src/components/workout/ActiveWorkoutScreen';
+import { CreateRoutineScreen } from './src/components/workout/CreateRoutineScreen';
+import { HomeScreen } from './src/components/screens/HomeScreen';
+import { LeaderboardScreen } from './src/components/screens/LeaderboardScreen';
 import type { Routine } from './src/routines';
-import { StartWorkoutMenu } from './src/StartWorkoutMenu';
-import { TabBar, tabBarBottomOffset, type TabName } from './src/TabBar';
+import { StartWorkoutMenu } from './src/components/workout/StartWorkoutMenu';
+import { TabBar, tabBarBottomOffset, type TabName } from './src/components/navigation/TabBar';
 
 SplashScreen.preventAutoHideAsync();
 

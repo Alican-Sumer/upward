@@ -2,9 +2,9 @@ import { type Dispatch, type SetStateAction, useEffect, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { buttonHaptic, HapticPressable } from './HapticPressable';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { buttonHaptic, HapticPressable } from '../common/HapticPressable';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 // Holding a button repeats the step after this long, then this often.
 const HOLD_DELAY_MS = 380;

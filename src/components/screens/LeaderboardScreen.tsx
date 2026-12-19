@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import { ProfileIcon } from './icons';
+import { ProfileIcon } from '../common/icons';
 import {
   COMPETITORS,
   CURRENT_LEAGUE,
@@ -14,10 +14,10 @@ import {
   HOURS_LEFT,
   LEAGUES,
   PROMOTION_SLOTS,
-} from './leaderboardData';
-import { TAB_BAR_HEIGHT, tabBarBottomOffset } from './TabBar';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+} from '../../leaderboardData';
+import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 // Matches HomeScreen: the layout is tightly sized, so cap system font scaling.
 const MAX_FONT_SCALE = 1.15;

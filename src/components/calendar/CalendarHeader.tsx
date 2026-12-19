@@ -9,12 +9,12 @@ import {
   FLAME_BADGE_WIDTH,
   FlameBadge,
   FlameIcon,
-} from './Flame';
-import { HapticPressable } from './HapticPressable';
-import { ChevronRightIcon, ProfileIcon } from './icons';
-import { CURRENT_STREAK, isStreakDay } from './streakData';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+} from '../common/Flame';
+import { HapticPressable } from '../common/HapticPressable';
+import { ChevronRightIcon, ProfileIcon } from '../common/icons';
+import { CURRENT_STREAK, isStreakDay } from '../../streakData';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
