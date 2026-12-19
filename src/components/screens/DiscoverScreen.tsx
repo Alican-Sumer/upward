@@ -1,12 +1,13 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { BrandFill } from '../common/BrandFill';
 import { FlameIcon } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
+import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import {
   type ActiveFriend,
   FEED,
@@ -76,33 +77,22 @@ export function DiscoverScreen() {
   const insets = useSafeAreaInsets();
   const tabBarBottom = tabBarBottomOffset(insets.bottom);
   const [feed, setFeed] = useState<Feed>('following');
-  const [refreshing, setRefreshing] = useState(false);
   // Bumped on refresh, so each card replays its entrance.
   const [refreshKey, setRefreshKey] = useState(0);
+  const { refreshControl, contentStyle } = useBrandRefresh(() => setRefreshKey((key) => key + 1));
 
   const posts = FEED.filter((post) => feed === 'everyone' || post.following);
 
-  const refresh = () => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-      setRefreshKey((key) => key + 1);
-    }, 900);
-  };
-
   return (
     <View style={styles.screen}>
+      <OverscrollBackdrop />
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={refresh}
-            tintColor={colors.onPrimary}
-            progressViewOffset={insets.top}
-          />
-        }
+        contentContainerStyle={[
+          contentStyle,
+          { flexGrow: 1, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 },
+        ]}
+        refreshControl={refreshControl}
       >
         <View style={styles.sheet}>
           <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
