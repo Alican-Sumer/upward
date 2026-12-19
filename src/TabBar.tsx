@@ -1,16 +1,17 @@
 import { StyleSheet, View } from 'react-native';
 
 import { HapticPressable } from './HapticPressable';
-import { CompassIcon, DumbbellIcon, TrophyIcon } from './icons';
+import { CompassIcon, DumbbellIcon, ProfileIcon, TrophyIcon } from './icons';
 import { useTheme, useThemedStyles } from './ThemeProvider';
 import { shadows, type ThemeColors } from './theme';
 
-export type TabName = 'Discover' | 'Workout' | 'Rankings';
+export type TabName = 'Discover' | 'Workout' | 'Rankings' | 'Profile';
 
 const TABS = [
   { label: 'Discover', Icon: CompassIcon },
   { label: 'Workout', Icon: DumbbellIcon },
   { label: 'Rankings', Icon: TrophyIcon },
+  { label: 'Profile', Icon: ProfileIcon },
 ] as const;
 
 export const TAB_BAR_HEIGHT = 62;
