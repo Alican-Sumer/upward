@@ -2,7 +2,7 @@ import { Tabs, type Href, router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navigation/TabBar';
-import { WorkoutOverlays } from '../../components/workout/WorkoutOverlays';
+import { WorkoutOverlays, useWorkoutOverlays } from '../../components/workout/WorkoutOverlays';
 
 const TAB_HREFS = {
   Workout: '/workout',
@@ -11,16 +11,28 @@ const TAB_HREFS = {
 } satisfies Record<Exclude<TabName, 'Discover'>, Href>;
 
 export default function TabLayout() {
+  return (
+    <WorkoutOverlays>
+      <TabLayoutContent />
+    </WorkoutOverlays>
+  );
+}
+
+function TabLayoutContent() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
+  const { isWorkoutFlowActive } = useWorkoutOverlays();
   const active = pathname.startsWith('/rankings')
     ? 'Rankings'
     : pathname.startsWith('/profile')
       ? 'Profile'
       : 'Workout';
+  const isMainNavigationPage = ['/discover', '/workout', '/rankings', '/profile'].includes(
+    pathname,
+  );
 
   return (
-    <WorkoutOverlays>
+    <>
       <Tabs
         screenOptions={{
           headerShown: false,
@@ -32,13 +44,15 @@ export default function TabLayout() {
         <Tabs.Screen name="rankings" />
         <Tabs.Screen name="profile" />
       </Tabs>
-      <TabBar
-        bottom={tabBarBottomOffset(insets.bottom)}
-        active={active}
-        onChange={(tab) => {
-          if (tab !== 'Discover') router.navigate(TAB_HREFS[tab]);
-        }}
-      />
-    </WorkoutOverlays>
+      {!isWorkoutFlowActive && isMainNavigationPage && (
+        <TabBar
+          bottom={tabBarBottomOffset(insets.bottom)}
+          active={active}
+          onChange={(tab) => {
+            if (tab !== 'Discover') router.navigate(TAB_HREFS[tab]);
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -3,6 +3,7 @@ import {
   type ComponentRef,
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useMemo,
   useRef,
@@ -15,7 +16,10 @@ import { CreateRoutineScreen } from './CreateRoutineScreen';
 import type { Routine } from '../../routines';
 import { StartWorkoutMenu } from './StartWorkoutMenu';
 
-type WorkoutOverlaysValue = { openStartMenu: () => void };
+type WorkoutOverlaysValue = {
+  isWorkoutFlowActive: boolean;
+  openStartMenu: () => void;
+};
 
 const WorkoutOverlaysContext = createContext<WorkoutOverlaysValue | null>(null);
 
@@ -28,7 +32,14 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
-  const value = useMemo(() => ({ openStartMenu: () => setStartMenuOpen(true) }), []);
+  const openStartMenu = useCallback(() => setStartMenuOpen(true), []);
+  const value = useMemo(
+    () => ({
+      isWorkoutFlowActive: startMenuOpen || creating || workout !== null,
+      openStartMenu,
+    }),
+    [creating, openStartMenu, startMenuOpen, workout],
+  );
 
   return (
     <WorkoutOverlaysContext.Provider value={value}>
