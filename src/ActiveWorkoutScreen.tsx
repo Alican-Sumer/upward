@@ -41,6 +41,9 @@ import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from './wo
 const MAX_FONT_SCALE = 1.15;
 // A rough planning figure per remaining set, including rest.
 const MINUTES_PER_SET = 2.5;
+// The card's set track: the gap between bars, and how many freestyle sets fit on a row.
+const SET_GAP = 6;
+const FREESTYLE_SETS_PER_ROW = 5;
 // A freestyle workout can use anything, so Add Exercise offers the whole library.
 const ALL_EQUIPMENT = new Set(EQUIPMENT.map((item) => item.id));
 
@@ -183,6 +186,13 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       cancelled = true;
     };
   }, [current, routine.category, freestyle]);
+
+  // Freestyle's set bars are sized so five fill a row, like a typical planned exercise.
+  const [trackWidth, setTrackWidth] = useState(0);
+  const freestyleSetWidth = Math.max(
+    0,
+    (trackWidth - SET_GAP * (FREESTYLE_SETS_PER_ROW - 1)) / FREESTYLE_SETS_PER_ROW,
+  );
 
   // A quick cheer after every set, and confetti once the last planned set is done.
   const [cheer, setCheer] = useState<CheerMessage | null>(null);
@@ -346,6 +356,9 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       ?.then((id) => finishWorkout(id, endedAt))
       .catch((error) => console.warn('Could not save the workout', error));
     if (freestyle && setsDone > 0) {
+      // A freestyle session has no last planned set, so it celebrates here instead.
+      setConfetti((burst) => burst + 1);
+      successHaptic();
       setRoutineName(defaultRoutineName(startedAt));
       setFinishStage('save');
     } else {
@@ -530,6 +543,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                     appears with each set: the ones done, then the one you're on. */}
                 <View
                   style={[styles.setTrack, freestyle && styles.setTrackOpen]}
+                  onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
                   accessibilityElementsHidden
                 >
                   {Array.from({ length: freestyle ? setIndex + 1 : current.sets }, (_, i) => (
@@ -537,7 +551,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                       key={`${exerciseIndex}-${i}`}
                       done={i < setIndex}
                       current={i === setIndex}
-                      square={freestyle}
+                      width={freestyle ? freestyleSetWidth : undefined}
                     />
                   ))}
                 </View>
@@ -599,24 +613,18 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                   </HapticPressable>
                 )}
               </View>
-            ) : allDone ? (
+            ) : (
+              // No exercise in progress: a message straight on the blue background.
               <View style={styles.allDone} accessible accessibilityRole="summary">
                 <Text style={styles.allDoneTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  All sets done
+                  {allDone ? 'All sets done' : setsDone > 0 ? 'Queue is clear' : 'Freestyle session'}
                 </Text>
                 <Text style={styles.allDoneDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  Great work. Tap Finish to wrap up your workout.
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.card}>
-                <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {setsDone > 0 ? 'Queue is clear' : 'Freestyle session'}
-                </Text>
-                <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {setsDone > 0
-                    ? 'Add another exercise with + below, or tap Finish to wrap up.'
-                    : 'The clock is running. Tap + below to add your first exercise.'}
+                  {allDone
+                    ? 'Great work. Tap Finish to wrap up your workout.'
+                    : setsDone > 0
+                      ? 'Add another exercise with + below, or tap Finish to wrap up.'
+                      : 'The clock is running. Tap + below to add your first exercise.'}
                 </Text>
               </View>
             )}
@@ -681,7 +689,6 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
         </ScrollView>
       </BlurTargetView>
 
-      <Confetti burst={confetti} />
       <Cheer message={cheer} blurTarget={blurTarget} />
 
       <Overlay
@@ -811,6 +818,9 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
           </>
         )}
       </Overlay>
+
+      {/* Last, so a finished freestyle session's confetti falls over the save prompt too. */}
+      <Confetti burst={confetti} />
     </Animated.View>
   );
 }
@@ -962,16 +972,16 @@ function ListRow({
 function SetSegment({
   done,
   current,
-  square,
+  width,
 }: {
   done: boolean;
   current: boolean;
-  /** Freestyle's fixed-size squares, added one per set, instead of a bar split evenly. */
-  square: boolean;
+  /** Freestyle's fixed-width bars, added one per set, instead of a bar split evenly. */
+  width?: number;
 }) {
   const styles = useStyles();
   const [fill] = useState(() => new Animated.Value(done ? 1 : 0));
-  const [grow] = useState(() => new Animated.Value(square && current ? 0 : 1));
+  const [grow] = useState(() => new Animated.Value(width !== undefined && current ? 0 : 1));
   useEffect(() => {
     Animated.spring(fill, {
       toValue: done ? 1 : 0,
@@ -980,7 +990,7 @@ function SetSegment({
       useNativeDriver: true,
     }).start();
   }, [done, fill]);
-  // A freestyle square grows in when it first appears.
+  // A freestyle bar grows in when it first appears.
   useEffect(() => {
     Animated.spring(grow, { toValue: 1, speed: 24, bounciness: 8, useNativeDriver: true }).start();
   }, [grow]);
@@ -988,9 +998,9 @@ function SetSegment({
     <Animated.View
       style={[
         styles.setSegment,
-        square && styles.setSquare,
+        width !== undefined && { flex: 0, width },
         current && styles.setSegmentCurrent,
-        { transform: [{ scale: grow }] },
+        { transform: [{ scaleX: grow }] },
       ]}
     >
       <Animated.View
@@ -1270,7 +1280,7 @@ function createStyles(colors: ThemeColors) {
     lineHeight: 21,
     color: colors.icon,
   },
-  setTrack: { marginTop: 16, flexDirection: 'row', gap: 6 },
+  setTrack: { marginTop: 16, flexDirection: 'row', gap: SET_GAP },
   setSegment: {
     flex: 1,
     height: 8,
@@ -1280,7 +1290,6 @@ function createStyles(colors: ThemeColors) {
   },
   setSegmentCurrent: { backgroundColor: colors.brandSoft },
   setTrackOpen: { flexWrap: 'wrap' },
-  setSquare: { flex: 0, width: 26, height: 26, borderRadius: 8 },
   steppers: { marginTop: 16, gap: 8 },
   timers: { marginTop: 8, flexDirection: 'row', gap: 8 },
   timer: {

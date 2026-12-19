@@ -470,9 +470,9 @@ function RoutineCarousel({
           easing: Easing.bezier(0.22, 1, 0.36, 1),
           useNativeDriver: false,
         }).start(() => {
+          // Don't reset pop/slot here: native values update before React drops the card,
+          // so it would flash back at full size for a frame. The next delete resets them.
           latest.current.onRemoved?.(removingId);
-          pop.setValue(0);
-          slot.setValue(1);
         });
       });
     });
