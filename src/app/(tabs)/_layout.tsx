@@ -5,10 +5,11 @@ import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navig
 import { WorkoutOverlays, useWorkoutOverlays } from '../../components/workout/WorkoutOverlays';
 
 const TAB_HREFS = {
+  Discover: '/discover',
   Workout: '/workout',
   Rankings: '/rankings',
   Profile: '/profile',
-} satisfies Record<Exclude<TabName, 'Discover'>, Href>;
+} satisfies Record<TabName, Href>;
 
 export default function TabLayout() {
   return (
@@ -22,7 +23,9 @@ function TabLayoutContent() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { isWorkoutFlowActive } = useWorkoutOverlays();
-  const active = pathname.startsWith('/rankings')
+  const active: TabName = pathname.startsWith('/discover')
+    ? 'Discover'
+    : pathname.startsWith('/rankings')
     ? 'Rankings'
     : pathname.startsWith('/profile')
       ? 'Profile'
@@ -48,9 +51,7 @@ function TabLayoutContent() {
         <TabBar
           bottom={tabBarBottomOffset(insets.bottom)}
           active={active}
-          onChange={(tab) => {
-            if (tab !== 'Discover') router.navigate(TAB_HREFS[tab]);
-          }}
+          onChange={(tab) => router.navigate(TAB_HREFS[tab])}
         />
       )}
     </>

@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ChevronRightIcon, SettingsIcon } from '../../components/common/icons';
+import { ChevronRightIcon, DumbbellIcon, SettingsIcon } from '../../components/common/icons';
 import { HapticPressable } from '../../components/common/HapticPressable';
 import { useTheme, useThemedStyles } from '../../components/providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
@@ -17,6 +17,21 @@ export default function ProfileRoute() {
       <Text accessibilityRole="header" style={styles.title}>
         Profile
       </Text>
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel="My Workouts"
+        onPress={() => router.push('/my-workouts')}
+        style={({ pressed }) => [styles.settingsLink, pressed && styles.settingsLinkPressed]}
+      >
+        <View style={styles.settingsIcon}>
+          <DumbbellIcon color={colors.brandAccent} />
+        </View>
+        <View style={styles.settingsCopy}>
+          <Text style={styles.settingsTitle}>My Workouts</Text>
+          <Text style={styles.settingsDescription}>Every session and its stats</Text>
+        </View>
+        <ChevronRightIcon color={colors.icon} />
+      </HapticPressable>
       <HapticPressable
         accessibilityRole="button"
         accessibilityLabel="Settings"
@@ -48,6 +63,7 @@ function createStyles(colors: ThemeColors) {
     },
     settingsLink: {
       minHeight: 76,
+      marginBottom: 12,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 14,

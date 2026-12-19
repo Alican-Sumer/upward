@@ -72,6 +72,8 @@ function AppNavigator() {
         <Stack.Screen name="index" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="my-workouts/index" />
+        <Stack.Screen name="my-workouts/[id]" />
       </Stack>
     </View>
   );

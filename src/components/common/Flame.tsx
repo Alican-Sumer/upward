@@ -21,10 +21,10 @@ const ICON_PATH =
   'M8 10.6C8.4 12 9.4 12.8 10.1 13.7C10.7 14.5 10.9 15.1 10.9 15.7C10.9 17 9.6 17.6 8 17.6C6.4 17.6 5.1 17 5.1 15.7C5.1 14.6 5.8 13.8 6.6 13.2C6.8 13.9 7.1 14.3 7.5 14.6C7.3 13.3 7.5 11.9 8 10.6Z';
 
 /** A still white flame, for the streak counter. */
-export function FlameIcon({ size }: { size: number }) {
+export function FlameIcon({ size, color = '#FFFFFF' }: { size: number; color?: string }) {
   return (
     <Svg width={size} height={size * 1.25} viewBox="0 0 16 20">
-      <Path fill="#FFFFFF" fillRule="evenodd" d={ICON_PATH} />
+      <Path fill={color} fillRule="evenodd" d={ICON_PATH} />
     </Svg>
   );
 }

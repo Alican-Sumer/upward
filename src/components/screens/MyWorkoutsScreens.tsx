@@ -1,0 +1,656 @@
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { BrandFill } from '../common/BrandFill';
+import { HapticPressable } from '../common/HapticPressable';
+import { ChevronLeftIcon, ChevronRightIcon } from '../common/icons';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import {
+  MY_WORKOUTS,
+  type PastExercise,
+  type PastWorkout,
+  workoutDate,
+  workoutTotals,
+} from '../../myWorkoutsData';
+import { fonts, shadows, type ThemeColors } from '../../theme';
+import { useReducedMotion } from '../../useReducedMotion';
+
+// Same cap as the live workout screen.
+const MAX_FONT_SCALE = 1.2;
+const WEIGHT_UNIT = 'kg';
+
+function formatClock(totalSec: number) {
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = String(totalSec % 60).padStart(2, '0');
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+function formatMinutes(totalSec: number) {
+  const minutes = Math.round(totalSec / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function formatNumber(value: number) {
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function formatVolume(kg: number) {
+  return kg >= 1000 ? `${(kg / 1000).toFixed(1)}k ${WEIGHT_UNIT}` : `${formatNumber(kg)} ${WEIGHT_UNIT}`;
+}
+
+function formatWeight(weight: number) {
+  if (weight === 0) return 'BW';
+  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${WEIGHT_UNIT}`;
+}
+
+function formatSet(exercise: PastExercise, set: PastExercise['sets'][number]) {
+  if (exercise.timed) return `${set.reps}s`;
+  return `${formatWeight(set.weight)} × ${set.reps}`;
+}
+
+function dayLabel(workout: PastWorkout) {
+  if (workout.daysAgo === 0) return 'Today';
+  if (workout.daysAgo === 1) return 'Yesterday';
+  return workoutDate(workout).toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function timeLabel(workout: PastWorkout) {
+  return workoutDate(workout).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+/** The top set: heaviest weight, then most reps. */
+function bestSet(exercise: PastExercise) {
+  return exercise.sets.reduce((best, set) =>
+    set.weight > best.weight || (set.weight === best.weight && set.reps > best.reps) ? set : best,
+  );
+}
+
+/** Content rises in as the screen opens, like the live workout screen. */
+function useRise() {
+  const reduced = useReducedMotion();
+  const [entrance] = useState(() => new Animated.Value(reduced ? 1 : 0));
+  useEffect(() => {
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: reduced ? 0 : 380,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [entrance, reduced]);
+  return {
+    opacity: entrance,
+    transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+  };
+}
+
+function TopBar({ eyebrow, title }: { eyebrow: string; title: string }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  return (
+    <View style={styles.topBar}>
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+        hitSlop={6}
+        onPress={() => (router.canGoBack() ? router.back() : router.replace('/profile'))}
+        style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
+      >
+        <ChevronLeftIcon color={colors.onPrimary} />
+      </HapticPressable>
+      <View style={styles.titles}>
+        <Text style={styles.eyebrow} numberOfLines={1} maxFontSizeMultiplier={1.1}>
+          {eyebrow}
+        </Text>
+        <Text
+          accessibilityRole="header"
+          style={styles.title}
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.1}
+        >
+          {title}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function StatStrip({ stats }: { stats: { label: string; value: string }[] }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.stats}>
+      {stats.map((stat, i) => (
+        <View key={stat.label} style={styles.statWrap}>
+          {i > 0 && <View style={styles.statDivider} />}
+          <View
+            style={styles.stat}
+            accessible
+            accessibilityLabel={`${stat.label} ${stat.value}`}
+          >
+            <Text
+              style={styles.statValue}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1}
+            >
+              {stat.value}
+            </Text>
+            <Text style={styles.statLabel} maxFontSizeMultiplier={1}>
+              {stat.label}
+            </Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Every saved workout, newest first, grouped by month. */
+export function MyWorkoutsScreen() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const rise = useRise();
+
+  const thisMonth = MY_WORKOUTS.filter((workout) => {
+    const date = workoutDate(workout);
+    const now = new Date();
+    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+  });
+  const monthSeconds = thisMonth.reduce((sum, workout) => sum + workout.durationSec, 0);
+  const monthVolume = thisMonth.reduce((sum, workout) => sum + workoutTotals(workout).volume, 0);
+
+  const groups: { month: string; workouts: PastWorkout[] }[] = [];
+  for (const workout of MY_WORKOUTS) {
+    const month = workoutDate(workout).toLocaleDateString(undefined, {
+      month: 'long',
+      year: 'numeric',
+    });
+    const group = groups.at(-1);
+    if (group?.month === month) group.workouts.push(workout);
+    else groups.push({ month, workouts: [workout] });
+  }
+
+  return (
+    <View style={styles.screen}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 32 },
+        ]}
+      >
+        <Animated.View style={rise}>
+          <TopBar eyebrow="Profile" title="My Workouts" />
+
+          <View style={styles.hero} accessible accessibilityLabel={`${MY_WORKOUTS.length} workouts`}>
+            <Text style={styles.heroLabel} maxFontSizeMultiplier={1}>
+              WORKOUTS
+            </Text>
+            <Text style={styles.heroValue} maxFontSizeMultiplier={1}>
+              {MY_WORKOUTS.length}
+            </Text>
+          </View>
+
+          <StatStrip
+            stats={[
+              { label: 'This month', value: String(thisMonth.length) },
+              { label: 'Time', value: formatMinutes(monthSeconds) },
+              { label: 'Volume', value: formatVolume(monthVolume) },
+            ]}
+          />
+
+          {groups.map((group) => (
+            <View key={group.month} style={styles.section}>
+              <Text
+                accessibilityRole="header"
+                style={styles.sectionTitle}
+                maxFontSizeMultiplier={MAX_FONT_SCALE}
+              >
+                {group.month}
+              </Text>
+              {group.workouts.map((workout) => {
+                const totals = workoutTotals(workout);
+                return (
+                  <HapticPressable
+                    key={workout.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${workout.session}, ${dayLabel(workout)}`}
+                    accessibilityHint="Opens this workout's stats"
+                    onPress={() =>
+                      router.push({ pathname: '/my-workouts/[id]', params: { id: workout.id } })
+                    }
+                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                  >
+                    <View style={styles.dateBadge}>
+                      <Text style={styles.dateDay} maxFontSizeMultiplier={1}>
+                        {workoutDate(workout).getDate()}
+                      </Text>
+                      <Text style={styles.dateWeekday} maxFontSizeMultiplier={1}>
+                        {workoutDate(workout)
+                          .toLocaleDateString(undefined, { weekday: 'short' })
+                          .toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.rowCopy}>
+                      <View style={styles.rowTitleLine}>
+                        <Text
+                          style={styles.rowTitle}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={MAX_FONT_SCALE}
+                        >
+                          {workout.session}
+                        </Text>
+                        {totals.prs > 0 && (
+                          <View style={styles.prPill}>
+                            <Text style={styles.prPillText} maxFontSizeMultiplier={1}>
+                              {totals.prs === 1 ? 'PR' : `${totals.prs} PRs`}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text
+                        style={styles.rowDetail}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={MAX_FONT_SCALE}
+                      >
+                        {formatMinutes(workout.durationSec)} · {totals.sets} sets
+                        {totals.volume > 0 ? ` · ${formatVolume(totals.volume)}` : ''}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon color={colors.onPrimary} />
+                  </HapticPressable>
+                );
+              })}
+            </View>
+          ))}
+        </Animated.View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/** One finished workout, laid out like the live workout screen it was logged on. */
+export function WorkoutDetailScreen({ id }: { id: string }) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const rise = useRise();
+  const workout = MY_WORKOUTS.find((item) => item.id === id);
+
+  if (!workout) {
+    return (
+      <View style={styles.screen}>
+        <BrandFill style={StyleSheet.absoluteFill} />
+        <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+          <TopBar eyebrow="My Workouts" title="Not found" />
+          <View style={styles.empty}>
+            <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              Workout not found
+            </Text>
+            <Text style={styles.emptyDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              It may have been removed.
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  const totals = workoutTotals(workout);
+
+  return (
+    <View style={styles.screen}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 32 },
+        ]}
+      >
+        <Animated.View style={rise}>
+          <TopBar eyebrow={workout.routine} title={workout.session} />
+
+          <Text style={styles.when} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {dayLabel(workout)} · {timeLabel(workout)}
+          </Text>
+
+          <View
+            style={styles.clock}
+            accessible
+            accessibilityLabel={`Duration ${formatClock(workout.durationSec)}`}
+          >
+            <Text style={styles.heroLabel} maxFontSizeMultiplier={1}>
+              DURATION
+            </Text>
+            <Text style={styles.clockTime} maxFontSizeMultiplier={1}>
+              {formatClock(workout.durationSec)}
+            </Text>
+          </View>
+
+          <StatStrip
+            stats={[
+              { label: 'Sets', value: String(totals.sets) },
+              { label: 'Exercises', value: String(totals.exercises) },
+              { label: 'Volume', value: totals.volume > 0 ? formatVolume(totals.volume) : 'BW' },
+              { label: totals.prs === 1 ? 'PR' : 'PRs', value: String(totals.prs) },
+            ]}
+          />
+
+          {workout.exercises.map((exercise, i) => (
+            <ExerciseCard key={`${exercise.name}-${i}`} exercise={exercise} index={i} />
+          ))}
+        </Animated.View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function ExerciseCard({ exercise, index }: { exercise: PastExercise; index: number }) {
+  const styles = useStyles();
+  const best = bestSet(exercise);
+  const volume = exercise.timed
+    ? 0
+    : exercise.sets.reduce((sum, set) => sum + set.weight * set.reps, 0);
+  const summary = exercise.timed
+    ? `${exercise.sets.length} sets · longest ${Math.max(...exercise.sets.map((set) => set.reps))}s`
+    : `${exercise.sets.length} sets · top ${formatSet(exercise, best)}${
+        volume > 0 ? ` · ${formatNumber(volume)} ${WEIGHT_UNIT}` : ''
+      }`;
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardLabel} maxFontSizeMultiplier={1}>
+        EXERCISE {index + 1}
+      </Text>
+      <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {exercise.name}
+      </Text>
+      <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {summary}
+      </Text>
+
+      {/* Every set was done, so the whole track is filled, same as a finished live card. */}
+      <View style={styles.setTrack} accessibilityElementsHidden>
+        {exercise.sets.map((_, i) => (
+          <View key={i} style={styles.setSegment}>
+            <BrandFill style={StyleSheet.absoluteFill} />
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.setList}>
+        {exercise.sets.map((set, i) => (
+          <View
+            key={i}
+            style={styles.setRow}
+            accessible
+            accessibilityLabel={`Set ${i + 1}, ${formatSet(exercise, set)}${set.pr ? ', personal record' : ''}`}
+          >
+            <Text style={styles.setIndex} maxFontSizeMultiplier={1}>
+              {i + 1}
+            </Text>
+            <Text style={styles.setValue} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {formatSet(exercise, set)}
+            </Text>
+            {set.pr && (
+              <View style={styles.prBadge}>
+                <BrandFill style={StyleSheet.absoluteFill} />
+                <Text style={styles.prBadgeText} maxFontSizeMultiplier={1}>
+                  PR
+                </Text>
+              </View>
+            )}
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    screen: { flex: 1 },
+    content: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 18 },
+
+    topBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+    back: {
+      width: 40,
+      height: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    },
+    backPressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
+    titles: { flex: 1, gap: 1 },
+    eyebrow: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },
+    title: {
+      fontFamily: fonts.semiBold,
+      fontSize: 18,
+      letterSpacing: -0.3,
+      color: colors.onPrimary,
+    },
+
+    hero: { alignItems: 'center', marginTop: 22 },
+    heroLabel: {
+      fontFamily: fonts.semiBold,
+      fontSize: 12,
+      letterSpacing: 1.4,
+      color: colors.onPrimaryMuted,
+    },
+    heroValue: {
+      marginTop: 2,
+      // The black italic leans past its own box; padding keeps the last digit from clipping.
+      paddingHorizontal: 14,
+      fontFamily: fonts.display,
+      fontSize: 72,
+      lineHeight: 84,
+      letterSpacing: -2,
+      color: colors.onPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    when: {
+      marginTop: 14,
+      textAlign: 'center',
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      color: colors.onPrimaryMuted,
+    },
+    clock: { alignItems: 'center', marginTop: 8 },
+    clockTime: {
+      marginTop: 2,
+      paddingHorizontal: 14,
+      fontFamily: fonts.display,
+      fontSize: 72,
+      lineHeight: 84,
+      letterSpacing: -2,
+      color: colors.onPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+
+    stats: {
+      marginTop: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      borderRadius: 22,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.24)',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    },
+    statWrap: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+    stat: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 6 },
+    statValue: {
+      fontFamily: fonts.semiBold,
+      fontSize: 18,
+      letterSpacing: -0.3,
+      color: colors.onPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    statLabel: { fontFamily: fonts.medium, fontSize: 12, color: colors.onPrimaryMuted },
+    statDivider: { width: 1, height: 28, backgroundColor: 'rgba(255, 255, 255, 0.24)' },
+
+    section: { marginTop: 24, gap: 8 },
+    sectionTitle: {
+      marginLeft: 4,
+      marginBottom: 2,
+      fontFamily: fonts.semiBold,
+      fontSize: 17,
+      letterSpacing: -0.3,
+      color: colors.onPrimary,
+    },
+    row: {
+      minHeight: 72,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      paddingLeft: 10,
+      paddingRight: 18,
+      paddingVertical: 10,
+      borderRadius: 22,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.22)',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    },
+    rowPressed: { transform: [{ scale: 0.98 }], backgroundColor: 'rgba(255, 255, 255, 0.22)' },
+    dateBadge: {
+      width: 50,
+      height: 50,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 16,
+      borderCurve: 'continuous',
+      backgroundColor: colors.surface,
+    },
+    dateDay: {
+      fontFamily: fonts.display,
+      fontSize: 20,
+      lineHeight: 23,
+      paddingHorizontal: 3,
+      color: colors.brandAccent,
+    },
+    dateWeekday: {
+      fontFamily: fonts.semiBold,
+      fontSize: 10,
+      letterSpacing: 0.8,
+      color: colors.icon,
+    },
+    rowCopy: { flex: 1, gap: 3 },
+    rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    rowTitle: { flexShrink: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
+    rowDetail: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
+    prPill: {
+      height: 20,
+      paddingHorizontal: 7,
+      justifyContent: 'center',
+      borderRadius: 10,
+      backgroundColor: colors.onPrimary,
+    },
+    prPillText: {
+      fontFamily: fonts.semiBold,
+      fontSize: 10.5,
+      letterSpacing: 0.5,
+      color: '#0045F5',
+    },
+
+    card: {
+      marginTop: 18,
+      padding: 18,
+      borderRadius: 30,
+      borderCurve: 'continuous',
+      backgroundColor: colors.surface,
+      boxShadow: shadows.card,
+    },
+    cardLabel: {
+      fontFamily: fonts.semiBold,
+      fontSize: 11.5,
+      letterSpacing: 1.2,
+      color: colors.icon,
+    },
+    exerciseName: {
+      marginTop: 12,
+      fontFamily: fonts.semiBold,
+      fontSize: 24,
+      letterSpacing: -0.6,
+      color: colors.text,
+    },
+    exerciseTarget: {
+      marginTop: 4,
+      fontFamily: fonts.medium,
+      fontSize: 15,
+      lineHeight: 21,
+      color: colors.icon,
+    },
+    setTrack: { marginTop: 16, flexDirection: 'row', gap: 6 },
+    setSegment: { flex: 1, height: 8, overflow: 'hidden', borderRadius: 4 },
+    setList: { marginTop: 14, gap: 6 },
+    setRow: {
+      minHeight: 46,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingHorizontal: 14,
+      borderRadius: 16,
+      borderCurve: 'continuous',
+      backgroundColor: colors.tile,
+    },
+    setIndex: {
+      width: 18,
+      fontFamily: fonts.semiBold,
+      fontSize: 14,
+      color: colors.icon,
+      fontVariant: ['tabular-nums'],
+    },
+    setValue: {
+      flex: 1,
+      fontFamily: fonts.semiBold,
+      fontSize: 16,
+      letterSpacing: -0.2,
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    prBadge: {
+      height: 22,
+      paddingHorizontal: 8,
+      justifyContent: 'center',
+      overflow: 'hidden',
+      borderRadius: 11,
+    },
+    prBadgeText: {
+      fontFamily: fonts.semiBold,
+      fontSize: 11,
+      letterSpacing: 0.6,
+      color: colors.onPrimary,
+    },
+
+    empty: { marginTop: 80, alignItems: 'center' },
+    emptyTitle: {
+      paddingHorizontal: 6,
+      fontFamily: fonts.display,
+      fontSize: 32,
+      lineHeight: 40,
+      letterSpacing: -1,
+      color: colors.onPrimary,
+    },
+    emptyDetail: { marginTop: 6, fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimaryMuted },
+  });
+}

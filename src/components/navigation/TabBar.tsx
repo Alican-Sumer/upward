@@ -144,7 +144,7 @@ export function TabBar({ bottom, active, onChange }: Props) {
           bounce={!reducedMotion}
           onPress={() => {
             // Slide right away rather than waiting for the route to change.
-            if (label !== 'Discover') moveBubble(TABS.findIndex((tab) => tab.label === label));
+            moveBubble(TABS.findIndex((tab) => tab.label === label));
             onChange(label);
           }}
         >
