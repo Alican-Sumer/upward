@@ -2,8 +2,8 @@ import { BlurView } from 'expo-blur';
 import { type ComponentRef, type RefObject, useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
-import { fonts } from './theme';
-import { useReducedMotion } from './useReducedMotion';
+import { fonts } from '../../theme';
+import { useReducedMotion } from '../../useReducedMotion';
 
 /** Short, upbeat lines shown after each completed set. */
 export const CHEERS = [

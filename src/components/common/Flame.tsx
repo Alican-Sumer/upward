@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { useReducedMotion } from './useReducedMotion';
+import { useReducedMotion } from '../../useReducedMotion';
 
 /** Flame badge size; the number sits in its round lower body. */
 export const FLAME_BADGE_WIDTH = 40;

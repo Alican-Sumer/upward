@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { ThemeProvider, useTheme } from '../ThemeProvider';
+import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
 import { loadThemePreference } from '../workoutHistory';
 import type { ThemePreference } from '../theme';
 

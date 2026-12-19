@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { saveThemePreference } from './workoutHistory';
-import { darkColors, lightColors, type ThemeColors, type ThemePreference } from './theme';
+import { saveThemePreference } from '../../workoutHistory';
+import { darkColors, lightColors, type ThemeColors, type ThemePreference } from '../../theme';
 
 type ThemeContextValue = {
   colors: ThemeColors;

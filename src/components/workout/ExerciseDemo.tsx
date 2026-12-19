@@ -3,12 +3,12 @@ import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
-import { demoPhotos, demoVideoUrl } from './exerciseDemos';
-import { HapticPressable } from './HapticPressable';
-import { PlayIcon } from './icons';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
-import { useReducedMotion } from './useReducedMotion';
+import { demoPhotos, demoVideoUrl } from '../../exerciseDemos';
+import { HapticPressable } from '../common/HapticPressable';
+import { PlayIcon } from '../common/icons';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
+import { useReducedMotion } from '../../useReducedMotion';
 
 const FADE_MS = 380;
 const HOLD_MS = 750;

@@ -13,12 +13,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CALENDAR_CLOSED_HEIGHT, CalendarHeader } from './CalendarHeader';
-import { HapticPressable } from './HapticPressable';
-import { ArrowRightIcon, PlayIcon } from './icons';
-import { TAB_BAR_HEIGHT, tabBarBottomOffset } from './TabBar';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { CALENDAR_CLOSED_HEIGHT, CalendarHeader } from '../calendar/CalendarHeader';
+import { HapticPressable } from '../common/HapticPressable';
+import { ArrowRightIcon, PlayIcon } from '../common/icons';
+import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 // The layout is tightly sized, so limit how far system font scaling can stretch it.
 const MAX_FONT_SCALE = 1.15;

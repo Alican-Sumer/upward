@@ -22,21 +22,21 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BrandFill } from './BrandFill';
-import { ConfirmDialog } from './ConfirmDialog';
+import { BrandFill } from '../common/BrandFill';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ExerciseDemo } from './ExerciseDemo';
-import { HapticPressable, successHaptic } from './HapticPressable';
-import { CloseIcon, PlayIcon, PlusIcon } from './icons';
-import { EQUIPMENT } from './equipment';
-import type { LibraryExercise } from './exerciseLibrary';
+import { HapticPressable, successHaptic } from '../common/HapticPressable';
+import { CloseIcon, PlayIcon, PlusIcon } from '../common/icons';
+import { EQUIPMENT } from '../../equipment';
+import type { LibraryExercise } from '../../exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
-import { type Exercise, FREESTYLE, type Routine } from './routines';
-import { saveRoutine } from './savedRoutines';
+import { type Exercise, FREESTYLE, type Routine } from '../../routines';
+import { saveRoutine } from '../../savedRoutines';
 import { Stepper } from './Stepper';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
-import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from './workoutHistory';
+import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from '../../workoutHistory';
 
 const MAX_FONT_SCALE = 1.15;
 // A rough planning figure per remaining set, including rest.

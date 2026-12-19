@@ -3,6 +3,7 @@ import {
   type ComponentRef,
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useMemo,
   useRef,
@@ -12,18 +13,17 @@ import { StyleSheet, View } from 'react-native';
 
 import { ActiveWorkoutScreen } from './ActiveWorkoutScreen';
 import { CreateRoutineScreen } from './CreateRoutineScreen';
-import type { Routine } from './routines';
+import type { Routine } from '../../routines';
 import { type StartMenuStep, StartWorkoutMenu } from './StartWorkoutMenu';
 
-type WorkoutOverlaysValue = { openStartMenu: () => void };
+type WorkoutOverlaysValue = {
+  isWorkoutFlowActive: boolean;
+  openStartMenu: () => void;
+};
 
 const WorkoutOverlaysContext = createContext<WorkoutOverlaysValue | null>(null);
 
-/**
- * Hosts the full-screen workout flows (Start Workout menu, Create a Routine, the live workout)
- * above everything passed as children, the tab bar included. The children are the blur target,
- * so the Start Workout menu frosts the tab bar along with the screen.
- */
+/** Hosts full-screen workout flows above the tab navigation. */
 export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [startMenuOpen, setStartMenuOpen] = useState(false);
   // Start Workout opens the menu at the top; saving a routine opens it on Your Routines.
@@ -34,14 +34,16 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
+  const openStartMenu = useCallback(() => {
+    setMenuStep('options');
+    setStartMenuOpen(true);
+  }, []);
   const value = useMemo(
     () => ({
-      openStartMenu: () => {
-        setMenuStep('options');
-        setStartMenuOpen(true);
-      },
+      isWorkoutFlowActive: startMenuOpen || creating || workout !== null,
+      openStartMenu,
     }),
-    [],
+    [creating, openStartMenu, startMenuOpen, workout],
   );
 
   return (

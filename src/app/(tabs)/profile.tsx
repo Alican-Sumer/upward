@@ -2,9 +2,9 @@ import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ChevronRightIcon, SettingsIcon } from '../../icons';
-import { HapticPressable } from '../../HapticPressable';
-import { useTheme, useThemedStyles } from '../../ThemeProvider';
+import { ChevronRightIcon, SettingsIcon } from '../../components/common/icons';
+import { HapticPressable } from '../../components/common/HapticPressable';
+import { useTheme, useThemedStyles } from '../../components/providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 
 export default function ProfileRoute() {

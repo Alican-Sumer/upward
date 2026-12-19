@@ -23,10 +23,10 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { BrandFill } from './BrandFill';
-import { buttonHaptic, deleteHaptic, HapticPressable } from './HapticPressable';
-import { ConfirmDialog } from './ConfirmDialog';
-import { ChevronLeftIcon, CloseIcon, TrashIcon } from './icons';
+import { BrandFill } from '../common/BrandFill';
+import { buttonHaptic, deleteHaptic, HapticPressable } from '../common/HapticPressable';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { ChevronLeftIcon, CloseIcon, TrashIcon } from '../common/icons';
 import {
   CATEGORIES,
   type CategoryId,
@@ -34,10 +34,10 @@ import {
   POPULAR_ROUTINES,
   type Routine,
   routinesIn,
-} from './routines';
-import { deleteRoutine, useSavedRoutines } from './savedRoutines';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+} from '../../routines';
+import { deleteRoutine, useSavedRoutines } from '../../savedRoutines';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 // The wash circle starts this small (as a fraction of its full size) at the button's center.
 const WASH_START_SCALE = 0.02;
