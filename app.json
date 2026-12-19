@@ -8,6 +8,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "usesAppleSignIn": true,
       "supportsTablet": true
     },
     "android": {
@@ -27,13 +28,32 @@
       "expo-splash-screen",
       "expo-image",
       "expo-sqlite",
+      "expo-apple-authentication",
       [
         "expo-router",
         {
-          "root": "src/app"
+          "root": "src/app",
+          "headers": {
+            "Cross-Origin-Embedder-Policy": "credentialless",
+            "Cross-Origin-Opener-Policy": "same-origin"
+          }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "@appeeky/expo-healthkit",
+        {
+          "healthSharePermission": "Allow Upward to read workout sessions, body weight, height, active calories, and heart rate.",
+          "healthUpdatePermission": false,
+          "healthConnectPermissions": [
+            "READ_EXERCISE",
+            "READ_WEIGHT",
+            "READ_HEIGHT",
+            "READ_ACTIVE_CALORIES_BURNED",
+            "READ_HEART_RATE"
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

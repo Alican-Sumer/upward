@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owns(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasPremium() {
+      return signedIn()
+        && request.auth.token.revenueCatEntitlements is list
+        && request.auth.token.revenueCatEntitlements.hasAny(['premium']);
+    }
+
+    match /users/{uid} {
+      allow read: if owns(uid);
+      allow create: if owns(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'createdAt',
+          'updatedAt',
+          'timezone',
+          'weightUnit',
+          'heightDisplayUnitPreference',
+          'onboarding',
+          'trainingPreferences',
+          'healthIntegration'
+        ])
+        && request.resource.data.onboarding.status == 'inProgress';
+      allow update: if owns(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'updatedAt',
+          'timezone',
+          'weightUnit',
+          'heightDisplayUnitPreference',
+          'onboarding',
+          'trainingPreferences',
+          'healthIntegration'
+        ])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['onboarding'])
+          || request.resource.data.onboarding.status == 'inProgress'
+        );
+      allow delete: if false;
+
+      match /routines/{routineId} {
+        allow read, write: if owns(uid) && hasPremium();
+      }
+
+      match /workouts/{workoutId} {
+        allow read: if owns(uid);
+        allow create, update, delete: if owns(uid) && hasPremium();
+
+        match /sets/{setId} {
+          allow read: if owns(uid);
+          allow create, update, delete: if owns(uid) && hasPremium();
+        }
+      }
+
+      match /bodyMetrics/{metricId} {
+        allow read, write: if owns(uid);
+      }
+
+      match /healthRecords/{recordId} {
+        allow read, write: if owns(uid);
+      }
+
+      match /profileStats/{statsId} {
+        allow read: if owns(uid) && hasPremium();
+        allow write: if false;
+      }
+
+      match /presence/{presenceId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /socialProfiles/{uid} {
+      allow read, write: if false;
+    }
+
+    match /socialHandles/{handle} {
+      allow read, write: if false;
+    }
+
+    match /workoutShares/{shareId} {
+      allow read, write: if false;
+      match /kudos/{uid} {
+        allow read, write: if false;
+      }
+    }
+
+    match /followRequests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /follows/{followId} {
+      allow read, write: if false;
+    }
+  }
+}

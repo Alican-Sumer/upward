@@ -10,19 +10,21 @@ Social participation remains a separate, explicit opt-in. Opt-in is off by defau
 
 Use the RevenueCat current Firebase Function Kit to mirror subscription events/customer information into Firebase and publish active entitlements as Firebase Auth custom claims. Do not use RevenueCat's deprecated Firebase Extension.
 
-This is a plan only. Do not add Firebase code or change app behavior until implementation is approved. Several onboarding, privacy, retention, and infrastructure choices below remain open for team review.
+## Implementation status
+
+Implementation is in progress on `feat/firebase-revenuecat-backend`. Firebase client/auth setup, route gating, required onboarding, a RevenueCat paywall/restore flow, Firestore rules/indexes, shared validation, and callable Functions are present. Social and leaderboard consent screens are wired to the backend; the Discover and Rankings tabs deliberately show privacy/availability states rather than fabricated social data. Local SQLite-to-Firestore sync, real workout-history/export screens, account-management UX, the RevenueCat Function Kit deployment, and production setup remain incomplete. This document records the contract and implementation status; Firebase or RevenueCat are not provisioned in production.
 
 ## Current repository context
 
 - Expo SDK `~58.1.4`, React Native `0.88.2`, TypeScript, Expo Router rooted at `src/app/`. The package uses npm (`package-lock.json`); there is no Bun lockfile.
-- There is no Firebase SDK, Firebase config, Firestore rules/indexes, auth flow, backend functions, or onboarding flow yet. `src/app/(tabs)/profile.tsx` currently links only to Settings.
-- There is no RevenueCat SDK, store setup, product/entitlement configuration, paywall, or subscription access control yet.
-- There is no social opt-in, follow/request graph, public athlete profile, or social data access control yet. The Discover tab now renders a mock social feed with “Following” and “Everyone” filters, workout/milestone posts, and a “training now” strip.
+- Firebase JS SDK initialization and emulator settings live under `src/backend/`; the app has email/password, Apple, and Google sign-in UI, protected route gating, mandatory resumable onboarding, and Firestore-backed profile loading.
+- RevenueCat SDK identity is tied to Firebase UID. The paywall loads the configured RevenueCat offering and supports purchase, restore, and manage-subscription actions. Store products, offering IDs, RevenueCat API keys, and the Firebase Function Kit webhook still require external configuration. The Function Kit entitlement claim is `revenueCatEntitlements` and must include the configured entitlement identifier `premium`.
+- Callable Functions cover onboarding, social consent/search, follow requests, feed paging, sharing/unsharing, kudos, presence, and account deletion. Social consent UI is available; Discover/Rankings do not yet render real backend data.
 - The Profile tab now renders a mock profile with identity, XP/level, workout and streak stats, leaderboard rank, personal records, a weekly activity card, and badges. “My Workouts” now has mock history list and detail screens.
 - `src/workoutHistory.ts` owns a versioned `expo-sqlite` database (`upward.db`): workout headers, per-set records, saved routines, and local app preferences. Workout/session tables already have `user_id`, currently defaulting to `LOCAL_USER_ID = 'local'`.
 - `ActiveWorkoutScreen` starts a workout record and persists each completed set, and uses the prior set for that exercise to seed the next workout. `CreateRoutineScreen` and freestyle workout completion save user routines; `savedRoutines.ts` loads and publishes them for the workout chooser.
 - Exercise definitions (`src/exerciseLibrary.ts`), equipment/setup definitions (`src/equipment.ts`), and popular starter routines (`src/routines.ts`) are bundled static data. They should remain bundled until a product requirement calls for remotely managed content.
-- The streak/calendar (`src/streakData.ts`, `src/components/calendar/CalendarHeader.tsx`), rankings (`src/leaderboardData.ts`, `src/components/screens/LeaderboardScreen.tsx`), profile (`src/profileData.ts`), Discover feed (`src/discoverData.ts`), and history screens (`src/myWorkoutsData.ts`) are still backed by mock data. Theme preference is device-local and belongs in SQLite, not in synced account data.
+- The streak/calendar (`src/streakData.ts`, `src/components/calendar/CalendarHeader.tsx`), profile (`src/profileData.ts`), and history screens (`src/myWorkoutsData.ts`) still use mock data. Theme preference is device-local and belongs in SQLite, not in synced account data.
 - The app currently records weight without a persisted unit (the workout UI assumes kg), routine/workout exercise entries are keyed by names rather than stable exercise IDs, and there is no account-creation import path for data owned by `local`.
 - Recent changes pulled to `main` include the Discover feed and My Workouts screens (#9), Profile page (#11), and profile layout updates (#12). These add UI/data requirements, but the mock fixtures are not by themselves approval to publish real user activity or broaden social visibility.
 
@@ -79,16 +81,19 @@ Use Firebase Authentication and Firestore SDK operations for account sign-in, on
 
 | Callable endpoint | Request | Response and behavior |
 |---|---|---|
+| `completeOnboarding` | `{ answers, healthIntegration?, timezone }` | `{ completed: true }`; validates required onboarding and approved health-consent fields, then idempotently writes the authenticated user's private profile and body metrics. |
 | `requestFollow` | `{ targetUid }` | `{ requestId, status: "pending" }`; requires auth and eligible social participation; reject self-follow/duplicate requests. |
 | `respondToFollowRequest` | `{ requestId, decision: "accept" \| "reject" }` | `{ status }`; only the target may resolve a pending request; accepted edge is created atomically. |
 | `removeFollow` | `{ targetUid }` | `{ removed: true }`; remove/hide the accepted relationship as appropriate; opt-out hides but does not delete accepted edges. |
 | `setSocialConsent` | `{ enabled, leaderboardOptIn, handle? }` | `{ enabled, leaderboardOptIn }`; record consent timestamps, enforce unique normalized handles, create/remove the curated search projection, and never imply workout sharing. Opt-out remains allowed even if entitlement has expired. |
+| `setSocialSharingPreferences` | `{ liveActivitySharingEnabled, placeSharingEnabled }` | `{ liveActivitySharingEnabled, placeSharingEnabled }`; each preference is explicit, and disabling live activity deletes the active presence record. |
 | `searchSocialProfiles` | `{ query, pageSize: 1..20, cursor? }` | `{ profiles: SocialProfileCard[], nextCursor? }`; search opted-in handles only and return minimal cards for owners with active social access. |
 | `getFeedPage` | `{ scope: "following" \| "everyone", pageSize: 1..50, cursor? }` | `{ items: WorkoutShare[], nextCursor? }`; authenticated and active-entitlement gated. Both scopes return only posts by accounts that accepted the viewer's follow request; `"everyone"` must never bypass authorization or expose non-follower posts. Default page size 20; return only fields selected for each share. |
 | `shareWorkout` | `{ workoutId, selectedFields[], title?, caption?, placeLabel? }` | `{ shareId, sharedAt }`; verify owner, completed workout, active entitlement, social opt-in, accepted-follower-only audience, allowed field list, and place-sharing preference before writing the immutable share projection. |
 | `unshareWorkout` | `{ shareId }` | `{ removed: true }`; only the author may revoke; access is removed immediately. |
 | `setWorkoutKudos` | `{ shareId, given: boolean }` | `{ given, kudosCount }`; idempotently create/delete the caller's reaction after checking share visibility. |
 | `setLiveActivity` | `{ active: boolean, activityLabel?, placeLabel? }` | `{ active, expiresAt? }`; only writes for the authenticated user; require active entitlement, social opt-in, and relevant opt-in toggles when starting. Stopping is always allowed. Server expiry is capped at 120 minutes. |
+| `getFollowedPresence` | `{ targetUids: string[] }` (maximum 50) | `{ items: Presence[] }`; return only unexpired presence from accepted follows where the target remains opted in, subscribed, and has enabled live sharing. |
 | `deleteAccount` | `{ confirmation: true }` after recent authentication | `{ status: "accepted", deletionId }`; server performs recursive user-data cleanup, revokes social projections/access, and deletes the Firebase Auth user according to the agreed retention policy. Account deletion does not itself cancel App Store/Google Play billing. |
 
 RevenueCat's Function Kit owns its webhook endpoint and server-side entitlement synchronization; do not add a competing client-callable subscription API. Workout export is a client-side query of the authenticated user's own records, including after entitlement expiry; the export file format remains to be selected. Comments, milestone generation, and ranking/XP mutation endpoints are deferred until their product rules and interaction requirements are approved.
@@ -128,20 +133,37 @@ All callable functions require Firebase Authentication. Use standard callable er
 - Subscription linkage: RevenueCat App User ID equals Firebase UID; client entitlement state is not persisted as an authoritative writable profile field. Function Kit/RevenueCat server data and custom claims are the trusted entitlement source.
 - Keep gender, age, height, weight, and any imported health data private and out of social projections. Collect only the HealthKit/Health Connect data types needed for a confirmed feature, with explicit platform permission; do not store date of birth unless a concrete need is approved.
 
-## Implementation tasks
+## Implementation tasks and status
 
-1. After plan approval, create a feature branch from the latest `origin/main`; preserve the existing untracked `docs/firebase-revenuecat-backend.md` and update it with the requested backend contract and decisions.
-2. Read the Expo SDK 58 versioned docs and current Expo/Firebase/RevenueCat integration docs before touching Expo APIs. Add Firebase configuration through non-secret public app config/environment variables, local Emulator Suite support, and a Firebase client initialization that fails explicitly when required config is missing. Do not provision production Firebase or store products from the coding task.
-3. Implement Firebase Auth for email/password, Apple, and Google; provider linking; authenticated route guards; resumable mandatory onboarding; and an idempotent private profile creation flow. Add read-only HealthKit/Health Connect prompts for workout sessions, body weight, height, active energy/calories, and heart rate; denial continues with manual entry. Start purchase/trial only after authenticated identity and onboarding are ready.
-4. Add typed model definitions for the proposed profile/body metrics/health permission metadata, onboarding, routine, workout, set, stats, social-profile, follow, share, and presence records. Implement Firestore rules/indexes and emulator tests for owner access, entitlement-gated features, accepted-follower reads, explicit share projections, optional presence/place, private health data, and private-by-default behavior.
-5. Version/migrate SQLite to add stable sync IDs, unit-aware set weights, exercise snapshots/order, timed-vs-repetition measurements, and an idempotent outbox. Preserve existing local data and active workouts; do not bind pending local writes to a different Firebase UID.
-6. Implement repositories for routines, workouts, sets, own history, and export. Sync offline writes only after connectivity returns and retain local data until remote acknowledgement. Make history list/detail derive dates and totals from canonical workout/set records.
-7. Implement only trusted, well-defined server data for profile records. Replace mock profile/history values with actual data where their source is defined; keep XP, levels, badges, points, and league/rank calculations deferred or clearly non-authoritative until the rules are approved.
-8. Add callable Functions for follow requests/responses/removal, feed paging, per-workout share/unshare, kudos, optional time-bounded activity/place, and account deletion as defined above. Validate ownership, entitlement, social consent, follower relationships, allowlisted fields, and replay/idempotency. Comments and milestone/ranking generation remain deferred.
-9. Integrate RevenueCat using Firebase UID identity; configure local/mock purchase handling and entitlement gates, restore/manage-subscription actions, and the current Firebase Function Kit contract. Store configuration, webhook secrets, real products, and production deployment remain external setup steps; never commit secrets.
-10. Integrate Discover with the approved feed contract. “Everyone” remains accepted-follower-only; each workout is explicitly shared; optional activity/place is separately enabled and follower-only; opt-out or entitlement expiry immediately hides social content.
-11. Add focused tests for Auth/onboarding routing, health-permission denial/approval, model validation, SQLite migrations, offline/reconnect sync, history/export after expiry, callable authorization, Firestore rules, private health data, social privacy, subscription state, and account deletion. Run Expo lint, `tsc --noEmit`, Expo Doctor, and the relevant emulator/test commands.
-12. Update the requested `docs/firebase-revenuecat-backend.md` with the confirmed fields, callable contracts, privacy constraints, and remaining decisions. Commit and push the verified branch, then open a PR against the repository default branch with a summary and validation results.
+1. **Done:** Created the `feat/firebase-revenuecat-backend` branch and preserved/updated this plan document.
+2. **Done:** Reviewed versioned Expo and current Firebase/RevenueCat docs; added public Firebase config placeholders, Emulator Suite setup, rules/indexes, and explicit missing-config handling.
+3. **Partial:** Added email/password, Apple, and Google sign-in UI; protected route gating; mandatory resumable onboarding; and a private profile completion flow. Provider linking, complete account management, and platform-health-data import are not yet integrated.
+4. **Partial:** Added onboarding validation, initial Firestore rules/indexes, callable social contracts, and rules tests. Full domain model coverage and emulator validation remain.
+5. **Not started:** SQLite migration/outbox for stable cross-device sync and unit-aware historical workout records.
+6. **Not started:** Cloud/local workout repositories, reconnect sync, and real history/export UI.
+7. **Partial:** Existing profile and progress data remain mock-backed; scoring rules are intentionally deferred.
+8. **Partial:** Callable Functions and consent privacy gates exist. Real feed/search UI integration, account deletion UX, and full authorization tests remain.
+9. **Partial:** RevenueCat UID configuration, offer loading, purchase, restore, manage-subscription, and claim-based access gates are present. Real products, shared webhook secret, Function Kit installation/deployment, and production projects remain external setup.
+10. **Partial:** Discover/Rankings now protect private opt-out states and avoid presenting mock identities, but real feed/ranking data is not integrated.
+11. **Partial:** Unit tests, Functions build, TypeScript, and Expo lint pass. Firestore emulator tests, Expo Doctor, full integration flows, and final release validation remain.
+12. **In progress:** This document tracks current fields, endpoints, decisions, and remaining implementation. Commit, push, and PR are pending.
+
+## External setup required before live purchases
+
+1. Create separate development and production Firebase projects in the selected US East region, enable Firebase Authentication providers and Firestore, and enable Blaze billing with a budget and alerts.
+2. Add the Firebase web-app values from `.env.example` to the local app environment. Configure Apple and Google OAuth credentials in Firebase and provide the matching Google client IDs.
+3. Configure RevenueCat App Store/Google Play products, the one-week introductory offer where eligible, an offering, and an entitlement whose identifier is exactly `premium`. Add store-specific public SDK keys to the local environment.
+4. With Firebase CLI 15.32.0 or later, install the current RevenueCat Function Kit:
+
+   ```sh
+   firebase functions:kits:install --package @revenuecat/firestore-revenuecat-purchases --project <project-id>
+   ```
+
+   Set `LOCATION` and `FUNCTION_DEFAULT_REGION` to `us-east4`, set `SET_CUSTOM_CLAIMS` to `ENABLED`, and use separate private collections such as `revenuecatCustomers/{app_user_id}` and `revenuecatEvents`. Generate the shared secret in the RevenueCat Firebase integration; enter it through the CLI/Secret Manager flow only, never in source control or `.env`.
+5. Deploy the kit, copy its HTTPS handler URL into the RevenueCat Firebase webhook configuration, and verify a sandbox purchase updates the Firebase Auth `revenueCatEntitlements` claim.
+6. Use an Expo development build for real RevenueCat store purchases. The Firebase Firestore emulator tests also need a compatible local Java runtime; the repository's current Firebase CLI requires JDK 25 or later. Java is not a runtime dependency of the app or deployed Firebase backend.
+
+Production project IDs, OAuth credentials, RevenueCat keys, products, and webhook secrets are intentionally not committed.
 
 ## Decisions confirmed by the user
 
@@ -184,7 +206,7 @@ All callable functions require Firebase Authentication. Use standard callable er
 
 ## Platform and design notes
 
-- Expo's current Firebase guide supports the Firebase JS SDK for Auth/Firestore in Expo Go and universal Android/iOS/web apps. RevenueCat's current Expo guide supports Expo SDK 58+ but requires `expo-dev-client` and a development build for real purchases; Expo Go's Browser Mode is mock/Test Store only. Therefore, Firebase can remain JS/universal while the app still needs a custom development build to implement and test subscription purchases.
+- Expo's SDK 58 SQLite web setup requires Metro WASM asset support and COEP/COOP headers; `metro.config.js` and the Expo Router headers configure these for local web and Expo Hosting exports. RevenueCat's current Expo guide supports Expo SDK 58+ but requires `expo-dev-client` and a development build for real purchases; Expo Go's Browser Mode is mock/Test Store only. Web purchases are not enabled at launch, but an already-entitled Firebase account can use the same claim-based access on web.
 - The current RevenueCat Firebase Function Kit is a second-generation Cloud Function and requires Firestore plus Firebase's Blaze pay-as-you-go plan and supporting Cloud services. Confirm budget/billing and deploy it using its documented setup. The legacy RevenueCat Firebase Extension is deprecated; RevenueCat docs state it is scheduled for shutdown March 31, 2027.
 - Firestore is document/collection-oriented and schemaless; consistently typed documents, least-privilege Security Rules, emulator tests, and source-controlled indexes are required. Deleting a parent document does not automatically delete its subcollections, so account deletion needs an explicit recursive cleanup/retention design.
 - Expiration of a subscription should be represented by RevenueCat's current entitlement state, not an app-owned timer or client-written boolean. Keep product prices configurable in store/RevenueCat dashboards; avoid embedding current pricing as app logic.
