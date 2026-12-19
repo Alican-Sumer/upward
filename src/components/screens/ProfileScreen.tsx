@@ -143,6 +143,25 @@ export function ProfileScreen() {
         </View>
 
         <View style={styles.body}>
+          <HapticPressable
+            accessibilityRole="button"
+            accessibilityLabel={`My Workouts, ${MY_WORKOUTS.length} sessions`}
+            onPress={() => router.push('/my-workouts')}
+            style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
+          >
+            <View style={styles.linkIcon}>
+              <BrandFill style={StyleSheet.absoluteFill} />
+              <DumbbellIcon color={colors.onPrimary} />
+            </View>
+            <Text style={styles.linkTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              My Workouts
+            </Text>
+            <Text style={styles.linkCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {MY_WORKOUTS.length} sessions
+            </Text>
+            <ChevronRightIcon color={colors.iconFaint} />
+          </HapticPressable>
+
           <WeekCard />
 
           <View style={styles.card}>
@@ -192,25 +211,6 @@ export function ProfileScreen() {
             </View>
           </View>
 
-          <HapticPressable
-            accessibilityRole="button"
-            accessibilityLabel="My Workouts"
-            onPress={() => router.push('/my-workouts')}
-            style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
-          >
-            <View style={styles.linkIcon}>
-              <DumbbellIcon color={colors.brandAccent} />
-            </View>
-            <View style={styles.linkCopy}>
-              <Text style={styles.linkTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                My Workouts
-              </Text>
-              <Text style={styles.linkDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                Every session and its stats
-              </Text>
-            </View>
-            <ChevronRightIcon color={colors.icon} />
-          </HapticPressable>
         </View>
       </ScrollView>
     </View>
@@ -404,8 +404,8 @@ function createStyles(colors: ThemeColors) {
       boxShadow: shadows.brand,
     },
     sheetContent: { paddingHorizontal: 20, paddingBottom: 20 },
-    topRow: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
-    settings: { width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' },
+    topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', minHeight: 44 },
+    settings: { width: 44, height: 44, marginRight: -10, alignItems: 'center', justifyContent: 'center' },
     settingsPressed: { opacity: 0.6, transform: [{ rotate: '30deg' }] },
 
     hero: { marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 16 },
@@ -627,28 +627,30 @@ function createStyles(colors: ThemeColors) {
     },
 
     link: {
-      minHeight: 76,
+      height: 64,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 14,
-      paddingHorizontal: 16,
-      borderRadius: 22,
+      gap: 12,
+      paddingLeft: 12,
+      paddingRight: 18,
+      borderRadius: 24,
+      borderCurve: 'continuous',
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.floating,
+      boxShadow: shadows.card,
     },
-    linkPressed: { backgroundColor: colors.tilePressed },
+    linkPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tilePressed },
     linkIcon: {
-      width: 42,
-      height: 42,
+      width: 40,
+      height: 40,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 21,
-      backgroundColor: colors.tile,
+      overflow: 'hidden',
+      borderRadius: 14,
+      borderCurve: 'continuous',
     },
-    linkCopy: { flex: 1, gap: 4 },
-    linkTitle: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.text },
-    linkDetail: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
+    linkTitle: { flex: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.text },
+    linkCount: { fontFamily: fonts.medium, fontSize: 14, color: colors.icon },
   });
 }
