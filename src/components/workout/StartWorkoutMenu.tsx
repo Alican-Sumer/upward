@@ -689,19 +689,24 @@ function RoutineCard({
           <TrashIcon color={colors.onPrimary} />
         </HapticPressable>
       )}
+      {/* One line each, so a long name can't make this card taller than the others. */}
       <Text
         style={[styles.cardSession, onDelete && styles.cardRoomForDelete]}
+        numberOfLines={1}
         maxFontSizeMultiplier={1.2}
       >
         {routine.session}
       </Text>
       <Text
         style={[styles.cardTitle, onDelete && styles.cardRoomForDelete]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
         maxFontSizeMultiplier={1.2}
       >
         {routine.name}
       </Text>
-      <Text style={styles.cardSummary} maxFontSizeMultiplier={1.2}>
+      <Text style={styles.cardSummary} numberOfLines={1} maxFontSizeMultiplier={1.2}>
         {routine.summary}
       </Text>
 
@@ -718,11 +723,28 @@ function RoutineCard({
             </Text>
           </View>
         ))}
-        {more > 0 && (
-          <Text style={styles.cardMore} maxFontSizeMultiplier={1.2}>
-            + {more} more
-          </Text>
-        )}
+        {/* Every card keeps room for a full preview, so they're all the same height and
+            shorter routines just leave space at the bottom. */}
+        {Array.from({ length: CARD_PREVIEW - preview.length }, (_, i) => (
+          <View
+            key={`empty-${i}`}
+            style={styles.cardExercise}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Text style={styles.cardExerciseName} maxFontSizeMultiplier={1.2}>
+              {' '}
+            </Text>
+          </View>
+        ))}
+        <Text
+          style={styles.cardMore}
+          maxFontSizeMultiplier={1.2}
+          accessibilityElementsHidden={more === 0}
+          importantForAccessibility={more > 0 ? 'auto' : 'no-hide-descendants'}
+        >
+          {more > 0 ? `+ ${more} more` : ' '}
+        </Text>
       </View>
 
       <CenterPressable
