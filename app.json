@@ -2,6 +2,7 @@
   "expo": {
     "name": "Upward",
     "slug": "upward",
+    "scheme": "upward",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -25,7 +26,16 @@
       "expo-font",
       "expo-splash-screen",
       "expo-image",
-      "expo-sqlite"
-    ]
+      "expo-sqlite",
+      [
+        "expo-router",
+        {
+          "root": "src/app"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }
