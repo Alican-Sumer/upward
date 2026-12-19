@@ -1,4 +1,4 @@
-import { Link } from 'expo-router';
+import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,22 +17,21 @@ export default function ProfileRoute() {
       <Text accessibilityRole="header" style={styles.title}>
         Profile
       </Text>
-      <Link href="/settings" asChild>
-        <HapticPressable
-          accessibilityRole="button"
-          accessibilityLabel="Settings"
-          style={({ pressed }) => [styles.settingsLink, pressed && styles.settingsLinkPressed]}
-        >
-          <View style={styles.settingsIcon}>
-            <SettingsIcon color={colors.brandAccent} />
-          </View>
-          <View style={styles.settingsCopy}>
-            <Text style={styles.settingsTitle}>Settings</Text>
-            <Text style={styles.settingsDescription}>Appearance and app preferences</Text>
-          </View>
-          <ChevronRightIcon color={colors.icon} />
-        </HapticPressable>
-      </Link>
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel="Settings"
+        onPress={() => router.push('/settings')}
+        style={({ pressed }) => [styles.settingsLink, pressed && styles.settingsLinkPressed]}
+      >
+        <View style={styles.settingsIcon}>
+          <SettingsIcon color={colors.brandAccent} />
+        </View>
+        <View style={styles.settingsCopy}>
+          <Text style={styles.settingsTitle}>Settings</Text>
+          <Text style={styles.settingsDescription}>Appearance and app preferences</Text>
+        </View>
+        <ChevronRightIcon color={colors.icon} />
+      </HapticPressable>
     </View>
   );
 }
