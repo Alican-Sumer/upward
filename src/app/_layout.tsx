@@ -63,7 +63,7 @@ export default function RootLayout() {
 function AppNavigator() {
   const pathname = usePathname();
   const { colors, isDark } = useTheme();
-  const neutralScreen = pathname === '/settings';
+  const neutralScreen = pathname === '/profile' || pathname === '/settings';
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>

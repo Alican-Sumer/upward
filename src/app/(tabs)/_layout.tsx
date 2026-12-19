@@ -7,12 +7,17 @@ import { TabBar, tabBarBottomOffset, type TabName } from '../../TabBar';
 const TAB_HREFS = {
   Workout: '/workout',
   Rankings: '/rankings',
+  Profile: '/profile',
 } satisfies Record<Exclude<TabName, 'Discover'>, Href>;
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
-  const active = pathname.startsWith('/rankings') ? 'Rankings' : 'Workout';
+  const active = pathname.startsWith('/rankings')
+    ? 'Rankings'
+    : pathname.startsWith('/profile')
+      ? 'Profile'
+      : 'Workout';
 
   return (
     <View style={styles.root}>
@@ -25,6 +30,7 @@ export default function TabLayout() {
         <Tabs.Screen name="discover" />
         <Tabs.Screen name="workout" />
         <Tabs.Screen name="rankings" />
+        <Tabs.Screen name="profile" />
       </Tabs>
       <TabBar
         bottom={tabBarBottomOffset(insets.bottom)}
