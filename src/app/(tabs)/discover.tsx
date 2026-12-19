@@ -1,5 +1,5 @@
-import { Redirect } from 'expo-router';
+import { DiscoverScreen } from '../../components/screens/DiscoverScreen';
 
 export default function DiscoverRoute() {
-  return <Redirect href="/workout" />;
+  return <DiscoverScreen />;
 }
