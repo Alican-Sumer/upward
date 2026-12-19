@@ -24,8 +24,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandFill } from './BrandFill';
 import { ConfirmDialog } from './ConfirmDialog';
-import { HapticPressable } from './HapticPressable';
-import { CloseIcon, PlusIcon } from './icons';
+import { ExerciseDemo } from './ExerciseDemo';
+import { HapticPressable, successHaptic } from './HapticPressable';
+import { CloseIcon, PlayIcon, PlusIcon } from './icons';
 import { EQUIPMENT } from './equipment';
 import type { LibraryExercise } from './exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
@@ -34,6 +35,7 @@ import { saveRoutine } from './savedRoutines';
 import { Stepper } from './Stepper';
 import { useTheme, useThemedStyles } from './ThemeProvider';
 import { fonts, shadows, type ThemeColors } from './theme';
+import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
 import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from './workoutHistory';
 
 const MAX_FONT_SCALE = 1.15;
@@ -182,8 +184,22 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     };
   }, [current, routine.category, freestyle]);
 
+  // A quick cheer after every set, and confetti once the last planned set is done.
+  const [cheer, setCheer] = useState<CheerMessage | null>(null);
+  const [confetti, setConfetti] = useState(0);
+
   const completeSet = () => {
     if (!current) return;
+    if (isLastSet) {
+      // The last set gets confetti over the "All sets done" message instead of a cheer.
+      setConfetti((burst) => burst + 1);
+      successHaptic();
+    } else {
+      setCheer((previous) => ({
+        id: (previous?.id ?? 0) + 1,
+        text: nextCheer(previous?.text ?? null),
+      }));
+    }
     const finishedAt = Date.now();
     const set = {
       exercise: current.name,
@@ -274,9 +290,28 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     }));
     const list = [...exercises, ...added];
     setExercises(list);
-    // Adding means moving on: jump to the first new one. Earlier ones stay a tap away below.
-    goToExercise(exercises.length, list);
+    // New exercises join the end of the queue. Only start one if nothing is in progress.
+    if (!current) goToExercise(exercises.length, list);
   };
+
+  // Freestyle: Finish Exercise moves on to the next queued exercise that hasn't been done yet.
+  const finishExercise = () => {
+    const open = (i: number) => i !== exerciseIndex && !(sessionLog[i]?.length);
+    const after = exercises.findIndex((_, i) => i > exerciseIndex && open(i));
+    const next = after !== -1 ? after : exercises.findIndex((_, i) => open(i));
+    if (next !== -1) {
+      goToExercise(next);
+    } else {
+      // Nothing left in the queue: the card waits for the next exercise to be added.
+      setExerciseIndex(exercises.length);
+      setSetIndex(0);
+      setLastTime(null);
+    }
+  };
+
+  // The how-to demo for the current exercise. The name outlives the sheet so it can fade out.
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [demoName, setDemoName] = useState('');
 
   // Content rises in once the wash has filled the screen; the whole screen fades out on finish.
   const [entrance] = useState(() => new Animated.Value(0));
@@ -347,6 +382,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (pickerOpen) setPickerOpen(false);
+      else if (demoOpen) setDemoOpen(false);
       else if (finishStage === 'confirm') setFinishOpen(!finishOpen);
       return true;
     });
@@ -442,159 +478,148 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
               )}
             </View>
 
-            <View style={styles.card}>
-              {current ? (
-                <>
-                  <View style={styles.cardTop}>
-                    <Text style={styles.cardLabel} maxFontSizeMultiplier={1}>
-                      CURRENT EXERCISE
-                    </Text>
-                    <View style={styles.cardTopRight}>
-                      <View style={styles.setPill}>
-                        <Text style={styles.setPillText} maxFontSizeMultiplier={1}>
-                          {freestyle
-                            ? `Set ${setIndex + 1}`
-                            : `Set ${setIndex + 1} of ${current.sets}`}
-                        </Text>
-                      </View>
-                      {freestyle && (
-                        <HapticPressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${current.name}`}
-                          hitSlop={8}
-                          onPress={() => setPendingRemoval(exerciseIndex)}
-                          style={({ pressed }) => [styles.remove, pressed && styles.removePressed]}
-                        >
-                          <CloseIcon color={colors.icon} />
-                        </HapticPressable>
-                      )}
-                    </View>
-                  </View>
-
-                  <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {current.name}
+            {current ? (
+              <View style={styles.card}>
+                <View style={styles.cardTop}>
+                  <Text style={styles.cardLabel} maxFontSizeMultiplier={1}>
+                    CURRENT EXERCISE
                   </Text>
-                  <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {freestyle
-                      ? lastTime
-                        ? `Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
-                        : `Suggested ${current.sets} × ${target(current)} · log as many as you like`
-                      : `${current.sets} sets · ${target(current)}${
-                          lastTime
-                            ? ` · Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
-                            : ''
-                        }`}
+                  <View style={styles.cardTopRight}>
+                    <HapticPressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`How to do ${current.name}`}
+                      hitSlop={8}
+                      onPress={() => {
+                        setDemoName(current.name);
+                        setDemoOpen(true);
+                      }}
+                      style={({ pressed }) => [styles.remove, pressed && styles.removePressed]}
+                    >
+                      <PlayIcon color={colors.brandAccent} size={12} />
+                    </HapticPressable>
+                    {freestyle && (
+                      <HapticPressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${current.name}`}
+                        hitSlop={8}
+                        onPress={() => setPendingRemoval(exerciseIndex)}
+                        style={({ pressed }) => [styles.remove, pressed && styles.removePressed]}
+                      >
+                        <CloseIcon color={colors.icon} />
+                      </HapticPressable>
+                    )}
+                  </View>
+                </View>
+
+                <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {current.name}
+                </Text>
+                <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {freestyle
+                    ? lastTime
+                      ? `Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                      : `Suggested ${current.sets} × ${target(current)} · log as many as you like`
+                    : `${current.sets} sets · ${target(current)}${
+                        lastTime
+                          ? ` · Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                          : ''
+                      }`}
+                </Text>
+
+                {/* Planned sets fill in left to right. Freestyle has no plan, so a new square
+                    appears with each set: the ones done, then the one you're on. */}
+                <View
+                  style={[styles.setTrack, freestyle && styles.setTrackOpen]}
+                  accessibilityElementsHidden
+                >
+                  {Array.from({ length: freestyle ? setIndex + 1 : current.sets }, (_, i) => (
+                    <SetSegment
+                      key={`${exerciseIndex}-${i}`}
+                      done={i < setIndex}
+                      current={i === setIndex}
+                      square={freestyle}
+                    />
+                  ))}
+                </View>
+
+                <View style={styles.steppers}>
+                  <Stepper
+                    label="Weight"
+                    value={weight}
+                    onChange={setWeight}
+                    step={WEIGHT_STEP}
+                    max={1000}
+                    unit={WEIGHT_UNIT}
+                    format={(value) => (value === 0 ? 'BW' : null)}
+                  />
+                  <Stepper
+                    label={isTimed(current) ? 'Seconds' : 'Reps'}
+                    value={reps}
+                    onChange={setReps}
+                    step={isTimed(current) ? 5 : 1}
+                    min={1}
+                    max={isTimed(current) ? 600 : 100}
+                  />
+                </View>
+
+                <View style={styles.timers}>
+                  <Timer label="Set time" value={formatClock(now - setStartedAt)} />
+                  <Timer
+                    label="Last set"
+                    value={lastSetMs === null ? '–' : formatClock(lastSetMs)}
+                  />
+                </View>
+
+                <HapticPressable
+                  accessibilityRole="button"
+                  onPress={completeSet}
+                  style={({ pressed }) => [styles.complete, pressed && styles.completePressed]}
+                >
+                  <BrandFill style={StyleSheet.absoluteFill} />
+                  <Text style={styles.completeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {isLastSet ? 'Complete Final Set' : 'Complete Set'}
                   </Text>
+                </HapticPressable>
 
-                  {!freestyle && (
-                    <View style={styles.setTrack} accessibilityElementsHidden>
-                      {Array.from({ length: current.sets }, (_, i) => (
-                        <View
-                          key={i}
-                          style={[
-                            styles.setSegment,
-                            i === setIndex && styles.setSegmentCurrent,
-                            i < setIndex && styles.setSegmentDone,
-                          ]}
-                        >
-                          {i < setIndex && <BrandFill style={StyleSheet.absoluteFill} />}
-                        </View>
-                      ))}
-                    </View>
-                  )}
-
-                  <View style={styles.steppers}>
-                    <Stepper
-                      label="Weight"
-                      value={weight}
-                      onChange={setWeight}
-                      step={WEIGHT_STEP}
-                      max={1000}
-                      unit={WEIGHT_UNIT}
-                      format={(value) => (value === 0 ? 'BW' : null)}
-                    />
-                    <Stepper
-                      label={isTimed(current) ? 'Seconds' : 'Reps'}
-                      value={reps}
-                      onChange={setReps}
-                      step={isTimed(current) ? 5 : 1}
-                      min={1}
-                      max={isTimed(current) ? 600 : 100}
-                    />
-                  </View>
-
-                  {logged.length > 0 && (
-                    <View style={styles.logged}>
-                      {logged.map((set, i) => (
-                        <View key={i} style={styles.loggedSet}>
-                          <Text style={styles.loggedText} maxFontSizeMultiplier={1.1}>
-                            Set {i + 1} · {formatWeight(set.weight)} × {set.reps}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-
-                  <View style={styles.timers}>
-                    <Timer label="Set time" value={formatClock(now - setStartedAt)} />
-                    <Timer
-                      label="Last set"
-                      value={lastSetMs === null ? '–' : formatClock(lastSetMs)}
-                    />
-                  </View>
-
+                {freestyle && (
                   <HapticPressable
                     accessibilityRole="button"
-                    onPress={completeSet}
-                    style={({ pressed }) => [styles.complete, pressed && styles.completePressed]}
+                    accessibilityHint="Moves on to the next exercise in your queue"
+                    disabled={logged.length === 0}
+                    onPress={finishExercise}
+                    style={({ pressed }) => [
+                      styles.finishExercise,
+                      pressed && styles.finishExercisePressed,
+                      logged.length === 0 && styles.finishExerciseDisabled,
+                    ]}
                   >
-                    <BrandFill style={StyleSheet.absoluteFill} />
                     <Text style={styles.completeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                      {isLastSet ? 'Complete Final Set' : 'Complete Set'}
+                      Finish Exercise
                     </Text>
                   </HapticPressable>
-
-                  {freestyle && (
-                    <HapticPressable
-                      accessibilityRole="button"
-                      onPress={() => setPickerOpen(true)}
-                      style={({ pressed }) => [styles.addNext, pressed && styles.addNextPressed]}
-                    >
-                      <PlusIcon color={colors.brandAccent} />
-                      <Text style={styles.addNextText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        Add Exercise
-                      </Text>
-                    </HapticPressable>
-                  )}
-                </>
-              ) : (
-                <View style={styles.doneCard}>
-                  <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {allDone ? 'All sets done' : 'Freestyle session'}
-                  </Text>
-                  <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {allDone
-                      ? 'Great work. Tap Finish to wrap up your workout.'
-                      : 'The clock is running. Add your first exercise to start logging sets.'}
-                  </Text>
-                  {freestyle && (
-                    <HapticPressable
-                      accessibilityRole="button"
-                      onPress={() => setPickerOpen(true)}
-                      style={({ pressed }) => [styles.complete, pressed && styles.completePressed]}
-                    >
-                      <BrandFill style={StyleSheet.absoluteFill} />
-                      <View style={styles.addFirst}>
-                        <PlusIcon color={colors.onPrimary} />
-                        <Text style={styles.completeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                          Add Exercise
-                        </Text>
-                      </View>
-                    </HapticPressable>
-                  )}
-                </View>
-              )}
-            </View>
+                )}
+              </View>
+            ) : allDone ? (
+              <View style={styles.allDone} accessible accessibilityRole="summary">
+                <Text style={styles.allDoneTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  All sets done
+                </Text>
+                <Text style={styles.allDoneDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  Great work. Tap Finish to wrap up your workout.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.card}>
+                <Text style={styles.exerciseName} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {setsDone > 0 ? 'Queue is clear' : 'Freestyle session'}
+                </Text>
+                <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {setsDone > 0
+                    ? 'Add another exercise with + below, or tap Finish to wrap up.'
+                    : 'The clock is running. Tap + below to add your first exercise.'}
+                </Text>
+              </View>
+            )}
 
             {upNext.length > 0 && (
               <View style={styles.upNext}>
@@ -616,6 +641,17 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                   />
                 ))}
               </View>
+            )}
+
+            {freestyle && (
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Add Exercise"
+                onPress={() => setPickerOpen(true)}
+                style={({ pressed }) => [styles.addRound, pressed && styles.addRoundPressed]}
+              >
+                <PlusIcon color={colors.onPrimary} />
+              </HapticPressable>
             )}
 
             {done.length > 0 && (
@@ -644,6 +680,19 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
           </Animated.View>
         </ScrollView>
       </BlurTargetView>
+
+      <Confetti burst={confetti} />
+      <Cheer message={cheer} blurTarget={blurTarget} />
+
+      <Overlay
+        visible={demoOpen}
+        onDismiss={() => setDemoOpen(false)}
+        blurTarget={blurTarget}
+        topInset={insets.top}
+      >
+        <ExerciseDemo name={demoName} />
+        <RoundClose label="Close demo" onPress={() => setDemoOpen(false)} />
+      </Overlay>
 
       <ConfirmDialog
         visible={pendingRemoval !== null}
@@ -909,6 +958,58 @@ function ListRow({
   );
 }
 
+/** One set in the card's track. A set that's just been done fills in with a quick pop. */
+function SetSegment({
+  done,
+  current,
+  square,
+}: {
+  done: boolean;
+  current: boolean;
+  /** Freestyle's fixed-size squares, added one per set, instead of a bar split evenly. */
+  square: boolean;
+}) {
+  const styles = useStyles();
+  const [fill] = useState(() => new Animated.Value(done ? 1 : 0));
+  const [grow] = useState(() => new Animated.Value(square && current ? 0 : 1));
+  useEffect(() => {
+    Animated.spring(fill, {
+      toValue: done ? 1 : 0,
+      speed: 28,
+      bounciness: 9,
+      useNativeDriver: true,
+    }).start();
+  }, [done, fill]);
+  // A freestyle square grows in when it first appears.
+  useEffect(() => {
+    Animated.spring(grow, { toValue: 1, speed: 24, bounciness: 8, useNativeDriver: true }).start();
+  }, [grow]);
+  return (
+    <Animated.View
+      style={[
+        styles.setSegment,
+        square && styles.setSquare,
+        current && styles.setSegmentCurrent,
+        { transform: [{ scale: grow }] },
+      ]}
+    >
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            opacity: fill,
+            transform: [
+              { scaleX: fill.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) },
+            ],
+          },
+        ]}
+      >
+        <BrandFill style={StyleSheet.absoluteFill} />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   const styles = useStyles();
   return (
@@ -1155,14 +1256,6 @@ function createStyles(colors: ThemeColors) {
     letterSpacing: 1.2,
     color: colors.icon,
   },
-  setPill: {
-    height: 28,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: colors.tile,
-  },
-  setPillText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
   exerciseName: {
     marginTop: 12,
     fontFamily: fonts.semiBold,
@@ -1186,18 +1279,9 @@ function createStyles(colors: ThemeColors) {
     backgroundColor: colors.tile,
   },
   setSegmentCurrent: { backgroundColor: colors.brandSoft },
-  setSegmentDone: { backgroundColor: colors.brandDeep },
+  setTrackOpen: { flexWrap: 'wrap' },
+  setSquare: { flex: 0, width: 26, height: 26, borderRadius: 8 },
   steppers: { marginTop: 16, gap: 8 },
-  logged: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  loggedSet: {
-    height: 30,
-    justifyContent: 'center',
-    paddingHorizontal: 11,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: colors.brandBorder,
-  },
-  loggedText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandAccent },
   timers: { marginTop: 8, flexDirection: 'row', gap: 8 },
   timer: {
     flex: 1,
@@ -1228,21 +1312,50 @@ function createStyles(colors: ThemeColors) {
   },
   completePressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   completeText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
-  addFirst: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  addNext: {
+  finishExercise: {
     marginTop: 8,
-    height: 52,
-    flexDirection: 'row',
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 9,
-    borderRadius: 26,
+    borderRadius: 28,
     borderCurve: 'continuous',
-    backgroundColor: colors.tile,
+    backgroundColor: colors.success,
+    boxShadow: '0 10px 26px rgba(22, 194, 107, 0.32)',
   },
-  addNextPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tilePressed },
-  addNextText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandAccent },
-  doneCard: { paddingBottom: 2 },
+  finishExercisePressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.successPressed },
+  finishExerciseDisabled: { opacity: 0.4, boxShadow: 'none' },
+  addRound: {
+    width: 52,
+    height: 52,
+    marginTop: 18,
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  addRoundPressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
+  allDone: { marginTop: 34, marginBottom: 8, alignItems: 'center' },
+  allDoneTitle: {
+    // The black italic leans past its own box; padding keeps the last letter from clipping.
+    paddingHorizontal: 6,
+    fontFamily: fonts.display,
+    fontSize: 38,
+    lineHeight: 46,
+    letterSpacing: -1,
+    textAlign: 'center',
+    color: colors.onPrimary,
+  },
+  allDoneDetail: {
+    marginTop: 6,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: 'center',
+    color: colors.onPrimaryMuted,
+  },
 
   upNext: { marginTop: 22, gap: 8 },
   upNextTitle: {

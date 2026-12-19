@@ -11,6 +11,24 @@ export function buttonHaptic() {
   }
 }
 
+/** A firm thump for something being removed, like a deleted routine popping away. */
+export function deleteHaptic() {
+  if (Platform.OS === 'ios') {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+  } else if (Platform.OS === 'android') {
+    Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Reject).catch(() => {});
+  }
+}
+
+/** The celebratory double tap, for finishing every set in a workout. */
+export function successHaptic() {
+  if (Platform.OS === 'ios') {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  } else if (Platform.OS === 'android') {
+    Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm).catch(() => {});
+  }
+}
+
 /** Use this instead of Pressable for every button, so they all feel the same. */
 export const HapticPressable = forwardRef<
   ComponentRef<typeof Pressable>,
