@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import type { StyleProp, ViewStyle } from 'react-native';
 
-import { brandGradient } from './theme';
+import { brandGradient } from '../../theme';
 
 /**
  * The brand gradient run corner to corner. Shared by the Start Workout options, the wash

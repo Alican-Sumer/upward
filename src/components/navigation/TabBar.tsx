@@ -1,9 +1,9 @@
 import { StyleSheet, View } from 'react-native';
 
-import { HapticPressable } from './HapticPressable';
-import { CompassIcon, DumbbellIcon, ProfileIcon, TrophyIcon } from './icons';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { shadows, type ThemeColors } from './theme';
+import { HapticPressable } from '../common/HapticPressable';
+import { CompassIcon, DumbbellIcon, ProfileIcon, TrophyIcon } from '../common/icons';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { shadows, type ThemeColors } from '../../theme';
 
 export type TabName = 'Discover' | 'Workout' | 'Rankings' | 'Profile';
 

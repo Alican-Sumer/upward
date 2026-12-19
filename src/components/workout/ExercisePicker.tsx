@@ -13,13 +13,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BrandFill } from './BrandFill';
-import { equipmentName, type EquipmentId } from './equipment';
-import { EXERCISES, type LibraryExercise } from './exerciseLibrary';
-import { HapticPressable } from './HapticPressable';
-import { CheckIcon, CloseIcon, SearchIcon } from './icons';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { BrandFill } from '../common/BrandFill';
+import { equipmentName, type EquipmentId } from '../../equipment';
+import { EXERCISES, type LibraryExercise } from '../../exerciseLibrary';
+import { HapticPressable } from '../common/HapticPressable';
+import { CheckIcon, CloseIcon, SearchIcon } from '../common/icons';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 const MAX_FONT_SCALE = 1.2;
 const ROW_HEIGHT = 68;

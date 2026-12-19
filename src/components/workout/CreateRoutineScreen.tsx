@@ -14,16 +14,16 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BrandFill } from './BrandFill';
-import { EQUIPMENT, type EquipmentId, matchingSetup, SETUPS, type SetupId } from './equipment';
-import { EXERCISES, type LibraryExercise, type MuscleGroup } from './exerciseLibrary';
+import { BrandFill } from '../common/BrandFill';
+import { EQUIPMENT, type EquipmentId, matchingSetup, SETUPS, type SetupId } from '../../equipment';
+import { EXERCISES, type LibraryExercise, type MuscleGroup } from '../../exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
-import { HapticPressable } from './HapticPressable';
-import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from './icons';
-import type { Routine } from './routines';
-import { saveRoutine } from './savedRoutines';
-import { useTheme, useThemedStyles } from './ThemeProvider';
-import { fonts, shadows, type ThemeColors } from './theme';
+import { HapticPressable } from '../common/HapticPressable';
+import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from '../common/icons';
+import type { Routine } from '../../routines';
+import { saveRoutine } from '../../savedRoutines';
+import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { fonts, shadows, type ThemeColors } from '../../theme';
 
 const MAX_FONT_SCALE = 1.2;
 const STEPS = 3;

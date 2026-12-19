@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CheckIcon, ChevronLeftIcon } from '../icons';
-import { HapticPressable } from '../HapticPressable';
-import { useTheme, useThemedStyles } from '../ThemeProvider';
+import { CheckIcon, ChevronLeftIcon } from '../components/common/icons';
+import { HapticPressable } from '../components/common/HapticPressable';
+import { useTheme, useThemedStyles } from '../components/providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors, type ThemePreference } from '../theme';
 
 const OPTIONS: { value: ThemePreference; label: string; detail: string }[] = [
