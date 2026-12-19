@@ -15,7 +15,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CALENDAR_CLOSED_HEIGHT, CalendarHeader } from '../calendar/CalendarHeader';
 import { HapticPressable } from '../common/HapticPressable';
-import { ArrowRightIcon, PlayIcon } from '../common/icons';
+import { PlayIcon } from '../common/icons';
+import { PartyQueueButton } from '../common/PartyQueueButton';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
@@ -23,7 +24,13 @@ import { fonts, shadows, type ThemeColors } from '../../theme';
 // The layout is tightly sized, so limit how far system font scaling can stretch it.
 const MAX_FONT_SCALE = 1.15;
 
-export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
+export function HomeScreen({
+  onStartWorkout,
+  onPartyQueue,
+}: {
+  onStartWorkout: () => void;
+  onPartyQueue: () => void;
+}) {
   const { colors, isDark } = useTheme();
   const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
@@ -89,15 +96,7 @@ export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
             </LinearGradient>
           </HapticPressable>
 
-          <HapticPressable
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.guide, pressed && styles.guidePressed]}
-          >
-            <Text style={styles.guideText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              How to get started
-            </Text>
-            <ArrowRightIcon color={colors.icon} />
-          </HapticPressable>
+          <PartyQueueButton onPress={onPartyQueue} />
         </ScrollView>
       </BlurTargetView>
 
@@ -189,28 +188,6 @@ function createStyles(colors: ThemeColors) {
       fontSize: 17,
       letterSpacing: -0.2,
       color: colors.onPrimary,
-    },
-
-    guide: {
-      alignSelf: 'center',
-      height: 40,
-      marginTop: 12,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      paddingHorizontal: 18,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-      backgroundColor: colors.surface,
-      boxShadow: shadows.floating,
-    },
-    guidePressed: { backgroundColor: colors.tile },
-    guideText: {
-      fontFamily: fonts.medium,
-      fontSize: 14,
-      letterSpacing: -0.2,
-      color: colors.text,
     },
   });
 }

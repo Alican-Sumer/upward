@@ -2,7 +2,13 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { useColorScheme } from 'react-native';
 
 import { saveThemePreference } from '../../workoutHistory';
-import { darkColors, lightColors, type ThemeColors, type ThemePreference } from '../../theme';
+import {
+  darkColors,
+  lightColors,
+  partyColors,
+  type ThemeColors,
+  type ThemePreference,
+} from '../../theme';
 
 type ThemeContextValue = {
   colors: ThemeColors;
@@ -35,6 +41,16 @@ export function ThemeProvider({
     [colors, isDark, preference, setPreference],
   );
 
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+/** Turns everything inside it Party Queue pink, in light and dark mode alike. */
+export function PartyTheme({ children }: { children: ReactNode }) {
+  const parent = useTheme();
+  const value = useMemo(
+    () => ({ ...parent, colors: partyColors(parent.colors, parent.isDark) }),
+    [parent],
+  );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

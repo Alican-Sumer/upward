@@ -20,6 +20,8 @@ export type PastWorkout = {
   startTime: string;
   durationSec: number;
   exercises: PastExercise[];
+  /** Friends it was done with, for a Party Queue workout. */
+  party?: string[];
 };
 
 const sets = (weight: number, ...reps: number[]): PastSet[] =>

@@ -19,7 +19,7 @@ import { EXERCISES, type LibraryExercise } from '../../exerciseLibrary';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon, CloseIcon, SearchIcon } from '../common/icons';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 const MAX_FONT_SCALE = 1.2;
 const ROW_HEIGHT = 68;
@@ -468,7 +468,7 @@ function createStyles(colors: ThemeColors) {
     overflow: 'hidden',
     borderRadius: 29,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   ctaDisabled: { boxShadow: 'none' },
   ctaFillDisabled: { opacity: 0.4 },
