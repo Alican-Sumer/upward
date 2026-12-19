@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+
+import { useReducedMotion } from '../../useReducedMotion';
 
 /** Flame badge size; the number sits in its round lower body. */
 export const FLAME_BADGE_WIDTH = 40;
@@ -25,16 +27,6 @@ export function FlameIcon({ size }: { size: number }) {
       <Path fill="#FFFFFF" fillRule="evenodd" d={ICON_PATH} />
     </Svg>
   );
-}
-
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setReduced);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
-    return () => subscription.remove();
-  }, []);
-  return reduced;
 }
 
 /**

@@ -29,6 +29,10 @@ export const lightColors = {
 
   danger: '#FF3B4E',
   dangerPressed: '#E52A3D',
+
+  // Positive, wrapping-up actions, like finishing an exercise.
+  success: '#16C26B',
+  successPressed: '#10A95C',
 };
 
 export const darkColors = {

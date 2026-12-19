@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 
 import { BrandFill } from '../common/BrandFill';
-import { buttonHaptic, HapticPressable } from '../common/HapticPressable';
+import { buttonHaptic, deleteHaptic, HapticPressable } from '../common/HapticPressable';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ChevronLeftIcon, CloseIcon, TrashIcon } from '../common/icons';
 import {
@@ -47,9 +47,15 @@ const SHINE_SWEEP_MS = 900;
 const CARD_GAP = 12;
 // How many exercises a routine card lists before summing up the rest.
 const CARD_PREVIEW = 5;
+// Deleting a routine: wait for the dialog to fade, pop the card away, then close the gap.
+const DELETE_DELAY_MS = 140;
+const POP_UP_MS = 90;
+const POP_AWAY_MS = 170;
+const CLOSE_GAP_MS = 300;
 
 type Point = { x: number; y: number };
-type Step = 'options' | 'sources' | 'mine' | 'popular';
+export type StartMenuStep = 'options' | 'sources' | 'mine' | 'popular';
+type Step = StartMenuStep;
 
 const PARENT: Record<Step, Step | null> = {
   options: null,
@@ -66,6 +72,8 @@ type Props = {
   /** Opens the Create a Routine flow. */
   onCreateRoutine?: () => void;
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
+  /** Which step to show when it opens, e.g. Your Routines right after saving one. */
+  openAt?: Step;
 };
 
 /** The choices shown after tapping Start Workout, centered over a blurred screen. */
@@ -75,6 +83,7 @@ export function StartWorkoutMenu({
   onStartRoutine,
   onCreateRoutine,
   blurTarget,
+  openAt = 'options',
 }: Props) {
   const styles = useStyles();
   // Routines built with Create a Routine come first, then the starter ones.
@@ -83,6 +92,10 @@ export function StartWorkoutMenu({
   // Deleting a routine asks first, in a dialog over the blurred menu.
   const menuBlur = useRef<ComponentRef<typeof View>>(null);
   const [pendingDelete, setPendingDelete] = useState<Routine | null>(null);
+  // Kept after the dialog closes, so its title doesn't go blank while it fades out.
+  const [deleteName, setDeleteName] = useState('');
+  // The routine whose card is popping away; it leaves the store once the gap has closed.
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
@@ -155,7 +168,10 @@ export function StartWorkoutMenu({
     washInto(center, () => onStartRoutine(routine));
 
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
-  if (visible && !mounted) setMounted(true);
+  if (visible && !mounted) {
+    setMounted(true);
+    setStep(openAt);
+  }
 
   useEffect(() => {
     Animated.timing(progress, {
@@ -232,7 +248,15 @@ export function StartWorkoutMenu({
         routines={myRoutines}
         screenWidth={screenWidth}
         onStart={start}
-        onDelete={setPendingDelete}
+        onDelete={(routine) => {
+          setDeleteName(routine.name);
+          setPendingDelete(routine);
+        }}
+        removingId={removingId}
+        onRemoved={(id) => {
+          deleteRoutine(id);
+          setRemovingId(null);
+        }}
         empty="No saved routines yet. Build one with Create a Routine, or save a freestyle workout when you finish."
         footer={<Controls onBack={back} onClose={onClose} />}
       />
@@ -262,13 +286,13 @@ export function StartWorkoutMenu({
 
       <ConfirmDialog
         visible={pendingDelete !== null}
-        title={`Delete “${pendingDelete?.name ?? ''}”?`}
+        title={`Delete “${deleteName}”?`}
         detail="It will be removed from Your Routines. Your workout history stays."
         confirmLabel="Delete Routine"
         blurTarget={menuBlur}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) deleteRoutine(pendingDelete.id);
+          if (pendingDelete) setRemovingId(pendingDelete.id);
           setPendingDelete(null);
         }}
       />
@@ -373,6 +397,10 @@ type CarouselProps = {
   filters?: ReactNode;
   /** When given, each card gets a delete button in its top-right corner. */
   onDelete?: (routine: Routine) => void;
+  /** A routine to animate away: its card pops, then the next one slides into its place. */
+  removingId?: string | null;
+  /** Called once the removing card's animation has finished. */
+  onRemoved?: (id: string) => void;
   /** What to say when there are no routines. */
   empty?: string;
   /** Changing this (e.g. picking another filter) starts again from the first card. */
@@ -388,6 +416,8 @@ function RoutineCarousel({
   footer,
   filters,
   onDelete,
+  removingId = null,
+  onRemoved,
   empty,
   resetKey = '',
 }: CarouselProps) {
@@ -398,6 +428,63 @@ function RoutineCarousel({
   const [rawIndex, setIndex] = useState(0);
   // Deleting the last card leaves the index past the end, so keep it in range.
   const index = Math.max(0, Math.min(rawIndex, routines.length - 1));
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  // The removing card swells a touch, then shrinks and fades (native driver). Its slot then
+  // narrows to nothing (layout, so JS driver), which slides the next card into its place.
+  const [pop] = useState(() => new Animated.Value(0));
+  const [slot] = useState(() => new Animated.Value(1));
+  const latest = useRef({ routines, onRemoved });
+  useEffect(() => {
+    latest.current = { routines, onRemoved };
+  });
+  useEffect(() => {
+    if (!removingId) return;
+    const removed = latest.current.routines.findIndex((routine) => routine.id === removingId);
+    if (removed === -1) {
+      latest.current.onRemoved?.(removingId);
+      return;
+    }
+    const isLast = removed === latest.current.routines.length - 1;
+    pop.setValue(0);
+    slot.setValue(1);
+    const animation = Animated.sequence([
+      Animated.delay(DELETE_DELAY_MS),
+      Animated.timing(pop, {
+        toValue: 1,
+        duration: POP_UP_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (!finished) return;
+      deleteHaptic();
+      Animated.timing(pop, {
+        toValue: 2,
+        duration: POP_AWAY_MS,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        // The last card has nothing after it, so the one before slides over instead.
+        if (isLast && removed > 0) {
+          setIndex(removed - 1);
+          scroller.current?.scrollTo({ x: (removed - 1) * interval, animated: true });
+        }
+        Animated.timing(slot, {
+          toValue: 0,
+          duration: CLOSE_GAP_MS,
+          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          useNativeDriver: false,
+        }).start(() => {
+          // Don't reset pop/slot here: native values update before React drops the card,
+          // so it would flash back at full size for a frame. The next delete resets them.
+          latest.current.onRemoved?.(removingId);
+        });
+      });
+    });
+    return () => animation.stop();
+  }, [removingId, pop, slot, interval]);
 
   // A new filter starts again from the first card; a deletion keeps your place.
   const [shownKey, setShownKey] = useState(resetKey);
@@ -437,7 +524,9 @@ function RoutineCarousel({
       {filters}
 
       <ScrollView
+        ref={scroller}
         key={resetKey}
+        scrollEnabled={!removingId}
         horizontal
         showsHorizontalScrollIndicator={false}
         decelerationRate="fast"
@@ -456,15 +545,47 @@ function RoutineCarousel({
         }}
         contentContainerStyle={{ paddingHorizontal: sidePadding, gap: CARD_GAP }}
       >
-        {routines.map((routine) => (
-          <RoutineCard
-            key={routine.id}
-            routine={routine}
-            width={cardWidth}
-            onStart={onStart}
-            onDelete={onDelete}
-          />
-        ))}
+        {routines.map((routine) => {
+          const removing = routine.id === removingId;
+          return (
+            <Animated.View
+              key={routine.id}
+              pointerEvents={removing ? 'none' : 'auto'}
+              style={
+                removing && {
+                  width: slot.interpolate({ inputRange: [0, 1], outputRange: [0, cardWidth] }),
+                  marginRight: slot.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-CARD_GAP, 0],
+                  }),
+                }
+              }
+            >
+              <Animated.View
+                style={
+                  removing && {
+                    opacity: pop.interpolate({ inputRange: [0, 1, 2], outputRange: [1, 1, 0] }),
+                    transform: [
+                      {
+                        scale: pop.interpolate({
+                          inputRange: [0, 1, 2],
+                          outputRange: [1, 1.05, 0.6],
+                        }),
+                      },
+                    ],
+                  }
+                }
+              >
+                <RoutineCard
+                  routine={routine}
+                  width={cardWidth}
+                  onStart={onStart}
+                  onDelete={onDelete}
+                />
+              </Animated.View>
+            </Animated.View>
+          );
+        })}
       </ScrollView>
 
       <View style={styles.dots} accessibilityElementsHidden>
