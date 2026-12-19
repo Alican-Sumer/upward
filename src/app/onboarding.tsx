@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as HealthKit from '@appeeky/expo-healthkit';
 import { httpsCallable } from 'firebase/functions';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -50,13 +49,6 @@ type Draft = {
 };
 
 const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'legs', 'core'];
-const HEALTH_SCOPE_TYPES: { scope: HealthScope; type: string }[] = [
-  { scope: 'workoutSessions', type: HealthKit.WorkoutType.workout },
-  { scope: 'bodyWeight', type: HealthKit.QuantityType.bodyMass },
-  { scope: 'height', type: HealthKit.QuantityType.height },
-  { scope: 'activeEnergy', type: HealthKit.QuantityType.activeEnergyBurned },
-  { scope: 'heartRate', type: HealthKit.QuantityType.heartRate },
-];
 const ANDROID_PERMISSIONS: Record<HealthScope, string> = {
   workoutSessions: 'android.permission.health.READ_EXERCISE',
   bodyWeight: 'android.permission.health.READ_WEIGHT',
@@ -152,20 +144,33 @@ export default function OnboardingRoute() {
 
   async function connectHealthData() {
     setErrorMessage(null);
-    if (!HealthKit.isAvailable()) {
-      setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
-      return;
-    }
-
-    const supportedTypes = new Set(HealthKit.getSupportedTypes());
-    const availableScopes = HEALTH_SCOPE_TYPES.filter(({ type }) => supportedTypes.has(type));
-    if (availableScopes.length === 0) {
+    if (Platform.OS === 'web') {
       setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
       return;
     }
 
     setBusy(true);
     try {
+      const HealthKit = await import('@appeeky/expo-healthkit');
+      if (!HealthKit.isAvailable()) {
+        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
+        return;
+      }
+
+      const healthScopeTypes: { scope: HealthScope; type: string }[] = [
+        { scope: 'workoutSessions', type: HealthKit.WorkoutType.workout },
+        { scope: 'bodyWeight', type: HealthKit.QuantityType.bodyMass },
+        { scope: 'height', type: HealthKit.QuantityType.height },
+        { scope: 'activeEnergy', type: HealthKit.QuantityType.activeEnergyBurned },
+        { scope: 'heartRate', type: HealthKit.QuantityType.heartRate },
+      ];
+      const supportedTypes = new Set(HealthKit.getSupportedTypes());
+      const availableScopes = healthScopeTypes.filter(({ type }) => supportedTypes.has(type));
+      if (availableScopes.length === 0) {
+        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
+        return;
+      }
+
       await HealthKit.requestAuthorization({
         toRead: availableScopes.map(({ type }) => type),
         toShare: [],
@@ -195,6 +200,10 @@ export default function OnboardingRoute() {
         }));
       }
     } catch (error) {
+      if (error instanceof Error && error.message.includes("Cannot find native module 'ExpoHealthKit'")) {
+        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
+        return;
+      }
       console.error('Could not request health permissions', error);
       setHealthIntegration((current) => ({
         ...current,
@@ -410,13 +419,22 @@ export default function OnboardingRoute() {
             style={[styles.secondaryButton, busy && styles.disabled]}
           >
             <Text style={styles.secondaryText}>
-              {healthIntegration.consentStatus === 'requested'
+              {healthIntegration.permissionStatus === 'unavailable'
+                ? 'Health data unavailable'
+                : healthIntegration.consentStatus === 'requested'
                 ? healthIntegration.permissionStatus === 'unknown'
                   ? 'Health access requested'
                   : `Health access: ${healthIntegration.permissionStatus}`
                 : 'Connect health data'}
             </Text>
           </Pressable>
+          {healthIntegration.permissionStatus === 'unavailable' && (
+            <Text style={styles.help}>
+              {Platform.OS === 'web'
+                ? 'Health data connections are available in the iOS or Android app.'
+                : 'This app build does not include HealthKit or Health Connect. Use a development build to connect; you can still enter measurements manually.'}
+            </Text>
+          )}
           <Text style={styles.help}>Your health information is private and is never shared socially.</Text>
         </Section>
 
