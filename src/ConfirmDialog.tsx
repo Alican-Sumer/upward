@@ -4,7 +4,8 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-nativ
 
 import { HapticPressable } from './HapticPressable';
 import { CloseIcon } from './icons';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 type Props = {
   visible: boolean;
@@ -30,6 +31,8 @@ export function ConfirmDialog({
   onCancel,
   blurTarget,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [shown] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
@@ -111,7 +114,12 @@ export function ConfirmDialog({
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   scrim: {
     position: 'absolute',
     top: 0,
@@ -170,4 +178,5 @@ const styles = StyleSheet.create({
     boxShadow: shadows.floating,
   },
   cancelPressed: { transform: [{ scale: 0.94 }] },
-});
+  });
+}

@@ -156,6 +156,15 @@ export function TrophyIcon({ color }: IconProps) {
   );
 }
 
+export function SettingsIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={22} height={22} viewBox="0 0 22 22" strokeWidth={1.75}>
+      <Circle cx={11} cy={11} r={3.2} />
+      <Path d="M9.2 2.4H12.8L13.4 4.7C14 4.9 14.6 5.2 15.1 5.6L17.4 4.9L19.2 8L17.5 9.7C17.6 10.1 17.7 10.5 17.7 11C17.7 11.5 17.6 11.9 17.5 12.3L19.2 14L17.4 17.1L15.1 16.4C14.6 16.8 14 17.1 13.4 17.3L12.8 19.6H9.2L8.6 17.3C8 17.1 7.4 16.8 6.9 16.4L4.6 17.1L2.8 14L4.5 12.3C4.4 11.9 4.3 11.5 4.3 11C4.3 10.5 4.4 10.1 4.5 9.7L2.8 8L4.6 4.9L6.9 5.6C7.4 5.2 8 4.9 8.6 4.7Z" />
+    </StrokeIcon>
+  );
+}
+
 export function CheckIcon({ color, size = 14 }: IconProps) {
   return (
     <StrokeIcon color={color} width={size} height={size} viewBox="0 0 16 16" strokeWidth={2.4}>

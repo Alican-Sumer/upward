@@ -32,7 +32,8 @@ import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from './routines';
 import { saveRoutine } from './savedRoutines';
 import { Stepper } from './Stepper';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from './workoutHistory';
 
 const MAX_FONT_SCALE = 1.15;
@@ -116,6 +117,8 @@ type Props = {
 
 /** The live workout: a running clock up top, then the exercise and set you're on. */
 export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   // Freestyle has no plan: exercises are added as the user goes, each with as many sets as they like.
   const freestyle = routine.id === FREESTYLE.id;
@@ -557,7 +560,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                       onPress={() => setPickerOpen(true)}
                       style={({ pressed }) => [styles.addNext, pressed && styles.addNextPressed]}
                     >
-                      <PlusIcon color={colors.brandDeep} />
+                      <PlusIcon color={colors.brandAccent} />
                       <Text style={styles.addNextText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                         Add Exercise
                       </Text>
@@ -775,6 +778,7 @@ type OverlayProps = {
 
 /** A panel over the blurred, darkened workout. Tapping the backdrop calls onDismiss. */
 function Overlay({ visible, onDismiss, blurTarget, topInset, alignTop, children }: OverlayProps) {
+  const styles = useStyles();
   const [shown] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
@@ -836,6 +840,8 @@ function Overlay({ visible, onDismiss, blurTarget, topInset, alignTop, children 
 }
 
 function RoundClose({ label, onPress }: { label: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <HapticPressable
       accessibilityRole="button"
@@ -864,6 +870,8 @@ function ListRow({
   /** Shows an ✕ at the end of the row. */
   onRemove?: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const content = (
     <>
       <Text style={styles.nextIndex} maxFontSizeMultiplier={1}>
@@ -902,6 +910,7 @@ function ListRow({
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.stat}>
       <Text
@@ -920,6 +929,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function Timer({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.timer}>
       <Text style={styles.timerLabel} maxFontSizeMultiplier={1}>
@@ -932,7 +942,12 @@ function Timer({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   overlayScrim: {
     position: 'absolute',
     top: 0,
@@ -1037,7 +1052,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderCurve: 'continuous',
   },
-  suggestionPlain: { backgroundColor: 'rgba(255, 255, 255, 0.94)' },
+  suggestionPlain: { backgroundColor: colors.surface },
   suggestionPressed: { backgroundColor: colors.tile },
   suggestionText: { flex: 1, fontFamily: fonts.medium, fontSize: 16, color: colors.text },
   customText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
@@ -1147,7 +1162,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: colors.tile,
   },
-  setPillText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  setPillText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
   exerciseName: {
     marginTop: 12,
     fontFamily: fonts.semiBold,
@@ -1170,7 +1185,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: colors.tile,
   },
-  setSegmentCurrent: { backgroundColor: 'rgba(0, 123, 245, 0.28)' },
+  setSegmentCurrent: { backgroundColor: colors.brandSoft },
   setSegmentDone: { backgroundColor: colors.brandDeep },
   steppers: { marginTop: 16, gap: 8 },
   logged: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
@@ -1180,9 +1195,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: 'rgba(0, 69, 245, 0.16)',
+    borderColor: colors.brandBorder,
   },
-  loggedText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandDeep },
+  loggedText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandAccent },
   timers: { marginTop: 8, flexDirection: 'row', gap: 8 },
   timer: {
     flex: 1,
@@ -1226,7 +1241,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.tile,
   },
   addNextPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tilePressed },
-  addNextText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
+  addNextText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandAccent },
   doneCard: { paddingBottom: 2 },
 
   upNext: { marginTop: 22, gap: 8 },
@@ -1259,4 +1274,5 @@ const styles = StyleSheet.create({
   },
   nextName: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimary },
   nextSets: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
-});
+  });
+}

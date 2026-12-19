@@ -18,7 +18,8 @@ import { equipmentName, type EquipmentId } from './equipment';
 import { EXERCISES, type LibraryExercise } from './exerciseLibrary';
 import { HapticPressable } from './HapticPressable';
 import { CheckIcon, CloseIcon, SearchIcon } from './icons';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 const MAX_FONT_SCALE = 1.2;
 const ROW_HEIGHT = 68;
@@ -64,6 +65,8 @@ type Props = {
 
 /** A full-screen sheet for finding and picking exercises from the whole library. */
 export function ExercisePicker({ visible, equipment, setupName, added, onClose, onAdd }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
   const [mounted, setMounted] = useState(visible);
@@ -291,6 +294,8 @@ function Row({
   alreadyAdded: boolean;
   onPress: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const meta = [capitalize(exercise.target), equipmentName(exercise.equipment)];
   if (alreadyAdded) meta.push('In routine');
   return (
@@ -325,7 +330,12 @@ function Row({
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   scrim: {
     position: 'absolute',
     top: 0,
@@ -405,7 +415,7 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   summary: { flexShrink: 1, fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
-  summaryToggle: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  summaryToggle: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
 
   row: {
     height: ROW_HEIGHT,
@@ -414,7 +424,7 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingHorizontal: 20,
   },
-  rowSelected: { backgroundColor: 'rgba(0, 69, 245, 0.06)' },
+  rowSelected: { backgroundColor: colors.tile },
   rowPressed: { backgroundColor: colors.tile },
   rowText: { flex: 1, gap: 3 },
   rowName: { fontFamily: fonts.semiBold, fontSize: 16, letterSpacing: -0.2, color: colors.text },
@@ -427,7 +437,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(21, 40, 70, 0.18)',
+    borderColor: colors.surfaceBorder,
   },
   checkOn: { borderWidth: 0 },
 
@@ -463,4 +473,5 @@ const styles = StyleSheet.create({
   ctaDisabled: { boxShadow: 'none' },
   ctaFillDisabled: { opacity: 0.4 },
   ctaText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
-});
+  });
+}

@@ -36,7 +36,8 @@ import {
   routinesIn,
 } from './routines';
 import { deleteRoutine, useSavedRoutines } from './savedRoutines';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 // The wash circle starts this small (as a fraction of its full size) at the button's center.
 const WASH_START_SCALE = 0.02;
@@ -75,6 +76,7 @@ export function StartWorkoutMenu({
   onCreateRoutine,
   blurTarget,
 }: Props) {
+  const styles = useStyles();
   // Routines built with Create a Routine come first, then the starter ones.
   // (The starter routines are seeded into the same store, so every one can be deleted.)
   const myRoutines = useSavedRoutines();
@@ -286,6 +288,8 @@ export function StartWorkoutMenu({
 
 /** The round white buttons under each step: back (when there is somewhere to go) and close. */
 function Controls({ onBack, onClose }: { onBack?: () => void; onClose: () => void }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.controls}>
       {onBack && (
@@ -309,6 +313,7 @@ function RoundButton({
   onPress: () => void;
   children: ReactNode;
 }) {
+  const styles = useStyles();
   return (
     <HapticPressable
       accessibilityRole="button"
@@ -386,6 +391,7 @@ function RoutineCarousel({
   empty,
   resetKey = '',
 }: CarouselProps) {
+  const styles = useStyles();
   const cardWidth = Math.min(screenWidth - 64, 400);
   const sidePadding = (screenWidth - cardWidth) / 2;
   const interval = cardWidth + CARD_GAP;
@@ -482,6 +488,7 @@ function FilteredCarousel({
   onStart: (routine: Routine, center: Point) => void;
   footer: ReactNode;
 }) {
+  const styles = useStyles();
   const [filter, setFilter] = useState<CategoryId | 'all'>('all');
   const routines = useMemo(
     () => (filter === 'all' ? POPULAR_ROUTINES : routinesIn(filter)),
@@ -543,6 +550,8 @@ function RoutineCard({
   onStart: (routine: Routine, center: Point) => void;
   onDelete?: (routine: Routine) => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const preview = routine.exercises.slice(0, CARD_PREVIEW);
   const more = routine.exercises.length - preview.length;
   return (
@@ -619,6 +628,7 @@ type WashProps = {
 
 /** A circle centered on the button that grows until it covers the farthest screen corner. */
 function Wash({ origin: { x, y }, screenWidth, screenHeight, scale, inverse }: WashProps) {
+  const styles = useStyles();
   const radius = Math.hypot(Math.max(x, screenWidth - x), Math.max(y, screenHeight - y));
   const size = radius * 2;
   return (
@@ -660,6 +670,7 @@ type OptionProps = {
 };
 
 function Option({ title, description, onPress, shine = false }: OptionProps) {
+  const styles = useStyles();
   const [width, setWidth] = useState(0);
   const [sweep] = useState(() => new Animated.Value(0));
 
@@ -738,7 +749,12 @@ function Option({ title, description, onPress, shine = false }: OptionProps) {
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   scrim: {
     position: 'absolute',
     top: 0,
@@ -896,10 +912,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   cardStartPressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
-  cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
+  cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandAccent },
 
   dots: { flexDirection: 'row', gap: 6, marginTop: 16, marginBottom: 6 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(21, 24, 29, 0.22)' },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.iconFaint },
   dotActive: { width: 18, backgroundColor: colors.brandDeep },
 
   wash: { position: 'absolute', overflow: 'hidden' },
@@ -929,4 +945,5 @@ const styles = StyleSheet.create({
   chipActive: { borderColor: colors.brandDeep, backgroundColor: colors.brandDeep },
   chipText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
   chipTextActive: { color: colors.onPrimary },
-});
+  });
+}

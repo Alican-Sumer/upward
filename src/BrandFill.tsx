@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import type { StyleProp, ViewStyle } from 'react-native';
 
-import { colors } from './theme';
+import { brandGradient } from './theme';
 
 /**
  * The brand gradient run corner to corner. Shared by the Start Workout options, the wash
@@ -10,7 +10,7 @@ import { colors } from './theme';
 export function BrandFill({ style }: { style: StyleProp<ViewStyle> }) {
   return (
     <LinearGradient
-      colors={colors.brandGradient}
+      colors={brandGradient}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={style}

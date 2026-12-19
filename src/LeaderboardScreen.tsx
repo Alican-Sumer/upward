@@ -16,12 +16,14 @@ import {
   PROMOTION_SLOTS,
 } from './leaderboardData';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from './TabBar';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 // Matches HomeScreen: the layout is tightly sized, so cap system font scaling.
 const MAX_FONT_SCALE = 1.15;
 
 const AVATAR_TINTS = ['#E4ECFF', '#DDF1FD', '#E8EDF6'];
+const AVATAR_TINTS_DARK = ['#263A53', '#253F45', '#34344F'];
 
 // Pointy-top hexagon in a 100×100 box.
 const HEX = 'M50 3L91 26.5V73.5L50 97L9 73.5V26.5Z';
@@ -41,6 +43,8 @@ function initials(name: string) {
 }
 
 export function LeaderboardScreen() {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const tabBarBottom = tabBarBottomOffset(insets.bottom);
 
@@ -169,6 +173,7 @@ export function LeaderboardScreen() {
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.stat}>
       <Text style={styles.statValue} maxFontSizeMultiplier={1}>
@@ -182,6 +187,8 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function ZoneDivider({ label, direction }: { label: string; direction: 'up' | 'down' }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const color = direction === 'up' ? colors.brandGradient[1] : colors.iconFaint;
   return (
     <View style={styles.zone} accessibilityRole="text" accessibilityLabel={label}>
@@ -206,6 +213,8 @@ function Arrow({ direction, color }: { direction: 'up' | 'down'; color: string }
 }
 
 function Movement({ value }: { value: number }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   if (value === 0) {
     return <View style={styles.movementFlat} />;
   }
@@ -222,6 +231,8 @@ function Movement({ value }: { value: number }) {
 }
 
 function RankRow({ competitor, rank }: { competitor: Competitor; rank: number }) {
+  const { colors, isDark } = useTheme();
+  const styles = useStyles();
   const { name, points, movement, isYou } = competitor;
   const podium = rank <= 3;
   const movementLabel =
@@ -252,7 +263,16 @@ function RankRow({ competitor, rank }: { competitor: Competitor; rank: number })
           <ProfileIcon color={colors.onPrimary} size={18} />
         </LinearGradient>
       ) : (
-        <View style={[styles.avatar, { backgroundColor: AVATAR_TINTS[rank % AVATAR_TINTS.length] }]}>
+        <View
+          style={[
+            styles.avatar,
+            {
+              backgroundColor: (isDark ? AVATAR_TINTS_DARK : AVATAR_TINTS)[
+                rank % AVATAR_TINTS.length
+              ],
+            },
+          ]}
+        >
           <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
             {initials(name)}
           </Text>
@@ -281,7 +301,12 @@ function RankRow({ competitor, rank }: { competitor: Competitor; rank: number })
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
 
   sheet: {
@@ -402,11 +427,11 @@ const styles = StyleSheet.create({
   rowYou: {
     backgroundColor: colors.tile,
     borderWidth: 1,
-    borderColor: 'rgba(0, 123, 245, 0.28)',
+    borderColor: colors.brandBorder,
   },
   rankCell: { width: 26, alignItems: 'center' },
   rank: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.icon },
-  rankYou: { color: colors.brandDeep },
+  rankYou: { color: colors.brandAccent },
   podiumBadge: {
     width: 26,
     height: 26,
@@ -423,7 +448,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  avatarText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
 
   name: {
     flex: 1,
@@ -432,7 +457,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
     color: colors.text,
   },
-  nameYou: { fontFamily: fonts.semiBold, color: colors.brandDeep },
+  nameYou: { fontFamily: fonts.semiBold, color: colors.brandAccent },
 
   movement: { width: 24, flexDirection: 'row', alignItems: 'center', gap: 3 },
   movementText: { fontFamily: fonts.semiBold, fontSize: 11 },
@@ -440,7 +465,7 @@ const styles = StyleSheet.create({
 
   pointsCell: { minWidth: 72, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 3 },
   points: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.text, fontVariant: ['tabular-nums'] },
-  pointsYou: { color: colors.brandDeep },
+  pointsYou: { color: colors.brandAccent },
   pointsUnit: { fontFamily: fonts.medium, fontSize: 12, color: colors.iconFaint },
 
   zone: {
@@ -453,4 +478,5 @@ const styles = StyleSheet.create({
   zoneLine: { flex: 1, height: 1, opacity: 0.35 },
   zoneLabel: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   zoneText: { fontFamily: fonts.semiBold, fontSize: 11, letterSpacing: 0.8 },
-});
+  });
+}
