@@ -1,8 +1,8 @@
 import { Tabs, type Href, router, usePathname } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBar, tabBarBottomOffset, type TabName } from '../../TabBar';
+import { WorkoutOverlays } from '../../WorkoutOverlays';
 
 const TAB_HREFS = {
   Workout: '/workout',
@@ -15,7 +15,8 @@ export default function TabLayout() {
   const active = pathname.startsWith('/rankings') ? 'Rankings' : 'Workout';
 
   return (
-    <View style={styles.root}>
+    // The workout overlays sit above the tab bar, so the bar never covers them.
+    <WorkoutOverlays>
       <Tabs
         screenOptions={{
           headerShown: false,
@@ -33,10 +34,6 @@ export default function TabLayout() {
           if (tab !== 'Discover') router.navigate(TAB_HREFS[tab]);
         }}
       />
-    </View>
+    </WorkoutOverlays>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-});
