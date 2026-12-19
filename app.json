@@ -53,7 +53,8 @@
             "READ_HEART_RATE"
           ]
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

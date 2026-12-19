@@ -36,7 +36,14 @@ import { Stepper } from './Stepper';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
-import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from '../../workoutHistory';
+import {
+  deleteSets,
+  finishWorkout,
+  lastSetOf,
+  logSet,
+  startWorkout,
+  type LoggedSet,
+} from '../../workoutHistory';
 
 const MAX_FONT_SCALE = 1.15;
 // A rough planning figure per remaining set, including rest.
@@ -211,13 +218,17 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       }));
     }
     const finishedAt = Date.now();
-    const set = {
+    const set: LoggedSet = {
       exercise: current.name,
       setNumber: setIndex + 1,
       weight,
       reps,
       durationMs: finishedAt - setStartedAt,
       completedAt: finishedAt,
+      exerciseId: current.id,
+      exerciseOrder: exerciseIndex,
+      measurementKind: isTimed(current) ? 'timed' : 'reps',
+      weightUnit: WEIGHT_UNIT,
     };
     const id = workoutId.current
       ?.then((workout) => logSet(workout, set))
@@ -294,6 +305,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     if (picked.length === 0) return;
     // Each library exercise brings a sensible starting prescription (e.g. 3 × 10, 2 × 30 s).
     const added: Exercise[] = picked.map((item) => ({
+      id: item.id,
       name: item.name,
       sets: item.sets,
       reps: item.reps,

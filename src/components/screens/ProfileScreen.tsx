@@ -11,10 +11,11 @@ import { ChevronRightIcon, DumbbellIcon, SettingsIcon } from '../common/icons';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { useAuth } from '../providers/AuthProvider';
 import { COMPETITORS, CURRENT_LEAGUE, LEAGUES } from '../../leaderboardData';
-import { MY_WORKOUTS } from '../../myWorkoutsData';
 import { BADGES, type Badge, PERSONAL_RECORDS, PROFILE } from '../../profileData';
 import { CURRENT_STREAK, isStreakDay } from '../../streakData';
+import { loadWorkoutHistory } from '../../workoutHistory';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -55,6 +56,22 @@ export function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const tabBarBottom = tabBarBottomOffset(insets.bottom);
   const { refreshControl, contentStyle } = useBrandRefresh();
+  const { user, workoutSyncRevision } = useAuth();
+  const [workoutCount, setWorkoutCount] = useState(0);
+  const userId = user?.uid;
+
+  useEffect(() => {
+    let active = true;
+    const result = userId ? loadWorkoutHistory(userId) : Promise.resolve([]);
+    result
+      .then((workouts) => {
+        if (active) setWorkoutCount(workouts.length);
+      })
+      .catch((error: unknown) => console.error('Could not load profile workout count', error));
+    return () => {
+      active = false;
+    };
+  }, [userId, workoutSyncRevision]);
 
   const rank = COMPETITORS.findIndex((competitor) => competitor.isYou) + 1;
   const points = COMPETITORS.find((competitor) => competitor.isYou)?.points ?? 0;
@@ -131,7 +148,7 @@ export function ProfileScreen() {
             </View>
 
             <View style={styles.stats}>
-              <Stat label="Workouts" value={String(MY_WORKOUTS.length)} />
+              <Stat label="Workouts" value={String(workoutCount)} />
               <View style={styles.statDivider} />
               <Stat label="Day streak" value={String(CURRENT_STREAK)} flame />
               <View style={styles.statDivider} />
@@ -145,7 +162,7 @@ export function ProfileScreen() {
         <View style={styles.body}>
           <HapticPressable
             accessibilityRole="button"
-            accessibilityLabel={`My Workouts, ${MY_WORKOUTS.length} sessions`}
+            accessibilityLabel={`My Workouts, ${workoutCount} sessions`}
             onPress={() => router.push('/my-workouts')}
             style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
           >
@@ -157,7 +174,7 @@ export function ProfileScreen() {
               My Workouts
             </Text>
             <Text style={styles.linkCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {MY_WORKOUTS.length} sessions
+              {workoutCount} sessions
             </Text>
             <ChevronRightIcon color={colors.iconFaint} />
           </HapticPressable>

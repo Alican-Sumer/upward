@@ -644,7 +644,9 @@ export const shareWorkout = callable('shareWorkout', async (request) => {
     selectedSet.has('exerciseDetails');
   if (needsSets) {
     const setSnapshot = await workoutRef.collection('sets').get();
-    const sets = setSnapshot.docs.map((document) => document.data());
+    const sets = setSnapshot.docs
+      .map((document) => document.data())
+      .filter((set) => !set.deletedAt);
     if (selectedSet.has('setCount')) selectedData.setCount = sets.length;
     if (selectedSet.has('volume')) {
       selectedData.volumeKg = sets.reduce((total, set) => {

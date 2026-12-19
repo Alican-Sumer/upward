@@ -6,14 +6,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronLeftIcon, ChevronRightIcon } from '../common/icons';
+import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import {
-  MY_WORKOUTS,
   type PastExercise,
   type PastWorkout,
+  type PastSet,
   workoutDate,
   workoutTotals,
 } from '../../myWorkoutsData';
+import { exportWorkoutHistoryFile } from '../../backend/workoutExport';
+import { loadWorkoutHistory } from '../../workoutHistory';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -44,19 +47,22 @@ function formatVolume(kg: number) {
   return kg >= 1000 ? `${(kg / 1000).toFixed(1)}k ${WEIGHT_UNIT}` : `${formatNumber(kg)} ${WEIGHT_UNIT}`;
 }
 
-function formatWeight(weight: number) {
-  if (weight === 0) return 'BW';
-  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${WEIGHT_UNIT}`;
+function formatWeight(set: PastSet) {
+  if (set.weight === 0) return 'BW';
+  return `${Number.isInteger(set.weight) ? set.weight : set.weight.toFixed(1)} ${set.weightUnit}`;
 }
 
 function formatSet(exercise: PastExercise, set: PastExercise['sets'][number]) {
   if (exercise.timed) return `${set.reps}s`;
-  return `${formatWeight(set.weight)} × ${set.reps}`;
+  return `${formatWeight(set)} × ${set.reps}`;
 }
 
 function dayLabel(workout: PastWorkout) {
-  if (workout.daysAgo === 0) return 'Today';
-  if (workout.daysAgo === 1) return 'Yesterday';
+  const date = workoutDate(workout);
+  if (date.toDateString() === new Date().toDateString()) return 'Today';
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
   return workoutDate(workout).toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'short',
@@ -73,6 +79,44 @@ function bestSet(exercise: PastExercise) {
   return exercise.sets.reduce((best, set) =>
     set.weight > best.weight || (set.weight === best.weight && set.reps > best.reps) ? set : best,
   );
+}
+
+function useWorkoutHistory() {
+  const { user, workoutSyncRevision } = useAuth();
+  const [workouts, setWorkouts] = useState<PastWorkout[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const userId = user?.uid;
+
+  useEffect(() => {
+    let active = true;
+    const result = userId ? loadWorkoutHistory(userId) : Promise.resolve([]);
+    result
+      .then((saved) => {
+        if (active) {
+          setWorkouts(saved);
+          setError(null);
+        }
+      })
+      .catch((loadError: unknown) => {
+        console.error('Could not load workout history', loadError);
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'Workout history could not be loaded.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, workoutSyncRevision]);
+
+  return { workouts, loading, error, userId };
 }
 
 /** Content rises in as the screen opens, like the live workout screen. */
@@ -160,8 +204,12 @@ export function MyWorkoutsScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const rise = useRise();
+  const { workouts, loading, error, userId } = useWorkoutHistory();
+  const { workoutSyncError, workoutSyncing, retryWorkoutSync } = useAuth();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
-  const thisMonth = MY_WORKOUTS.filter((workout) => {
+  const thisMonth = workouts.filter((workout) => {
     const date = workoutDate(workout);
     const now = new Date();
     return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
@@ -170,7 +218,7 @@ export function MyWorkoutsScreen() {
   const monthVolume = thisMonth.reduce((sum, workout) => sum + workoutTotals(workout).volume, 0);
 
   const groups: { month: string; workouts: PastWorkout[] }[] = [];
-  for (const workout of MY_WORKOUTS) {
+  for (const workout of workouts) {
     const month = workoutDate(workout).toLocaleDateString(undefined, {
       month: 'long',
       year: 'numeric',
@@ -193,14 +241,64 @@ export function MyWorkoutsScreen() {
         <Animated.View style={rise}>
           <TopBar eyebrow="Profile" title="My Workouts" />
 
-          <View style={styles.hero} accessible accessibilityLabel={`${MY_WORKOUTS.length} workouts`}>
+          <View style={styles.hero} accessible accessibilityLabel={`${workouts.length} workouts`}>
             <Text style={styles.heroLabel} maxFontSizeMultiplier={1}>
               WORKOUTS
             </Text>
             <Text style={styles.heroValue} maxFontSizeMultiplier={1}>
-              {MY_WORKOUTS.length}
+              {workouts.length}
             </Text>
           </View>
+
+          <HapticPressable
+            accessibilityRole="button"
+            accessibilityLabel="Export workout history as JSON"
+            disabled={exporting || workoutSyncing || !userId}
+            onPress={() => {
+              if (!userId || exporting || workoutSyncing) return;
+              setExporting(true);
+              setExportError(null);
+              exportWorkoutHistoryFile(userId)
+                .catch((error: unknown) => {
+                  console.error('Could not export workout history', error);
+                  setExportError(
+                    error instanceof Error ? error.message : 'Workout history could not be exported.',
+                  );
+                })
+                .finally(() => setExporting(false));
+            }}
+            style={({ pressed }) => [styles.exportButton, pressed && styles.rowPressed]}
+          >
+            <Text style={styles.exportButtonText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {workoutSyncing
+                ? 'Loading workout history...'
+                : exporting
+                  ? 'Preparing export...'
+                  : 'Export workout history'}
+            </Text>
+          </HapticPressable>
+
+          {(workoutSyncError || workoutSyncing || error || exportError) && (
+            <View style={styles.syncNotice}>
+              <Text style={styles.syncNoticeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                {exportError ??
+                  error ??
+                  workoutSyncError ??
+                  'Syncing your workout history...'}
+              </Text>
+              {workoutSyncError && (
+                <HapticPressable
+                  accessibilityRole="button"
+                  onPress={() => void retryWorkoutSync()}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.retryText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    Retry sync
+                  </Text>
+                </HapticPressable>
+              )}
+            </View>
+          )}
 
           <StatStrip
             stats={[
@@ -209,6 +307,17 @@ export function MyWorkoutsScreen() {
               { label: 'Volume', value: formatVolume(monthVolume) },
             ]}
           />
+
+          {!loading && !workoutSyncing && workouts.length === 0 && !error && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                No workouts yet
+              </Text>
+              <Text style={styles.emptyDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Completed workouts will appear here.
+              </Text>
+            </View>
+          )}
 
           {groups.map((group) => (
             <View key={group.month} style={styles.section}>
@@ -285,7 +394,19 @@ export function WorkoutDetailScreen({ id }: { id: string }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const rise = useRise();
-  const workout = MY_WORKOUTS.find((item) => item.id === id);
+  const { workouts, loading, error } = useWorkoutHistory();
+  const workout = workouts.find((item) => item.id === id);
+
+  if (loading) {
+    return (
+      <View style={styles.screen}>
+        <BrandFill style={StyleSheet.absoluteFill} />
+        <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
+          <TopBar eyebrow="My Workouts" title="Loading" />
+        </View>
+      </View>
+    );
+  }
 
   if (!workout) {
     return (
@@ -298,7 +419,7 @@ export function WorkoutDetailScreen({ id }: { id: string }) {
               Workout not found
             </Text>
             <Text style={styles.emptyDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              It may have been removed.
+              {error ?? 'It may have been removed.'}
             </Text>
           </View>
         </View>
@@ -509,6 +630,25 @@ function createStyles(colors: ThemeColors) {
     statDivider: { width: 1, height: 28, backgroundColor: 'rgba(255, 255, 255, 0.24)' },
 
     section: { marginTop: 24, gap: 8 },
+    exportButton: {
+      alignSelf: 'center',
+      marginTop: 12,
+      paddingHorizontal: 18,
+      paddingVertical: 11,
+      borderRadius: 18,
+      backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    },
+    exportButtonText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
+    syncNotice: {
+      marginTop: 12,
+      padding: 14,
+      gap: 8,
+      borderRadius: 18,
+      backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    },
+    syncNoticeText: { fontFamily: fonts.medium, fontSize: 13, lineHeight: 18, color: colors.onPrimary },
+    retryButton: { alignSelf: 'flex-start', paddingVertical: 4 },
+    retryText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.onPrimary },
     sectionTitle: {
       marginLeft: 4,
       marginBottom: 2,

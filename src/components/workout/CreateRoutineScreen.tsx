@@ -216,6 +216,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
       summary: `${entries.length} ${entries.length === 1 ? 'exercise' : 'exercises'} · ${setupName}`,
       session: focusOf(entries),
       exercises: entries.map(({ exercise, sets, amount, unit }) => ({
+        id: exercise.id,
         name: exercise.name,
         sets,
         reps: unit === 'reps' ? String(amount) : `${amount} ${unit}`,

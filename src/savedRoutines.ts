@@ -11,6 +11,7 @@ let saved: Routine[] = [];
 const listeners = new Set<() => void>();
 // Database row ids, by routine id, for routines saved in this session (still being written).
 const rowIds = new Map<string, Promise<number>>();
+const pendingRoutineIds = new Set<string>();
 
 function publish(next: Routine[]) {
   // A fresh array each time: useSyncExternalStore compares snapshots by identity.
@@ -28,7 +29,19 @@ export function saveRoutine(routine: Routine) {
   publish([routine, ...saved]);
   const rowId = loaded.then(() => persistRoutine(routine));
   rowIds.set(routine.id, rowId);
-  rowId.catch((error) => console.warn('Could not save the routine', error));
+  pendingRoutineIds.add(routine.id);
+  rowId
+    .then(() => pendingRoutineIds.delete(routine.id))
+    .catch((error) => {
+      pendingRoutineIds.delete(routine.id);
+      console.warn('Could not save the routine', error);
+    });
+}
+
+export async function refreshSavedRoutines(userId: string) {
+  const stored = await loadSavedRoutines(userId);
+  const pending = saved.filter((routine) => pendingRoutineIds.has(routine.id));
+  publish([...pending, ...stored]);
 }
 
 /** Removes a routine from Your Routines and from the device. */

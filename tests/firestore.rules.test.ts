@@ -35,10 +35,17 @@ describe('Firestore security rules', () => {
         ownerUid: 'owner',
         status: 'completed',
       });
+      await setDoc(
+        doc(context.firestore(), 'users/owner/workouts/workout-1/sets/set-1'),
+        { exerciseNameSnapshot: 'Bench Press' },
+      );
     });
 
     const ownerDb = testEnvironment.authenticatedContext('owner').firestore();
     await assertSucceeds(getDoc(doc(ownerDb, 'users/owner/workouts/workout-1')));
+    await assertSucceeds(getDoc(doc(ownerDb, 'users/owner/workouts/workout-1/sets/set-1')));
+    await assertFails(setDoc(doc(ownerDb, 'users/owner/workouts/workout-2'), { ownerUid: 'owner' }));
+    await assertFails(getDoc(doc(ownerDb, 'users/owner/routines/routine-1')));
   });
 
   it('denies access to another account’s workout history and social projections', async () => {
