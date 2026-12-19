@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { buttonHaptic, HapticPressable } from './HapticPressable';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 // Holding a button repeats the step after this long, then this often.
 const HOLD_DELAY_MS = 380;
@@ -41,6 +42,7 @@ export function Stepper({
   unit,
   format,
 }: Props) {
+  const styles = useStyles();
   const repeat = useRef<ReturnType<typeof setInterval> | null>(null);
   const stop = () => {
     if (repeat.current) clearInterval(repeat.current);
@@ -117,6 +119,8 @@ function StepButton({
   onHold: () => void;
   onRelease: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <HapticPressable
       importantForAccessibility="no"
@@ -136,7 +140,7 @@ function StepButton({
       <Svg width={16} height={16} viewBox="0 0 16 16">
         <Path
           d={direction === 1 ? 'M8 2V14M2 8H14' : 'M2 8H14'}
-          stroke={colors.brandDeep}
+          stroke={colors.brandAccent}
           strokeWidth={2.2}
           strokeLinecap="round"
         />
@@ -145,7 +149,12 @@ function StepButton({
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   row: {
     minHeight: 64,
     flexDirection: 'row',
@@ -175,7 +184,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontVariant: ['tabular-nums'],
   },
-  unit: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  unit: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
   button: {
     width: 44,
     height: 44,
@@ -187,4 +196,5 @@ const styles = StyleSheet.create({
   },
   buttonPressed: { transform: [{ scale: 0.92 }], backgroundColor: colors.tilePressed },
   buttonDisabled: { opacity: 0.35 },
-});
+  });
+}

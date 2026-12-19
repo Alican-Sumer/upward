@@ -1,6 +1,7 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
 import { type Exercise, MY_ROUTINES, type Routine } from './routines';
+import type { ThemePreference } from './theme';
 
 /**
  * Workout history, stored on the device with SQLite. Every row carries a user id so the same
@@ -8,7 +9,7 @@ import { type Exercise, MY_ROUTINES, type Routine } from './routines';
  */
 export const LOCAL_USER_ID = 'local';
 
-const DATABASE_VERSION = 4;
+const DATABASE_VERSION = 5;
 
 let database: Promise<SQLiteDatabase> | null = null;
 
@@ -91,7 +92,43 @@ async function migrate(handle: SQLiteDatabase) {
     version = 4;
   }
 
+  if (version === 4) {
+    await handle.execAsync(`
+      CREATE TABLE IF NOT EXISTS app_preferences (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+      );
+    `);
+    version = 5;
+  }
+
   await handle.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+}
+
+/** Loads the user's theme override; System is represented by the absence of an override. */
+export async function loadThemePreference(): Promise<ThemePreference> {
+  const handle = await db();
+  const row = await handle.getFirstAsync<{ value: string }>(
+    'SELECT value FROM app_preferences WHERE key = ?',
+    'theme',
+  );
+  if (!row) return 'system';
+  if (row.value === 'light' || row.value === 'dark') return row.value;
+  throw new Error(`Invalid stored theme preference: ${row.value}`);
+}
+
+/** Stores explicit Light/Dark choices, or removes the override for System mode. */
+export async function saveThemePreference(preference: ThemePreference) {
+  const handle = await db();
+  if (preference === 'system') {
+    await handle.runAsync('DELETE FROM app_preferences WHERE key = ?', 'theme');
+    return;
+  }
+  await handle.runAsync(
+    'INSERT OR REPLACE INTO app_preferences (key, value) VALUES (?, ?)',
+    'theme',
+    preference,
+  );
 }
 
 export type LoggedSet = {

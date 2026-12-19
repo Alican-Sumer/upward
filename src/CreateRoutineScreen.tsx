@@ -22,7 +22,8 @@ import { HapticPressable } from './HapticPressable';
 import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from './icons';
 import type { Routine } from './routines';
 import { saveRoutine } from './savedRoutines';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 const MAX_FONT_SCALE = 1.2;
 const STEPS = 3;
@@ -90,6 +91,8 @@ type Props = {
 
 /** Build a routine in three steps: name it, say what equipment you have, add exercises. */
 export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const [mounted, setMounted] = useState(visible);
   // Entrance: the screen mounts under the same gradient the wash ended on, which fades away
@@ -377,7 +380,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
               onPress={() => setPickerOpen(true)}
               style={({ pressed }) => [styles.addMore, pressed && styles.pressed]}
             >
-              <PlusIcon color={colors.brandDeep} />
+              <PlusIcon color={colors.brandAccent} />
               <Text style={styles.addMoreText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                 Add Exercise
               </Text>
@@ -504,6 +507,8 @@ function Chip({
   /** Show a tick when selected, for multi-select chips. */
   check?: boolean;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <HapticPressable
       accessibilityRole={check ? 'checkbox' : 'button'}
@@ -539,6 +544,8 @@ function SetupCard({
   selected: boolean;
   onPress: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <HapticPressable
       accessibilityRole="radio"
@@ -573,7 +580,7 @@ function SetupCard({
         </Text>
       </View>
       <View style={[styles.radio, selected && styles.radioOn]}>
-        {selected && <CheckIcon color={colors.brandDeep} size={12} />}
+        {selected && <CheckIcon color={colors.brandAccent} size={12} />}
       </View>
     </HapticPressable>
   );
@@ -590,6 +597,8 @@ function EntryCard({
   onChange: (change: Partial<Entry>) => void;
   onRemove: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const { exercise, sets, amount, unit } = entry;
   const step = UNIT_STEP[unit];
   return (
@@ -665,6 +674,8 @@ function MiniStepper({
   step: number;
   onChange: (value: number) => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <View
       style={styles.mini}
@@ -696,7 +707,7 @@ function MiniStepper({
             pressed && styles.pressedSmall,
           ]}
         >
-          <MinusIcon color={colors.brandDeep} />
+          <MinusIcon color={colors.brandAccent} />
         </HapticPressable>
         <Text style={styles.miniValue} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {value}
@@ -711,14 +722,19 @@ function MiniStepper({
             pressed && styles.pressedSmall,
           ]}
         >
-          <PlusIcon color={colors.brandDeep} />
+          <PlusIcon color={colors.brandAccent} />
         </HapticPressable>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+function useStyles() {
+  return useThemedStyles(createStyles);
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   flex: { flex: 1 },
   cover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   screen: {
@@ -852,7 +868,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: colors.icon,
   },
-  setupCount: { marginTop: 4, fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandDeep },
+  setupCount: { marginTop: 4, fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandAccent },
   onBrand: { color: colors.onPrimary },
   onBrandMuted: { color: 'rgba(255, 255, 255, 0.86)' },
   radio: {
@@ -862,7 +878,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: 'rgba(21, 40, 70, 0.2)',
+    borderColor: colors.surfaceBorder,
   },
   radioOn: { borderWidth: 0, backgroundColor: colors.onPrimary },
 
@@ -873,7 +889,7 @@ const styles = StyleSheet.create({
     marginTop: 30,
     marginBottom: 12,
   },
-  fineTuneCount: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandDeep },
+  fineTuneCount: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
 
   emptyAdd: {
     alignItems: 'center',
@@ -883,8 +899,8 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(0, 69, 245, 0.35)',
-    backgroundColor: 'rgba(0, 69, 245, 0.03)',
+    borderColor: colors.brandDashed,
+    backgroundColor: colors.brandTint,
   },
   emptyIcon: {
     width: 56,
@@ -972,9 +988,9 @@ const styles = StyleSheet.create({
     borderRadius: 27,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(0, 69, 245, 0.35)',
+    borderColor: colors.brandDashed,
   },
-  addMoreText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
+  addMoreText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandAccent },
 
   footer: { paddingHorizontal: 20, paddingTop: 10, backgroundColor: colors.background },
   cta: {
@@ -992,4 +1008,5 @@ const styles = StyleSheet.create({
   ctaText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   pressedSmall: { transform: [{ scale: 0.94 }] },
-});
+  });
+}

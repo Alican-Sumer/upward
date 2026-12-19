@@ -13,7 +13,8 @@ import {
 import { HapticPressable } from './HapticPressable';
 import { ChevronRightIcon, ProfileIcon } from './icons';
 import { CURRENT_STREAK, isStreakDay } from './streakData';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
@@ -84,6 +85,8 @@ type Props = {
 };
 
 export function CalendarHeader({ topInset, progress, expanded, onExpandedChange }: Props) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const month = useMemo(() => buildMonth(new Date()), []);
   const dragDistance = MONTH_ROW + (month.rows.length - 1) * DATE_ROW;
 
@@ -252,7 +255,8 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   root: { position: 'absolute', top: 0, left: 0, right: 0 },
   sheet: {
     overflow: 'hidden',
@@ -371,7 +375,7 @@ const styles = StyleSheet.create({
     color: colors.onPrimary,
   },
   dateOutside: { color: 'rgba(255, 255, 255, 0.4)' },
-  dateToday: { color: colors.brandDeep },
+  dateToday: { color: '#0045F5' },
 
   notch: { alignSelf: 'center', marginTop: -1, alignItems: 'center' },
   grabber: {
@@ -382,4 +386,5 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: 'rgba(255, 255, 255, 0.75)',
   },
-});
+  });
+}

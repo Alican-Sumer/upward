@@ -1,4 +1,6 @@
-export const colors = {
+export const brandGradient = ['#0045F5', '#007BF5', '#12B5F5'] as const;
+
+export const lightColors = {
   text: '#15181D',
   icon: '#7C838E',
   iconFaint: '#9AA1AB',
@@ -17,14 +19,43 @@ export const colors = {
   onPrimary: '#FFFFFF',
   onPrimaryMuted: 'rgba(255, 255, 255, 0.72)',
 
-  // Upward brand gradient, applied top to bottom.
-  brandGradient: ['#0045F5', '#007BF5', '#12B5F5'] as const,
+  brandGradient,
   brandDeep: '#0045F5',
+  brandAccent: '#0045F5',
+  brandBorder: 'rgba(0, 123, 245, 0.28)',
+  brandDashed: 'rgba(0, 69, 245, 0.35)',
+  brandTint: 'rgba(0, 69, 245, 0.03)',
+  brandSoft: 'rgba(0, 123, 245, 0.28)',
 
-  // Destructive or ending actions, like finishing a workout.
   danger: '#FF3B4E',
   dangerPressed: '#E52A3D',
 };
+
+export const darkColors = {
+  ...lightColors,
+  text: '#F3F6FA',
+  icon: '#A8B2C0',
+  iconFaint: '#7F8B9B',
+
+  background: '#0B1018',
+
+  surface: '#141C27',
+  surfaceBorder: 'rgba(219, 231, 248, 0.12)',
+  tile: '#1A2635',
+  tilePressed: '#26364A',
+  tabActive: '#26364B',
+
+  primary: '#286DCE',
+  primaryPressed: '#2157A4',
+  brandAccent: '#8CBDFF',
+  brandBorder: 'rgba(140, 188, 255, 0.4)',
+  brandDashed: 'rgba(140, 188, 255, 0.55)',
+  brandTint: 'rgba(140, 188, 255, 0.1)',
+  brandSoft: 'rgba(90, 160, 255, 0.4)',
+};
+
+export type ThemeColors = typeof lightColors;
+export type ThemePreference = 'system' | 'light' | 'dark';
 
 export const fonts = {
   medium: 'Inter_500Medium',

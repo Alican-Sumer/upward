@@ -17,12 +17,15 @@ import { CALENDAR_CLOSED_HEIGHT, CalendarHeader } from './CalendarHeader';
 import { HapticPressable } from './HapticPressable';
 import { ArrowRightIcon, PlayIcon } from './icons';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from './TabBar';
-import { colors, fonts, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { fonts, shadows, type ThemeColors } from './theme';
 
 // The layout is tightly sized, so limit how far system font scaling can stretch it.
 const MAX_FONT_SCALE = 1.15;
 
 export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
+  const { colors, isDark } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const compact = width < 385;
@@ -112,7 +115,7 @@ export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
             blurTarget={blurTarget}
             blurMethod="dimezisBlurView"
             intensity={28}
-            tint="light"
+            tint={isDark ? 'dark' : 'light'}
             style={StyleSheet.absoluteFill}
           />
           <View style={styles.scrim} />
@@ -129,84 +132,85 @@ export function HomeScreen({ onStartWorkout }: { onStartWorkout: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: colors.background },
 
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(8, 28, 72, 0.14)',
-  },
+    scrim: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      backgroundColor: 'rgba(8, 28, 72, 0.14)',
+    },
 
-  title: {
-    fontFamily: fonts.display,
-    fontSize: 37,
-    lineHeight: 47,
-    letterSpacing: -1.6,
-    textAlign: 'center',
-    color: colors.text,
-  },
-  titleCompact: { fontSize: 33, lineHeight: 42, letterSpacing: -1.4 },
+    title: {
+      fontFamily: fonts.display,
+      fontSize: 37,
+      lineHeight: 47,
+      letterSpacing: -1.6,
+      textAlign: 'center',
+      color: colors.text,
+    },
+    titleCompact: { fontSize: 33, lineHeight: 42, letterSpacing: -1.4 },
 
-  start: {
-    alignSelf: 'center',
-    width: '94.6%',
-    maxWidth: 480,
-    marginTop: 26,
-    borderRadius: 30,
-    boxShadow: shadows.brand,
-  },
-  startPressed: { transform: [{ scale: 0.98 }] },
-  startFill: {
-    height: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    overflow: 'hidden',
-    borderRadius: 30,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
-  },
-  // A soft highlight across the top half gives the button a polished, glassy edge.
-  startSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '50%',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  startText: {
-    fontFamily: fonts.semiBold,
-    fontSize: 17,
-    letterSpacing: -0.2,
-    color: colors.onPrimary,
-  },
+    start: {
+      alignSelf: 'center',
+      width: '94.6%',
+      maxWidth: 480,
+      marginTop: 26,
+      borderRadius: 30,
+      boxShadow: shadows.brand,
+    },
+    startPressed: { transform: [{ scale: 0.98 }] },
+    startFill: {
+      height: 60,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+      overflow: 'hidden',
+      borderRadius: 30,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+    },
+    startSheen: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: '50%',
+      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    },
+    startText: {
+      fontFamily: fonts.semiBold,
+      fontSize: 17,
+      letterSpacing: -0.2,
+      color: colors.onPrimary,
+    },
 
-  guide: {
-    alignSelf: 'center',
-    height: 40,
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
-  },
-  guidePressed: { backgroundColor: colors.tile },
-  guideText: {
-    fontFamily: fonts.medium,
-    fontSize: 14,
-    letterSpacing: -0.2,
-    color: colors.text,
-  },
-});
+    guide: {
+      alignSelf: 'center',
+      height: 40,
+      marginTop: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 18,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surface,
+      boxShadow: shadows.floating,
+    },
+    guidePressed: { backgroundColor: colors.tile },
+    guideText: {
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      letterSpacing: -0.2,
+      color: colors.text,
+    },
+  });
+}

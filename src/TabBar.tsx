@@ -2,7 +2,8 @@ import { StyleSheet, View } from 'react-native';
 
 import { HapticPressable } from './HapticPressable';
 import { CompassIcon, DumbbellIcon, TrophyIcon } from './icons';
-import { colors, shadows } from './theme';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import { shadows, type ThemeColors } from './theme';
 
 export type TabName = 'Discover' | 'Workout' | 'Rankings';
 
@@ -26,6 +27,9 @@ type Props = {
 };
 
 export function TabBar({ bottom, active, onChange }: Props) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={[styles.bar, { bottom }]} accessibilityRole="tablist">
       {TABS.map(({ label, Icon }) => {
@@ -51,21 +55,23 @@ export function TabBar({ bottom, active, onChange }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  bar: {
-    position: 'absolute',
-    left: 21,
-    right: 21,
-    height: TAB_BAR_HEIGHT,
-    flexDirection: 'row',
-    padding: 3,
-    borderRadius: TAB_BAR_HEIGHT / 2,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
-  },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 27 },
-  tabActive: { backgroundColor: colors.tabActive },
-  tabPressed: { opacity: 0.5 },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    bar: {
+      position: 'absolute',
+      left: 21,
+      right: 21,
+      height: TAB_BAR_HEIGHT,
+      flexDirection: 'row',
+      padding: 3,
+      borderRadius: TAB_BAR_HEIGHT / 2,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surface,
+      boxShadow: shadows.floating,
+    },
+    tab: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 27 },
+    tabActive: { backgroundColor: colors.tabActive },
+    tabPressed: { opacity: 0.5 },
+  });
+}
