@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { ProfileIcon } from '../common/icons';
+import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import {
   COMPETITORS,
   CURRENT_LEAGUE,
@@ -55,12 +56,18 @@ export function LeaderboardScreen() {
   const promotionCutoff = COMPETITORS[PROMOTION_SLOTS - 1].points;
   const toPromotion = Math.max(0, promotionCutoff - you.points + 1);
   const demotionStart = COMPETITORS.length - DEMOTION_SLOTS;
+  const { refreshControl, contentStyle } = useBrandRefresh();
 
   return (
     <View style={styles.screen}>
+      <OverscrollBackdrop />
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 }}
+        contentContainerStyle={[
+          contentStyle,
+          { flexGrow: 1, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 },
+        ]}
+        refreshControl={refreshControl}
       >
         {/* League header */}
         <View style={styles.sheet}>
