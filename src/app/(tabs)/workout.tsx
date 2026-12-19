@@ -1,10 +1,11 @@
 import { BlurTargetView } from 'expo-blur';
-import { type ComponentRef, useRef, useState } from 'react';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ActiveWorkoutScreen } from '../../components/workout/ActiveWorkoutScreen';
 import { CreateRoutineScreen } from '../../components/workout/CreateRoutineScreen';
 import { HomeScreen } from '../../components/screens/HomeScreen';
+import { useTabBarVisibilitySetter } from '../../components/navigation/TabBarVisibilityContext';
 import type { Routine } from '../../routines';
 import { StartWorkoutMenu } from '../../components/workout/StartWorkoutMenu';
 
@@ -14,6 +15,14 @@ export default function WorkoutRoute() {
   const [createKey, setCreateKey] = useState(0);
   const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
+  const setTabBarVisible = useTabBarVisibilitySetter();
+  const workoutFlowActive = startMenuOpen || creating || workout !== null;
+
+  useEffect(() => {
+    setTabBarVisible(!workoutFlowActive);
+  }, [setTabBarVisible, workoutFlowActive]);
+
+  useEffect(() => () => setTabBarVisible(true), [setTabBarVisible]);
 
   return (
     <View style={styles.root}>
