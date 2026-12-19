@@ -15,8 +15,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandFill } from './BrandFill';
-import { EQUIPMENT, type EquipmentId, matchingSetup, SETUPS, type SetupId } from './equipment';
-import { EXERCISES, type LibraryExercise, type MuscleGroup } from './exerciseLibrary';
+import { EQUIPMENT, type EquipmentId, SETUPS, type SetupId } from './equipment';
+import { lastSetup, rememberSetup } from './lastSetup';
+import type { LibraryExercise, MuscleGroup } from './exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
 import { HapticPressable } from './HapticPressable';
 import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from './icons';
@@ -89,6 +90,12 @@ type Props = {
   onSaved?: (routine: Routine) => void;
 };
 
+// Each setup's equipment as a set, built once so the exercise picker gets a stable value.
+const SETUP_EQUIPMENT = new Map<SetupId, ReadonlySet<EquipmentId>>(
+  SETUPS.map((item) => [item.id, new Set(item.equipment)]),
+);
+const NO_EQUIPMENT: ReadonlySet<EquipmentId> = new Set();
+
 /** Build a routine in three steps: name it, say what equipment you have, add exercises. */
 export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
   const { colors } = useTheme();
@@ -104,8 +111,8 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
-  const [setup, setSetup] = useState<SetupId | null>('commercial');
-  const [equipment, setEquipment] = useState<Set<EquipmentId>>(() => new Set(SETUPS[0].equipment));
+  // Starts on the setup used for the last routine built.
+  const [setup, setSetup] = useState<SetupId>(lastSetup);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const savedRef = useRef<Routine | null>(null);
@@ -170,8 +177,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
       setMounted(false);
       setStep(0);
       setName('');
-      setSetup('commercial');
-      setEquipment(new Set(SETUPS[0].equipment));
+      setSetup(lastSetup());
       setEntries([]);
       shift.setValue(0);
       if (savedRef.current) onSaved?.(savedRef.current);
@@ -194,24 +200,11 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
     return () => sub.remove();
   });
 
-  const setupName = SETUPS.find((s) => s.id === setup)?.name ?? 'Custom equipment';
-  const availableCount = useMemo(
-    () => EXERCISES.filter((e) => equipment.has(e.equipment)).length,
-    [equipment],
-  );
+  const chosenSetup = SETUPS.find((s) => s.id === setup) ?? SETUPS[0];
+  const setupName = chosenSetup.name;
+  const equipment = SETUP_EQUIPMENT.get(chosenSetup.id) ?? NO_EQUIPMENT;
   const added = useMemo(() => new Set(entries.map((e) => e.exercise.id)), [entries]);
 
-  const chooseSetup = (id: SetupId) => {
-    setSetup(id);
-    setEquipment(new Set(SETUPS.find((s) => s.id === id)?.equipment));
-  };
-  const toggleEquipment = (id: EquipmentId) => {
-    const next = new Set(equipment);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setEquipment(next);
-    setSetup(matchingSetup(next));
-  };
 
   const updateEntry = (key: string, change: Partial<Entry>) =>
     setEntries((current) => current.map((e) => (e.key === key ? { ...e, ...change } : e)));
@@ -229,6 +222,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
       })),
     };
     saveRoutine(routine);
+    rememberSetup(setup);
     savedRef.current = routine;
     onClose();
   };
@@ -316,29 +310,8 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
               key={item.id}
               name={item.name}
               description={item.description}
-              count={EXERCISES.filter((e) => item.equipment.includes(e.equipment)).length}
               selected={setup === item.id}
-              onPress={() => chooseSetup(item.id)}
-            />
-          ))}
-        </View>
-
-        <View style={styles.fineTuneHeader}>
-          <Text style={styles.label} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            Fine-tune your equipment
-          </Text>
-          <Text style={styles.fineTuneCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {availableCount} exercises
-          </Text>
-        </View>
-        <View style={styles.wrap}>
-          {EQUIPMENT.map((item) => (
-            <Chip
-              key={item.id}
-              label={item.name}
-              selected={equipment.has(item.id)}
-              onPress={() => toggleEquipment(item.id)}
-              check
+              onPress={() => setSetup(item.id)}
             />
           ))}
         </View>
@@ -361,7 +334,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
               Add Exercise
             </Text>
             <Text style={styles.emptyText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {availableCount} exercises fit your {setup ? setupName.toLowerCase() : 'equipment'}.
+              Showing exercises for {setupName}.
             </Text>
           </HapticPressable>
         ) : (
@@ -499,20 +472,16 @@ function Chip({
   label,
   selected,
   onPress,
-  check = false,
 }: {
   label: string;
   selected: boolean;
   onPress: () => void;
-  /** Show a tick when selected, for multi-select chips. */
-  check?: boolean;
 }) {
-  const { colors } = useTheme();
   const styles = useStyles();
   return (
     <HapticPressable
-      accessibilityRole={check ? 'checkbox' : 'button'}
-      accessibilityState={check ? { checked: selected } : { selected }}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.chip,
@@ -520,7 +489,6 @@ function Chip({
         pressed && styles.pressedSmall,
       ]}
     >
-      {check && selected && <CheckIcon color={colors.onPrimary} size={12} />}
       <Text
         style={[styles.chipText, selected && styles.chipTextActive]}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
@@ -534,13 +502,11 @@ function Chip({
 function SetupCard({
   name,
   description,
-  count,
   selected,
   onPress,
 }: {
   name: string;
   description: string;
-  count: number;
   selected: boolean;
   onPress: () => void;
 }) {
@@ -550,7 +516,7 @@ function SetupCard({
     <HapticPressable
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityHint={`${description} ${count} exercises.`}
+      accessibilityHint={description}
       onPress={onPress}
       style={({ pressed }) => [
         styles.setup,
@@ -571,12 +537,6 @@ function SetupCard({
           maxFontSizeMultiplier={MAX_FONT_SCALE}
         >
           {description}
-        </Text>
-        <Text
-          style={[styles.setupCount, selected && styles.onBrand]}
-          maxFontSizeMultiplier={MAX_FONT_SCALE}
-        >
-          {count} exercises
         </Text>
       </View>
       <View style={[styles.radio, selected && styles.radioOn]}>
@@ -868,7 +828,6 @@ function createStyles(colors: ThemeColors) {
     lineHeight: 18,
     color: colors.icon,
   },
-  setupCount: { marginTop: 4, fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.brandAccent },
   onBrand: { color: colors.onPrimary },
   onBrandMuted: { color: 'rgba(255, 255, 255, 0.86)' },
   radio: {
@@ -881,15 +840,6 @@ function createStyles(colors: ThemeColors) {
     borderColor: colors.surfaceBorder,
   },
   radioOn: { borderWidth: 0, backgroundColor: colors.onPrimary },
-
-  fineTuneHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginTop: 30,
-    marginBottom: 12,
-  },
-  fineTuneCount: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
 
   emptyAdd: {
     alignItems: 'center',

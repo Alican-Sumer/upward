@@ -13,7 +13,7 @@ import { StyleSheet, View } from 'react-native';
 import { ActiveWorkoutScreen } from './ActiveWorkoutScreen';
 import { CreateRoutineScreen } from './CreateRoutineScreen';
 import type { Routine } from './routines';
-import { StartWorkoutMenu } from './StartWorkoutMenu';
+import { type StartMenuStep, StartWorkoutMenu } from './StartWorkoutMenu';
 
 type WorkoutOverlaysValue = { openStartMenu: () => void };
 
@@ -26,13 +26,23 @@ const WorkoutOverlaysContext = createContext<WorkoutOverlaysValue | null>(null);
  */
 export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [startMenuOpen, setStartMenuOpen] = useState(false);
+  // Start Workout opens the menu at the top; saving a routine opens it on Your Routines.
+  const [menuStep, setMenuStep] = useState<StartMenuStep>('options');
   const [creating, setCreating] = useState(false);
   // A fresh Create a Routine screen (and fresh animation values) every time it opens.
   const [createKey, setCreateKey] = useState(0);
   const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
-  const value = useMemo(() => ({ openStartMenu: () => setStartMenuOpen(true) }), []);
+  const value = useMemo(
+    () => ({
+      openStartMenu: () => {
+        setMenuStep('options');
+        setStartMenuOpen(true);
+      },
+    }),
+    [],
+  );
 
   return (
     <WorkoutOverlaysContext.Provider value={value}>
@@ -53,11 +63,17 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
             setCreating(true);
           }}
           blurTarget={blurTarget}
+          openAt={menuStep}
         />
         <CreateRoutineScreen
           key={createKey}
           visible={creating}
           onClose={() => setCreating(false)}
+          // The new routine is first in Your Routines, ready to start.
+          onSaved={() => {
+            setMenuStep('mine');
+            setStartMenuOpen(true);
+          }}
         />
         {workout && (
           <ActiveWorkoutScreen

@@ -54,7 +54,8 @@ const POP_AWAY_MS = 170;
 const CLOSE_GAP_MS = 300;
 
 type Point = { x: number; y: number };
-type Step = 'options' | 'sources' | 'mine' | 'popular';
+export type StartMenuStep = 'options' | 'sources' | 'mine' | 'popular';
+type Step = StartMenuStep;
 
 const PARENT: Record<Step, Step | null> = {
   options: null,
@@ -71,6 +72,8 @@ type Props = {
   /** Opens the Create a Routine flow. */
   onCreateRoutine?: () => void;
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
+  /** Which step to show when it opens, e.g. Your Routines right after saving one. */
+  openAt?: Step;
 };
 
 /** The choices shown after tapping Start Workout, centered over a blurred screen. */
@@ -80,6 +83,7 @@ export function StartWorkoutMenu({
   onStartRoutine,
   onCreateRoutine,
   blurTarget,
+  openAt = 'options',
 }: Props) {
   const styles = useStyles();
   // Routines built with Create a Routine come first, then the starter ones.
@@ -164,7 +168,10 @@ export function StartWorkoutMenu({
     washInto(center, () => onStartRoutine(routine));
 
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
-  if (visible && !mounted) setMounted(true);
+  if (visible && !mounted) {
+    setMounted(true);
+    setStep(openAt);
+  }
 
   useEffect(() => {
     Animated.timing(progress, {

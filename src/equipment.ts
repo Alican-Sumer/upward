@@ -82,11 +82,7 @@ export const SETUPS: Setup[] = [
   },
 ];
 
-/** The setup whose equipment matches this selection exactly, if any. */
-export function matchingSetup(selected: ReadonlySet<EquipmentId>): SetupId | null {
-  const match = SETUPS.find(
-    (setup) =>
-      setup.equipment.length === selected.size && setup.equipment.every((id) => selected.has(id)),
-  );
-  return match?.id ?? null;
+/** Whether a stored string names one of the setups. */
+export function isSetupId(value: string | null): value is SetupId {
+  return SETUPS.some((setup) => setup.id === value);
 }

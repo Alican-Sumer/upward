@@ -131,6 +131,26 @@ export async function saveThemePreference(preference: ThemePreference) {
   );
 }
 
+/** Reads one stored app preference, or null if it has never been set. */
+export async function loadPreference(key: string): Promise<string | null> {
+  const handle = await db();
+  const row = await handle.getFirstAsync<{ value: string }>(
+    'SELECT value FROM app_preferences WHERE key = ?',
+    key,
+  );
+  return row?.value ?? null;
+}
+
+/** Stores one app preference, replacing any earlier value. */
+export async function savePreference(key: string, value: string) {
+  const handle = await db();
+  await handle.runAsync(
+    'INSERT OR REPLACE INTO app_preferences (key, value) VALUES (?, ?)',
+    key,
+    value,
+  );
+}
+
 export type LoggedSet = {
   exercise: string;
   setNumber: number;
