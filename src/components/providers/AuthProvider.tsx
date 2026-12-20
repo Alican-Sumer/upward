@@ -39,9 +39,12 @@ type AuthContextValue = {
   workoutSyncing: boolean;
   workoutSyncRevision: number;
   reloadProfile: () => Promise<void>;
-  refreshEntitlements: () => Promise<void>;
+  refreshEntitlements: () => Promise<boolean>;
   retryWorkoutSync: () => Promise<void>;
 };
+
+const ENTITLEMENT_REFRESH_ATTEMPTS = 6;
+const ENTITLEMENT_REFRESH_DELAY_MS = 2_000;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -246,10 +249,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshEntitlements = useCallback(async () => {
     const currentUser = servicesRef.current?.auth.currentUser;
-    if (!currentUser) return;
-    const tokenResult = await getIdTokenResult(currentUser, true);
-    const entitlements = tokenResult.claims.revenueCatEntitlements;
-    setHasPremium(Array.isArray(entitlements) && entitlements.includes('premium'));
+    if (!currentUser) throw new Error('Sign in before refreshing subscription access.');
+
+    for (let attempt = 0; attempt < ENTITLEMENT_REFRESH_ATTEMPTS; attempt += 1) {
+      const tokenResult = await getIdTokenResult(currentUser, true);
+      const entitlements = tokenResult.claims.revenueCatEntitlements;
+      const isPremium = Array.isArray(entitlements) && entitlements.includes('premium');
+      setHasPremium(isPremium);
+      if (isPremium) return true;
+      if (attempt < ENTITLEMENT_REFRESH_ATTEMPTS - 1) {
+        await new Promise((resolve) => setTimeout(resolve, ENTITLEMENT_REFRESH_DELAY_MS));
+      }
+    }
+
+    return false;
   }, []);
 
   const value = useMemo(

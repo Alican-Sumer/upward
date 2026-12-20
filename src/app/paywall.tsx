@@ -15,6 +15,9 @@ import { useAuth } from '../components/providers/AuthProvider';
 import { useTheme } from '../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../theme';
 
+const PREMIUM_SYNC_PENDING_MESSAGE =
+  'Purchase succeeded, but Firebase has not granted premium access yet. Verify the RevenueCat Firebase webhook and that this product is attached to the "premium" entitlement, then refresh access.';
+
 export default function PaywallRoute() {
   const insets = useSafeAreaInsets();
   const { user, hasPremium, refreshEntitlements } = useAuth();
@@ -66,10 +69,13 @@ export default function PaywallRoute() {
     try {
       const { customerInfo } = await Purchases.purchasePackage(selectedPackage);
       if (!customerInfo.entitlements.active.premium) {
-        throw new Error('The store purchase did not activate the premium entitlement.');
+        throw new Error(
+          'The purchase did not activate the "premium" entitlement. Check that this product is attached to "premium" in RevenueCat.',
+        );
       }
-      await refreshEntitlements();
-      setPurchasePendingSync(true);
+      const entitlementSynced = await refreshEntitlements();
+      setPurchasePendingSync(!entitlementSynced);
+      if (!entitlementSynced) setErrorMessage(PREMIUM_SYNC_PENDING_MESSAGE);
     } catch (error) {
       if (
         typeof error === 'object' &&
@@ -95,8 +101,9 @@ export default function PaywallRoute() {
       if (!customerInfo.entitlements.active.premium) {
         throw new Error('No active Upward subscription was found for this store account.');
       }
-      await refreshEntitlements();
-      setPurchasePendingSync(true);
+      const entitlementSynced = await refreshEntitlements();
+      setPurchasePendingSync(!entitlementSynced);
+      if (!entitlementSynced) setErrorMessage(PREMIUM_SYNC_PENDING_MESSAGE);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Purchases could not be restored.');
     } finally {
@@ -107,8 +114,9 @@ export default function PaywallRoute() {
   async function refreshAccess() {
     setErrorMessage(null);
     try {
-      await refreshEntitlements();
-      setPurchasePendingSync(false);
+      const entitlementSynced = await refreshEntitlements();
+      setPurchasePendingSync(!entitlementSynced);
+      if (!entitlementSynced) setErrorMessage(PREMIUM_SYNC_PENDING_MESSAGE);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Subscription status could not be refreshed.');
     }
@@ -178,7 +186,7 @@ export default function PaywallRoute() {
       {purchasePendingSync && (
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
-            Purchase confirmed. Firebase is syncing your premium access.
+            Purchase confirmed. Waiting for Firebase to sync your premium access.
           </Text>
           <Pressable accessibilityRole="button" onPress={() => void refreshAccess()} style={styles.linkButton}>
             <Text style={styles.linkText}>Refresh access</Text>

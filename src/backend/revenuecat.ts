@@ -6,10 +6,13 @@ export async function configureRevenueCatForUser(uid: string) {
     throw new Error('Purchases can be started in the iOS or Android app; web purchases are not enabled.');
   }
 
+  const testStoreApiKey = process.env.EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY?.trim();
   const apiKey =
-    Platform.OS === 'ios'
-      ? process.env.EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY
-      : process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY;
+    __DEV__ && testStoreApiKey
+      ? testStoreApiKey
+      : Platform.OS === 'ios'
+        ? process.env.EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY
+        : process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY;
   if (!apiKey?.trim()) {
     throw new Error('RevenueCat is not configured for this store. Add the public SDK key before testing purchases.');
   }

@@ -58,12 +58,15 @@ EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false
 EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1
 EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY=
 EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY=
+EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY=
 EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=
 EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=
 EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=
 ```
 
 Use the Firebase Web app’s config values and RevenueCat **public SDK keys** (one per store). `EXPO_PUBLIC_` values are embedded in the application and are not secrets. Never put a RevenueCat secret API key, webhook shared secret, Apple private key, or service-account key in these variables or source control. `.env*` files are gitignored; use separate development/production environment values in local files or the build environment.
+
+For RevenueCat testing in Expo Go, set `EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY` to the Test Store public SDK key from your RevenueCat project, then restart Expo. This key is selected only in development builds; production builds continue to use the Apple or Google SDK key.
 
 ## 5. Deploy the app’s callable Functions
 
@@ -83,7 +86,7 @@ For each store you will support:
 1. Create a RevenueCat project and add the iOS and Android apps with the same bundle/application IDs as above. Configure the required App Store Connect and Google Play credentials in RevenueCat.
 2. Create the monthly and annual auto-renewing subscription products in App Store Connect and Google Play. The launch price targets are $7/month and $30/year; product IDs are still undecided, so choose and record them before mapping products. Complete store agreements, tax/banking setup, and sandbox tester setup.
 3. Configure the one-week introductory trial using each store’s subscription-offer controls. The recommended eligibility policy is to let store account eligibility govern the introductory offer; confirm this before launch. Make sure trial length, renewal price, and terms are clearly disclosed.
-4. In RevenueCat, import/add each store product, create an entitlement whose ID is exactly `premium`, and attach both products to it.
+4. In RevenueCat, add each store product (including Test Store products used for development), create an entitlement whose ID is exactly `premium`, and attach every product to it.
 5. Create an offering, add the monthly and annual packages, and mark the offering as **current**. The app reads `offerings.current` and checks `customerInfo.entitlements.active.premium`.
 6. Copy the RevenueCat **public SDK key** for each platform into the matching `.env.local` variables. The app logs in to RevenueCat with the authenticated Firebase UID in `src/backend/revenuecat.ts`.
 
@@ -123,6 +126,7 @@ The kit writes customer/event records and sets the Firebase Auth custom claim `r
 
 1. Build a development client; Expo Go does not include the native RevenueCat purchase module. The project already has `expo-dev-client`, but there is currently no `ios/` or `android/` directory, so Expo’s Continuous Native Generation creates native projects from app config as needed. Use `npx expo run:ios` / `npx expo run:android` locally, or configure an EAS development build. Rebuild whenever native dependencies or app config change.
 2. For local Firebase testing, set `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=true`. Use `127.0.0.1` for iOS Simulator/web, `10.0.2.2` for Android Emulator, or your machine’s LAN IP for a physical device. Emulator ports are Auth `9099`, Firestore `8080`, Functions `5001`.
+   The cloud RevenueCat Function Kit cannot set custom claims on Firebase Auth Emulator users. For end-to-end Test Store purchase/access testing, use the Firebase development project with `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false`, and deploy/configure that project's Function Kit and RevenueCat webhook. Keep emulator mode for local app and rules testing.
 3. Run repository checks:
 
    ```sh
