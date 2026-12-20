@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import { successHaptic } from '../common/HapticPressable';
 import { CheckIcon } from '../common/icons';
@@ -9,8 +9,14 @@ import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { MAX_FONT_SCALE } from './parts';
 
-const COUNT_MS = 4200;
-const WAVE_MS = 1100;
+const COUNT_MS = 2400;
+const WAVE_MS = 950;
+
+const RING = 220;
+const STROKE = 14;
+const RADIUS = (RING - STROKE) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const STEPS = [
   'Analyzing your goals',
@@ -44,7 +50,7 @@ export function PreparingScreen({ onDone }: { onDone: () => void }) {
         easing: Easing.bezier(0.3, 0.6, 0.4, 1),
         useNativeDriver: false,
       }),
-      Animated.delay(250),
+      Animated.delay(200),
     ]).start(() => {
       successHaptic();
       Animated.timing(wave, {
@@ -60,28 +66,53 @@ export function PreparingScreen({ onDone }: { onDone: () => void }) {
   return (
     <View style={styles.root}>
       <View style={[styles.content, { paddingTop: insets.top + 80 }]}>
-        <Text
-          style={styles.percent}
-          maxFontSizeMultiplier={1}
-          accessibilityLiveRegion="polite"
-          accessibilityLabel={`${percent} percent`}
-        >
-          {percent}%
-        </Text>
+        <View style={styles.ring}>
+          <Svg width={RING} height={RING}>
+            <Defs>
+              <LinearGradient id="ringGlow" x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0" stopColor="#FFFFFF" />
+                <Stop offset="1" stopColor="#CFEFFF" />
+              </LinearGradient>
+            </Defs>
+            <Circle
+              cx={RING / 2}
+              cy={RING / 2}
+              r={RADIUS}
+              stroke="rgba(255, 255, 255, 0.2)"
+              strokeWidth={STROKE}
+              fill="none"
+            />
+            {/* Starts at twelve o'clock and fills clockwise. */}
+            <AnimatedCircle
+              cx={RING / 2}
+              cy={RING / 2}
+              r={RADIUS}
+              stroke="url(#ringGlow)"
+              strokeWidth={STROKE}
+              strokeLinecap="round"
+              fill="none"
+              strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+              strokeDashoffset={progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [CIRCUMFERENCE, 0],
+              })}
+              transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
+            />
+          </Svg>
+          <View style={styles.ringCenter}>
+            <Text
+              style={styles.percent}
+              maxFontSizeMultiplier={1}
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={`${percent} percent`}
+            >
+              {percent}%
+            </Text>
+          </View>
+        </View>
         <Text style={styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           We’re preparing your personalized program
         </Text>
-
-        <View style={styles.track}>
-          <Animated.View
-            style={[
-              styles.fill,
-              {
-                width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
-              },
-            ]}
-          />
-        </View>
 
         <View style={styles.steps}>
           {STEPS.map((label, i) => {
@@ -174,37 +205,25 @@ function Wave({ progress }: { progress: Animated.Value }) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 26, alignItems: 'center' },
+  ring: { width: RING, height: RING, alignItems: 'center', justifyContent: 'center' },
+  ringCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   percent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     fontFamily: fonts.display,
-    fontSize: 96,
-    lineHeight: 110,
-    letterSpacing: -3,
+    fontSize: 60,
+    lineHeight: 70,
+    letterSpacing: -2,
     color: '#FFFFFF',
     fontVariant: ['tabular-nums'],
   },
   title: {
-    marginTop: 4,
+    marginTop: 30,
     textAlign: 'center',
     fontFamily: fonts.semiBold,
     fontSize: 20,
     lineHeight: 26,
     letterSpacing: -0.3,
     color: '#FFFFFF',
-  },
-  track: {
-    alignSelf: 'stretch',
-    height: 10,
-    marginTop: 28,
-    overflow: 'hidden',
-    borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: 5,
-    backgroundColor: '#FFFFFF',
-    boxShadow: '0 0 10px rgba(255, 255, 255, 0.9)',
   },
   steps: { alignSelf: 'stretch', marginTop: 34, gap: 16 },
   step: { flexDirection: 'row', alignItems: 'center', gap: 12 },

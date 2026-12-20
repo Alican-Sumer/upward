@@ -1,4 +1,5 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -12,10 +13,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
+import { CheckIcon } from '../common/icons';
 import { type EquipmentId, EQUIPMENT, type SetupId } from '../../equipment';
 import { rememberSetup } from '../../lastSetup';
 import {
@@ -35,12 +37,18 @@ import {
   type Location,
   LOCATION_EQUIPMENT,
   LOCATIONS,
+  MAX_DAYS,
+  MIN_DAYS,
   REFERRALS,
+  defaultTrainingDays,
+  type Weekday,
+  WEEKDAYS,
 } from '../../onboarding/answers';
 import { HEALTH_SOURCE, requestHealthProfile } from '../../onboarding/health';
 import { enableWorkoutPreviews } from '../../onboarding/notifications';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
+import { EquipmentArt } from './EquipmentArt';
 import { AccountScreen, PaywallScreen, ProgramScreen } from './FinishScreens';
 import {
   BackButton,
@@ -77,10 +85,10 @@ const QUESTIONS = [
 type Question = (typeof QUESTIONS)[number];
 type Step = 'start' | 'login' | Question | 'preparing' | 'program' | 'account' | 'paywall';
 
+const U_ICON = require('../../../assets/brand/upward-u-white.png');
+
 const ALMOST_DONE_FROM = QUESTIONS.indexOf('schedule');
 const ALMOST_DONE_TOTAL = QUESTIONS.length - ALMOST_DONE_FROM;
-// A single-answer question moves on by itself, just after the pick shows.
-const AUTO_ADVANCE_MS = 260;
 
 // The setup Create a Routine should start on, from where the user trains.
 const LOCATION_SETUP: Record<Location, SetupId> = {
@@ -123,16 +131,13 @@ export function OnboardingFlow() {
   // Which way the last move went, so the next screen slides in from the matching side.
   const [direction, setDirection] = useState<1 | -1>(1);
   const history = useRef<Step[]>([]);
-  const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const go = (next: Step) => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current);
     history.current.push(step);
     setDirection(1);
     setStep(next);
   };
   const back = () => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current);
     const previous = history.current.pop();
     if (!previous) return false;
     setDirection(-1);
@@ -144,12 +149,6 @@ export function OnboardingFlow() {
     go(index >= 0 && index < QUESTIONS.length - 1 ? QUESTIONS[index + 1] : 'preparing');
   };
   const set = (patch: Partial<Answers>) => setAnswers((current) => ({ ...current, ...patch }));
-  /** Records a single-choice answer and moves on once the selection has shown. */
-  const pick = (patch: Partial<Answers>) => {
-    set(patch);
-    if (advanceTimer.current) clearTimeout(advanceTimer.current);
-    advanceTimer.current = setTimeout(nextQuestion, AUTO_ADVANCE_MS);
-  };
 
   // Android's back button steps back through the flow instead of leaving it.
   useEffect(() => {
@@ -158,12 +157,6 @@ export function OnboardingFlow() {
     );
     return () => sub.remove();
   });
-  useEffect(
-    () => () => {
-      if (advanceTimer.current) clearTimeout(advanceTimer.current);
-    },
-    [],
-  );
 
   const complete = async () => {
     if (answers.location) rememberSetup(LOCATION_SETUP[answers.location]);
@@ -227,7 +220,6 @@ export function OnboardingFlow() {
           answers={answers}
           fromHealth={fromHealth}
           set={set}
-          pick={pick}
           next={nextQuestion}
           onHealth={async () => {
             const profile = await requestHealthProfile().catch(() => null);
@@ -322,7 +314,6 @@ type QuestionProps = {
   answers: Answers;
   fromHealth: Set<'gender' | 'birthday'>;
   set: (patch: Partial<Answers>) => void;
-  pick: (patch: Partial<Answers>) => void;
   next: () => void;
   onHealth: () => void;
   header: React.ReactNode;
@@ -360,13 +351,13 @@ function questionContent({
   answers,
   fromHealth,
   set,
-  pick,
   next,
   onHealth,
 }: QuestionProps): { content: React.ReactNode; footer?: React.ReactNode; scroll?: boolean } {
   switch (step) {
     case 'goal':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.goal} />,
         content: (
           <>
             <StepTitle title="What’s your fitness goal?" subtitle="We’ll build your program around it." />
@@ -377,7 +368,7 @@ function questionContent({
                   title={goal.title}
                   detail={goal.detail}
                   selected={answers.goal === goal.id}
-                  onPress={() => pick({ goal: goal.id })}
+                  onPress={() => set({ goal: goal.id })}
                 />
               ))}
             </Options>
@@ -386,6 +377,7 @@ function questionContent({
       };
     case 'experience':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.experience} />,
         content: (
           <>
             <StepTitle
@@ -399,7 +391,7 @@ function questionContent({
                   title={level.title}
                   detail={level.detail}
                   selected={answers.experience === level.id}
-                  onPress={() => pick({ experience: level.id })}
+                  onPress={() => set({ experience: level.id })}
                 />
               ))}
             </Options>
@@ -411,14 +403,7 @@ function questionContent({
         scroll: false,
         content: (
           <View style={styles.health}>
-            <View style={styles.healthIcon}>
-              <Svg width={46} height={46} viewBox="0 0 24 24">
-                <Path
-                  fill="#FF2D55"
-                  d="M12 21s-7.5-4.6-9.5-9.1C1.1 8.6 3 5 6.6 5c2.1 0 3.6 1.2 4.4 2.6l1 1.6 1-1.6C13.8 6.2 15.3 5 17.4 5 21 5 22.9 8.6 21.5 11.9 19.5 16.4 12 21 12 21z"
-                />
-              </Svg>
-            </View>
+            <HealthAppIcon />
             <StepTitle
               title={`Connect ${HEALTH_SOURCE}`}
               subtitle={`Upward can read your sex, birthday, height and weight from ${HEALTH_SOURCE} to set things up faster, and save your workouts back to it.`}
@@ -434,6 +419,7 @@ function questionContent({
       };
     case 'gender':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.gender} />,
         content: (
           <>
             <StepTitle
@@ -451,7 +437,7 @@ function questionContent({
                   title={gender.title}
                   compact
                   selected={answers.gender === gender.id}
-                  onPress={() => pick({ gender: gender.id })}
+                  onPress={() => set({ gender: gender.id })}
                 />
               ))}
             </Options>
@@ -464,7 +450,7 @@ function questionContent({
         content: <BirthdayPicker answers={answers} set={set} fromHealth={fromHealth.has('birthday')} />,
         footer: (
           <PrimaryButton
-            label="Continue"
+            label="Next"
             onPress={() => {
               if (!answers.birthday) set({ birthday: defaultBirthday() });
               next();
@@ -476,16 +462,17 @@ function questionContent({
       return {
         scroll: false,
         content: <WeightPicker answers={answers} set={set} />,
-        footer: <PrimaryButton label="Continue" onPress={next} />,
+        footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'height':
       return {
         scroll: false,
         content: <HeightPicker answers={answers} set={set} />,
-        footer: <PrimaryButton label="Continue" onPress={next} />,
+        footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'location':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.location} />,
         content: (
           <>
             <StepTitle title="Where do you usually work out?" />
@@ -497,7 +484,7 @@ function questionContent({
                   detail={location.detail}
                   selected={answers.location === location.id}
                   // A new place resets any equipment picked for the old one.
-                  onPress={() => pick({ location: location.id, equipment: null })}
+                  onPress={() => set({ location: location.id, equipment: null })}
                 />
               ))}
             </Options>
@@ -507,10 +494,11 @@ function questionContent({
     case 'schedule':
       return {
         content: <SchedulePicker answers={answers} set={set} />,
-        footer: <PrimaryButton label="Continue" onPress={next} />,
+        footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'cardio':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.cardio} />,
         content: (
           <>
             <StepTitle title="Add cardio to your workouts?" />
@@ -521,7 +509,7 @@ function questionContent({
                   title={option.title}
                   detail={option.detail}
                   selected={answers.cardio === option.id}
-                  onPress={() => pick({ cardio: option.id })}
+                  onPress={() => set({ cardio: option.id })}
                 />
               ))}
             </Options>
@@ -565,10 +553,11 @@ function questionContent({
             </Options>
           </>
         ),
-        footer: <PrimaryButton label="Continue" onPress={next} />,
+        footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'duration':
       return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.minutes} />,
         content: (
           <>
             <StepTitle title="How long would you like your workouts to be?" />
@@ -579,7 +568,7 @@ function questionContent({
                   title={duration.title}
                   detail={duration.detail}
                   selected={answers.minutes === duration.id}
-                  onPress={() => pick({ minutes: duration.id })}
+                  onPress={() => set({ minutes: duration.id })}
                 />
               ))}
             </Options>
@@ -591,7 +580,7 @@ function questionContent({
         content: <EquipmentPicker answers={answers} set={set} />,
         footer: (
           <>
-            <PrimaryButton label="Continue" onPress={next} />
+            <PrimaryButton label="Next" onPress={next} />
             <TextButton
               label="Skip for now"
               onPress={() => {
@@ -622,6 +611,18 @@ function questionContent({
       };
     case 'referral':
       return {
+        footer: (
+          <>
+            <PrimaryButton label="Next" onPress={next} disabled={!answers.referral} />
+            <TextButton
+              label="Skip"
+              onPress={() => {
+                set({ referral: undefined });
+                next();
+              }}
+            />
+          </>
+        ),
         content: (
           <>
             <StepTitle title="How did you hear about Upward?" />
@@ -632,7 +633,7 @@ function questionContent({
                   title={source}
                   compact
                   selected={answers.referral === source}
-                  onPress={() => pick({ referral: source })}
+                  onPress={() => set({ referral: source })}
                 />
               ))}
             </Options>
@@ -640,6 +641,43 @@ function questionContent({
         ),
       };
   }
+}
+
+/**
+ * Apple's Health app icon (the gradient heart on white) on iOS; a plain heart on Android,
+ * where it's Health Connect.
+ */
+function HealthAppIcon() {
+  if (Platform.OS === 'android') {
+    return (
+      <View style={styles.healthIcon}>
+        <Svg width={46} height={46} viewBox="0 0 24 24">
+          <Path
+            fill="#FF2D55"
+            d="M12 21.4C5.6 16.6 1.5 12.9 1.5 8.4 1.5 5.1 4 2.6 7.2 2.6c1.9 0 3.7.9 4.8 2.4 1.1-1.5 2.9-2.4 4.8-2.4 3.2 0 5.7 2.5 5.7 5.8 0 4.5-4.1 8.2-10.5 13z"
+          />
+        </Svg>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.healthIcon} accessible accessibilityLabel="Apple Health">
+      <Svg width={86} height={86} viewBox="0 0 86 86">
+        <Defs>
+          <LinearGradient id="healthHeart" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#FF6B8B" />
+            <Stop offset="1" stopColor="#FF2D55" />
+          </LinearGradient>
+        </Defs>
+        {/* The heart sits up in the top right corner, as on the Health app's icon. */}
+        <Path
+          fill="url(#healthHeart)"
+          transform="translate(39 11) scale(1.55)"
+          d="M12 21.4C5.6 16.6 1.5 12.9 1.5 8.4 1.5 5.1 4 2.6 7.2 2.6c1.9 0 3.7.9 4.8 2.4 1.1-1.5 2.9-2.4 4.8-2.4 3.2 0 5.7 2.5 5.7 5.8 0 4.5-4.1 8.2-10.5 13z"
+        />
+      </Svg>
+    </View>
+  );
 }
 
 function Options({ children }: { children: React.ReactNode }) {
@@ -801,12 +839,32 @@ function HeightPicker({ answers, set }: { answers: Answers; set: (patch: Partial
 
 // --- Schedule -------------------------------------------------------------------------------
 
-const RECOMMENDED_DAYS = { beginner: 3, intermediate: 4, advanced: 5 } as const;
-
 function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Partial<Answers>) => void }) {
-  const recommended = RECOMMENDED_DAYS[answers.experience ?? 'beginner'];
-  const days = buildProgram(answers).days.map((day) => day.day);
-  const week = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const [hint, setHint] = useState<string | null>(null);
+  const chosen = answers.trainingDays;
+  const sessions = buildProgram(answers).days;
+
+  const setCount = (count: number) => {
+    setHint(null);
+    set({ daysPerWeek: count, trainingDays: defaultTrainingDays(count) });
+  };
+  const toggleDay = (day: Weekday) => {
+    const on = chosen.includes(day);
+    if (on && chosen.length <= MIN_DAYS) {
+      setHint(`Train at least ${MIN_DAYS} days a week.`);
+      return;
+    }
+    if (!on && chosen.length >= MAX_DAYS) {
+      setHint(`Keep at least one rest day. Tap a day to swap it out.`);
+      return;
+    }
+    setHint(null);
+    const trainingDays = on
+      ? chosen.filter((item) => item !== day)
+      : WEEKDAYS.filter((item) => item === day || chosen.includes(item));
+    set({ trainingDays, daysPerWeek: trainingDays.length });
+  };
+
   return (
     <>
       <StepTitle title="Set your workout schedule" subtitle="How many days a week can you train?" />
@@ -818,8 +876,8 @@ function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Parti
               key={count}
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
-              accessibilityLabel={`${count} days a week${count === recommended ? ', recommended' : ''}`}
-              onPress={() => set({ daysPerWeek: count })}
+              accessibilityLabel={`${count} days a week`}
+              onPress={() => setCount(count)}
               style={({ pressed }) => [
                 styles.dayCount,
                 selected && styles.dayCountOn,
@@ -829,30 +887,42 @@ function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Parti
               <Text style={[styles.dayCountText, selected && styles.dayCountTextOn]} maxFontSizeMultiplier={1}>
                 {count}
               </Text>
-              {count === recommended && (
-                <View style={[styles.recommendDot, selected && styles.recommendDotOn]} />
-              )}
             </HapticPressable>
           );
         })}
       </View>
-      <Text style={styles.recommendText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        <Text style={styles.recommendBullet}>● </Text>
-        {recommended} days is a great place to start for your experience.
+
+      <Text style={styles.weekHeading} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        Which days?
       </Text>
       <View style={styles.week}>
-        {week.map((day) => {
-          const on = days.includes(day);
+        {WEEKDAYS.map((day) => {
+          const index = chosen.indexOf(day);
+          const on = index >= 0;
+          const session = on ? sessions[index]?.title : undefined;
           return (
-            <View key={day} style={styles.weekDay}>
-              <View style={[styles.weekDot, on && styles.weekDotOn]} />
+            <HapticPressable
+              key={day}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={on && session ? `${day}, ${session}` : `${day}, rest day`}
+              onPress={() => toggleDay(day)}
+              hitSlop={4}
+              style={({ pressed }) => [styles.weekDay, pressed && styles.weekDayPressed]}
+            >
+              <View style={[styles.weekDot, on && styles.weekDotOn]}>
+                {on && <CheckIcon color="#0045F5" size={13} />}
+              </View>
               <Text style={[styles.weekLabel, on && styles.weekLabelOn]} maxFontSizeMultiplier={1}>
                 {day}
               </Text>
-            </View>
+            </HapticPressable>
           );
         })}
       </View>
+      <Text style={styles.weekHint} maxFontSizeMultiplier={MAX_FONT_SCALE} accessibilityLiveRegion="polite">
+        {hint ?? 'Tap a day to train or rest.'}
+      </Text>
     </>
   );
 }
@@ -875,7 +945,7 @@ function EquipmentPicker({ answers, set }: { answers: Answers; set: (patch: Part
         title="Personalize your equipment"
         subtitle={`Optional. We picked what a ${placeName} usually has; tap anything to change it.`}
       />
-      <View style={styles.chips}>
+      <View style={styles.kit}>
         {EQUIPMENT.filter((item) => item.id !== 'strongman').map((item) => {
           const on = selected.includes(item.id);
           return (
@@ -883,12 +953,21 @@ function EquipmentPicker({ answers, set }: { answers: Answers; set: (patch: Part
               key={item.id}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: on }}
+              accessibilityLabel={item.name}
               onPress={() => toggle(item.id)}
-              style={({ pressed }) => [styles.chip, on && styles.chipOn, pressed && styles.chipPressed]}
+              style={({ pressed }) => [styles.kitTile, on && styles.kitTileOn, pressed && styles.chipPressed]}
             >
-              <Text style={[styles.chipText, on && styles.chipTextOn]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              <EquipmentArt id={item.id} color={on ? '#0045F5' : '#FFFFFF'} size={42} />
+              <Text
+                style={[styles.kitName, on && styles.kitNameOn]}
+                numberOfLines={2}
+                maxFontSizeMultiplier={MAX_FONT_SCALE}
+              >
                 {item.name}
               </Text>
+              <View style={[styles.kitCheck, on && styles.kitCheckOn]}>
+                {on && <CheckIcon color="#FFFFFF" size={10} />}
+              </View>
             </HapticPressable>
           );
         })}
@@ -919,9 +998,7 @@ function NotificationPreview({ answers, set }: { answers: Answers; set: (patch: 
       <View style={styles.notification} accessible accessibilityLabel="Example notification">
         <View style={styles.notificationIcon}>
           <BrandFill style={StyleSheet.absoluteFill} />
-          <Text style={styles.notificationIconText} maxFontSizeMultiplier={1}>
-            U
-          </Text>
+          <Image source={U_ICON} style={styles.notificationGlyph} contentFit="contain" />
         </View>
         <View style={styles.notificationCopy}>
           <View style={styles.notificationTop}>
@@ -1013,7 +1090,8 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 24,
+    overflow: 'hidden',
+    borderRadius: 20,
     borderCurve: 'continuous',
     backgroundColor: '#FFFFFF',
     boxShadow: '0 12px 30px rgba(0, 30, 120, 0.3)',
@@ -1064,24 +1142,16 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   dayCountTextOn: { color: '#0045F5' },
-  recommendDot: {
-    position: 'absolute',
-    bottom: 10,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#3BE38B',
-  },
-  recommendDotOn: { backgroundColor: '#16C26B' },
-  recommendBullet: { color: '#3BE38B' },
-  recommendText: {
-    marginTop: 14,
-    fontFamily: fonts.medium,
-    fontSize: 14,
-    color: 'rgba(255, 255, 255, 0.85)',
+  weekHeading: {
+    marginTop: 28,
+    marginBottom: 12,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    color: 'rgba(255, 255, 255, 0.78)',
   },
   week: {
-    marginTop: 26,
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingVertical: 16,
@@ -1092,31 +1162,70 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
   },
   weekDay: { alignItems: 'center', gap: 8 },
+  weekDayPressed: { transform: [{ scale: 0.92 }] },
   weekDot: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.35)',
   },
   weekDotOn: { borderColor: '#FFFFFF', backgroundColor: '#FFFFFF', boxShadow: '0 0 12px rgba(255,255,255,0.7)' },
   weekLabel: { fontFamily: fonts.semiBold, fontSize: 12, color: 'rgba(255, 255, 255, 0.6)' },
   weekLabelOn: { color: '#FFFFFF' },
+  weekHint: {
+    marginTop: 12,
+    textAlign: 'center',
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    color: 'rgba(255, 255, 255, 0.78)',
+  },
 
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  chip: {
-    height: 44,
-    paddingHorizontal: 16,
+  kit: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  kitTile: {
+    width: '30%',
+    flexGrow: 1,
+    aspectRatio: 0.95,
+    alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 6,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
+    borderColor: 'rgba(255, 255, 255, 0.24)',
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
   },
-  chipOn: { borderColor: '#FFFFFF', backgroundColor: '#FFFFFF' },
+  kitTileOn: {
+    borderColor: '#FFFFFF',
+    backgroundColor: '#FFFFFF',
+    boxShadow: '0 10px 24px rgba(0, 30, 120, 0.25)',
+  },
+  kitName: {
+    textAlign: 'center',
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    lineHeight: 16,
+    color: '#FFFFFF',
+  },
+  kitNameOn: { color: '#0045F5' },
+  kitCheck: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.4)',
+  },
+  kitCheckOn: { borderColor: '#0045F5', backgroundColor: '#0045F5' },
   chipPressed: { transform: [{ scale: 0.96 }] },
   chipText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
-  chipTextOn: { color: '#0045F5' },
 
   notification: {
     flexDirection: 'row',
@@ -1135,7 +1244,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 10,
   },
-  notificationIconText: { fontFamily: fonts.display, fontSize: 20, color: '#FFFFFF', paddingHorizontal: 2 },
+  notificationGlyph: { width: 26, height: 26 },
   notificationCopy: { flex: 1, gap: 2 },
   notificationTop: { flexDirection: 'row', justifyContent: 'space-between' },
   notificationApp: { fontFamily: fonts.semiBold, fontSize: 12, letterSpacing: 0.6, color: '#7C838E' },

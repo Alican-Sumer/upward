@@ -60,7 +60,6 @@ export function StartScreen({ onStart, onLogIn }: { onStart: () => void; onLogIn
       {!reduced && STREAKS.map((streak, i) => <Streak key={i} spec={streak} />)}
 
       <View style={styles.center}>
-        {!reduced && <Rings size={logoWidth * 1.1} />}
         <Animated.View
           style={{
             opacity: logo,
@@ -123,48 +122,6 @@ export function StartScreen({ onStart, onLogIn }: { onStart: () => void; onLogIn
   );
 }
 
-/** Soft rings breathing out from behind the logo. */
-function Rings({ size }: { size: number }) {
-  const [pulse] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(pulse, {
-        toValue: 1,
-        duration: 3200,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-  return (
-    <View pointerEvents="none" style={[styles.rings, { width: size, height: size }]}>
-      {[0, 0.33, 0.66].map((offset) => {
-        // Each ring runs the same pulse, a third of a cycle apart.
-        const phase = Animated.modulo(Animated.add(pulse, offset), 1);
-        return (
-          <Animated.View
-            key={offset}
-            style={[
-              styles.ring,
-              {
-                width: size,
-                height: size,
-                borderRadius: size / 2,
-                opacity: phase.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.32, 0] }),
-                transform: [
-                  { scale: phase.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1.5] }) },
-                ],
-              },
-            ]}
-          />
-        );
-      })}
-    </View>
-  );
-}
-
 function Streak({ spec: [x, size, seconds, delay] }: { spec: [number, number, number, number] }) {
   const { width, height } = useWindowDimensions();
   const [rise] = useState(() => new Animated.Value(0));
@@ -208,13 +165,6 @@ function Streak({ spec: [x, size, seconds, delay] }: { spec: [number, number, nu
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  rings: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
-  ring: {
-    position: 'absolute',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-  },
   tagline: {
     marginTop: 22,
     paddingHorizontal: 8,

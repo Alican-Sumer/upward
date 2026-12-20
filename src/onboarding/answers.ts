@@ -13,6 +13,10 @@ export type HeightUnit = 'cm' | 'ftin';
 export type Location = 'largeGym' | 'smallGym' | 'garageGym' | 'home' | 'none';
 export type Cardio = 'none' | 'start' | 'end';
 export type Minutes = 30 | 60 | 75;
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+export const MIN_DAYS = 2;
+export const MAX_DAYS = 6;
 
 export type Answers = {
   goal?: Goal;
@@ -29,6 +33,8 @@ export type Answers = {
   heightUnit: HeightUnit;
   location?: Location;
   daysPerWeek: number;
+  /** The days they train, Monday first. Always `daysPerWeek` long. */
+  trainingDays: Weekday[];
   cardio?: Cardio;
   /** Empty means a balanced program. */
   focus: MuscleGroup[];
@@ -46,6 +52,7 @@ export const DEFAULT_ANSWERS: Answers = {
   heightCm: 175,
   heightUnit: 'ftin',
   daysPerWeek: 3,
+  trainingDays: ['Mon', 'Wed', 'Fri'],
   focus: [],
   equipment: null,
   notifications: { enabled: false, hour: 7, minute: 0 },
@@ -293,6 +300,11 @@ function movesFor(kind: SessionKind, kit: EquipmentId[]): { group: MuscleGroup; 
   return list[kind].map(([group, name]) => ({ group, name }));
 }
 
+/** A sensible spread of days for each number of days a week. */
+export function defaultTrainingDays(count: number): Weekday[] {
+  return SPLITS[Math.min(MAX_DAYS, Math.max(MIN_DAYS, count))].days.map(([day]) => day as Weekday);
+}
+
 /** Which sessions run on which days, for each number of days a week. */
 const SPLITS: Record<number, { name: string; days: [string, SessionKind][] }> = {
   2: { name: 'Full Body', days: [['Mon', 'full'], ['Thu', 'full']] },
@@ -374,6 +386,10 @@ export function buildProgram(answers: Answers): Program {
   const perSession = minutes <= 30 ? 4 : minutes <= 60 ? 5 : 6;
   const kit = equipmentFor(answers);
   const focus = answers.focus;
+  const chosenDays =
+    answers.trainingDays?.length === days
+      ? WEEKDAYS.filter((day) => answers.trainingDays.includes(day))
+      : [];
 
   return {
     name: goal.name,
@@ -382,7 +398,9 @@ export function buildProgram(answers: Answers): Program {
     schemeDetail: goal.detail,
     sets: answers.experience === 'beginner' ? 3 : answers.experience === 'advanced' ? 4 : 3,
     minutes,
-    days: split.days.map(([day, kind]) => {
+    // The split's sessions, in order, on the days they picked.
+    days: split.days.map(([fallbackDay, kind], i) => {
+      const day = chosenDays[i] ?? fallbackDay;
       const moves = movesFor(kind, kit);
       // Focus groups get moved up so they make the cut on shorter sessions.
       const ordered = focus.length

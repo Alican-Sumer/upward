@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -7,7 +8,7 @@ import Svg, { Path } from 'react-native-svg';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon } from '../common/icons';
-import { type Answers, LOCATIONS, type Program } from '../../onboarding/answers';
+import { type Answers, LOCATIONS, type Program, WEEKDAYS } from '../../onboarding/answers';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { BackButton, MAX_FONT_SCALE, PrimaryButton, TextButton } from './parts';
@@ -40,6 +41,19 @@ function Rise({ index, children }: { index: number; children: React.ReactNode })
 
 // --- Suggested program, on white ------------------------------------------------------------
 
+const U_ICON = require('../../../assets/brand/upward-u-white.png');
+
+const GOAL_LINE: Record<NonNullable<Answers['goal']>, string> = {
+  strength: 'Built to move more weight, week after week.',
+  muscle: 'Built to add size with smart, steady volume.',
+  lean: 'Built to keep your muscle and sharpen your shape.',
+  weightLoss: 'Built to burn fat with efficient, high-tempo sessions.',
+};
+
+/**
+ * The plan we'd build, told in broad strokes: the shape of the week and what's included.
+ * The workouts themselves stay locked until they join.
+ */
 export function ProgramScreen({
   program,
   answers,
@@ -51,15 +65,12 @@ export function ProgramScreen({
 }) {
   const insets = useSafeAreaInsets();
   const place = LOCATIONS.find((item) => item.id === answers.location)?.title ?? 'Large gym';
-  const chips = [
-    `${program.days.length} days / week`,
-    `${program.minutes} min`,
-    place,
-  ];
-  const extras = [
-    `${program.sets} sets per exercise`,
-    program.cardio,
+  const byDay = new Map(program.days.map((day) => [day.day, day.title.split(' ')[0]]));
+  const included = [
+    'Progressive overload, adjusted every week',
+    `Exercises matched to your ${place.toLowerCase()}`,
     program.focus,
+    program.cardio,
   ].filter((item): item is string => Boolean(item));
 
   return (
@@ -73,9 +84,12 @@ export function ProgramScreen({
         ]}
       >
         <Rise index={0}>
-          <Text style={program_styles.eyebrow} maxFontSizeMultiplier={1}>
-            YOUR PROGRAM
-          </Text>
+          <View style={program_styles.readyBadge}>
+            <CheckIcon color="#0045F5" size={11} />
+            <Text style={program_styles.readyText} maxFontSizeMultiplier={1}>
+              YOUR PROGRAM IS READY
+            </Text>
+          </View>
           <Text
             accessibilityRole="header"
             style={program_styles.name}
@@ -83,69 +97,105 @@ export function ProgramScreen({
           >
             {program.name}
           </Text>
-          <Text style={program_styles.split} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {program.split} · built around your answers
+          <Text style={program_styles.tagline} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {GOAL_LINE[answers.goal ?? 'muscle']}
           </Text>
-          <View style={program_styles.chips}>
-            {chips.map((chip) => (
-              <View key={chip} style={program_styles.chip}>
-                <Text style={program_styles.chipText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {chip}
+        </Rise>
+
+        <Rise index={1}>
+          <View style={program_styles.hero}>
+            <BrandFill style={StyleSheet.absoluteFill} />
+            <Image source={U_ICON} style={program_styles.heroMark} contentFit="contain" />
+            <View style={program_styles.stats}>
+              <Stat value={String(program.days.length)} label="days a week" />
+              <View style={program_styles.statRule} />
+              <Stat value={String(program.minutes)} label="min sessions" />
+            </View>
+            <View style={program_styles.heroFoot}>
+              <Text style={program_styles.heroFootLabel} maxFontSizeMultiplier={1}>
+                SPLIT
+              </Text>
+              <Text style={program_styles.heroFootValue} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                {program.split}
+              </Text>
+            </View>
+          </View>
+        </Rise>
+
+        <Rise index={2}>
+          <Text style={program_styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            Your week
+          </Text>
+          <View style={program_styles.week}>
+            {WEEKDAYS.map((day) => {
+              const session = byDay.get(day);
+              return (
+                <View
+                  key={day}
+                  style={[program_styles.weekDay, session ? program_styles.weekOn : program_styles.weekOff]}
+                  accessible
+                  accessibilityLabel={`${day}, ${session ?? 'rest'}`}
+                >
+                  {session ? <BrandFill style={StyleSheet.absoluteFill} /> : null}
+                  <Text
+                    style={[program_styles.weekLetter, session && program_styles.weekLetterOn]}
+                    maxFontSizeMultiplier={1}
+                  >
+                    {day.slice(0, 1)}
+                  </Text>
+                  <Text
+                    style={[program_styles.weekSession, session && program_styles.weekSessionOn]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    maxFontSizeMultiplier={1}
+                  >
+                    {session ?? 'Rest'}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </Rise>
+
+        <Rise index={3}>
+          <Text style={program_styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            What’s included
+          </Text>
+          <View style={program_styles.card}>
+            {included.map((item, i) => (
+              <View key={item} style={[program_styles.included, i > 0 && program_styles.includedRule]}>
+                <View style={program_styles.includedIcon}>
+                  <CheckIcon color="#0045F5" size={12} />
+                </View>
+                <Text style={program_styles.includedText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {item}
                 </Text>
               </View>
             ))}
           </View>
         </Rise>
 
-        <Rise index={1}>
-          <View style={program_styles.hero}>
-            <BrandFill style={StyleSheet.absoluteFill} />
-            <Text style={program_styles.heroLabel} maxFontSizeMultiplier={1}>
-              REP RANGE
-            </Text>
-            <Text style={program_styles.heroValue} maxFontSizeMultiplier={1}>
-              {program.scheme}
-            </Text>
-            <Text style={program_styles.heroDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {program.schemeDetail}
-            </Text>
-            <View style={program_styles.extras}>
-              {extras.map((extra) => (
-                <View key={extra} style={program_styles.extra}>
-                  <CheckIcon color="#FFFFFF" size={12} />
-                  <Text style={program_styles.extraText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {extra}
-                  </Text>
+        <Rise index={4}>
+          <View style={program_styles.locked} accessible accessibilityLabel="Your workouts unlock when you join">
+            {[0.82, 0.64, 0.74].map((width, i) => (
+              <View key={i} style={program_styles.ghostRow}>
+                <View style={program_styles.ghostIcon} />
+                <View style={program_styles.ghostCopy}>
+                  <View style={[program_styles.ghostLine, { width: `${width * 100}%` }]} />
+                  <View style={[program_styles.ghostLine, program_styles.ghostLineShort]} />
                 </View>
-              ))}
+              </View>
+            ))}
+            <View style={program_styles.lockVeil}>
+              <View style={program_styles.lockBadge}>
+                <LockIcon />
+              </View>
+              <Text style={program_styles.lockText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Your workouts unlock when you join
+              </Text>
             </View>
           </View>
         </Rise>
-
-        <Rise index={2}>
-          <Text style={program_styles.weekTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            Your week
-          </Text>
-        </Rise>
-        {program.days.map((day, i) => (
-          <Rise key={`${day.day}-${i}`} index={3 + i}>
-            <View style={program_styles.day}>
-              <View style={program_styles.dayBadge}>
-                <Text style={program_styles.dayBadgeText} maxFontSizeMultiplier={1}>
-                  {day.day.toUpperCase()}
-                </Text>
-              </View>
-              <View style={program_styles.dayCopy}>
-                <Text style={program_styles.dayTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {day.title}
-                </Text>
-                <Text style={program_styles.dayExercises} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {day.exercises.join(' · ')}
-                </Text>
-              </View>
-            </View>
-          </Rise>
-        ))}
       </ScrollView>
       {/* Keeps the scrolling cards from running under the clock. */}
       <View pointerEvents="none" style={[program_styles.statusCover, { height: insets.top }]} />
@@ -157,76 +207,133 @@ export function ProgramScreen({
   );
 }
 
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={program_styles.stat}>
+      <Text style={program_styles.statValue} maxFontSizeMultiplier={1}>
+        {value}
+      </Text>
+      <Text style={program_styles.statLabel} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function LockIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6.5 10.5h11a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19v-7a1.5 1.5 0 0 1 1.5-1.5zM8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"
+        stroke="#FFFFFF"
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 const program_styles = StyleSheet.create({
   statusCover: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: '#FFFFFF' },
   root: { flex: 1, backgroundColor: '#FFFFFF' },
   content: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 20 },
-  eyebrow: { fontFamily: fonts.semiBold, fontSize: 12, letterSpacing: 1.4, color: '#0045F5' },
+  readyBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 28,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: '#E9F0FF',
+  },
+  readyText: { fontFamily: fonts.semiBold, fontSize: 11.5, letterSpacing: 1.1, color: '#0045F5' },
   name: {
-    marginTop: 6,
+    marginTop: 12,
     paddingRight: 8,
     fontFamily: fonts.display,
-    fontSize: 40,
-    lineHeight: 46,
-    letterSpacing: -1.2,
+    fontSize: 42,
+    lineHeight: 48,
+    letterSpacing: -1.3,
     color: '#15181D',
   },
-  split: { marginTop: 4, fontFamily: fonts.medium, fontSize: 15, color: '#7C838E' },
-  chips: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    height: 32,
-    paddingHorizontal: 14,
-    justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: '#F0F5FB',
-  },
-  chipText: { fontFamily: fonts.semiBold, fontSize: 13.5, color: '#15181D' },
+  tagline: { marginTop: 6, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, color: '#5B6472' },
   hero: {
     marginTop: 22,
-    padding: 22,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 18,
     overflow: 'hidden',
     borderRadius: 30,
     borderCurve: 'continuous',
-    boxShadow: '0 14px 34px rgba(0, 69, 245, 0.28)',
+    boxShadow: '0 16px 36px rgba(0, 69, 245, 0.3)',
   },
-  heroLabel: {
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
-    letterSpacing: 1.4,
-    color: 'rgba(255, 255, 255, 0.72)',
+  heroMark: {
+    position: 'absolute',
+    right: -34,
+    bottom: -40,
+    width: 190,
+    height: 190,
+    opacity: 0.14,
   },
-  heroValue: {
-    marginTop: 4,
+  stats: { flexDirection: 'row', alignItems: 'center' },
+  stat: { flex: 1 },
+  statRule: {
+    width: 1,
+    alignSelf: 'stretch',
+    marginHorizontal: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  statValue: {
     paddingRight: 8,
     fontFamily: fonts.display,
-    fontSize: 44,
-    lineHeight: 52,
-    letterSpacing: -1.4,
+    fontSize: 54,
+    lineHeight: 62,
+    letterSpacing: -1.6,
     color: '#FFFFFF',
   },
-  heroDetail: {
-    marginTop: 4,
-    fontFamily: fonts.medium,
-    fontSize: 15,
-    lineHeight: 21,
-    color: 'rgba(255, 255, 255, 0.9)',
+  statLabel: { fontFamily: fonts.semiBold, fontSize: 14, color: 'rgba(255, 255, 255, 0.82)' },
+  heroFoot: {
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.22)',
   },
-  extras: { marginTop: 16, gap: 8 },
-  extra: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  extraText: { fontFamily: fonts.semiBold, fontSize: 14.5, color: '#FFFFFF' },
-  weekTitle: {
+  heroFootLabel: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11.5,
+    letterSpacing: 1.3,
+    color: 'rgba(255, 255, 255, 0.7)',
+  },
+  heroFootValue: { marginTop: 2, fontFamily: fonts.semiBold, fontSize: 17, color: '#FFFFFF' },
+  sectionTitle: {
     marginTop: 28,
-    marginBottom: 10,
+    marginBottom: 12,
     fontFamily: fonts.semiBold,
     fontSize: 19,
     letterSpacing: -0.3,
     color: '#15181D',
   },
-  day: {
-    marginBottom: 10,
-    flexDirection: 'row',
-    gap: 14,
-    padding: 14,
+  week: { flexDirection: 'row', gap: 6 },
+  weekDay: {
+    flex: 1,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    overflow: 'hidden',
+    borderRadius: 18,
+    borderCurve: 'continuous',
+  },
+  weekOn: { boxShadow: '0 8px 18px rgba(0, 69, 245, 0.24)' },
+  weekOff: { backgroundColor: '#F2F5FA' },
+  weekLetter: { fontFamily: fonts.display, fontSize: 20, color: '#A3ABB8', paddingHorizontal: 2 },
+  weekLetterOn: { color: '#FFFFFF' },
+  weekSession: { paddingHorizontal: 3, fontFamily: fonts.semiBold, fontSize: 10.5, color: '#A3ABB8' },
+  weekSessionOn: { color: 'rgba(255, 255, 255, 0.92)' },
+  card: {
+    paddingHorizontal: 16,
     borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: 1,
@@ -234,19 +341,52 @@ const program_styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     boxShadow: '0 8px 24px rgba(40, 78, 128, 0.1)',
   },
-  dayBadge: {
-    width: 50,
-    height: 50,
+  included: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+  includedRule: { borderTopWidth: 1, borderTopColor: 'rgba(21, 40, 70, 0.07)' },
+  includedIcon: {
+    width: 26,
+    height: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    borderCurve: 'continuous',
+    borderRadius: 13,
     backgroundColor: '#E9F0FF',
   },
-  dayBadgeText: { fontFamily: fonts.display, fontSize: 14, color: '#0045F5', paddingHorizontal: 2 },
-  dayCopy: { flex: 1, gap: 4, justifyContent: 'center' },
-  dayTitle: { fontFamily: fonts.semiBold, fontSize: 16.5, color: '#15181D' },
-  dayExercises: { fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 19, color: '#7C838E' },
+  includedText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 15, color: '#15181D' },
+  locked: {
+    marginTop: 14,
+    padding: 16,
+    gap: 14,
+    overflow: 'hidden',
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    backgroundColor: '#F2F5FA',
+  },
+  ghostRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  ghostIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#E1E7F0' },
+  ghostCopy: { flex: 1, gap: 7 },
+  ghostLine: { height: 10, borderRadius: 5, backgroundColor: '#E1E7F0' },
+  ghostLineShort: { width: '38%' },
+  lockVeil: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(242, 245, 250, 0.6)',
+  },
+  lockBadge: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    backgroundColor: '#0045F5',
+    boxShadow: '0 8px 18px rgba(0, 69, 245, 0.3)',
+  },
+  lockText: { fontFamily: fonts.semiBold, fontSize: 14.5, color: '#15181D' },
   footer: {
     position: 'absolute',
     left: 0,
