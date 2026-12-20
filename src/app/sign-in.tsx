@@ -2,7 +2,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import * as Google from 'expo-auth-session/providers/google';
 import { FirebaseError } from 'firebase/app';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -39,11 +39,6 @@ export default function SignInRoute() {
   const [busy, setBusy] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [request, response, promptGoogle] = Google.useAuthRequest({
-    webClientId: WEB_CLIENT_ID || undefined,
-    iosClientId: IOS_CLIENT_ID || undefined,
-    androidClientId: ANDROID_CLIENT_ID || undefined,
-  });
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
@@ -55,27 +50,17 @@ export default function SignInRoute() {
       });
   }, []);
 
-  useEffect(() => {
-    if (response?.type !== 'success') return;
-    const successfulResponse = response;
-    async function finishGoogleSignIn() {
-      const idToken =
-        successfulResponse.authentication?.idToken ?? successfulResponse.params.id_token;
-      setBusy(true);
-      setErrorMessage(null);
-      try {
-        if (!idToken) {
-          throw new Error('Google sign-in did not return an identity token. Check OAuth configuration.');
-        }
-        await signInWithGoogleIdToken(idToken);
-      } catch (error) {
-        setErrorMessage(authErrorMessage(error));
-      } finally {
-        setBusy(false);
-      }
+  const finishGoogleSignIn = useCallback(async (idToken: string) => {
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      await signInWithGoogleIdToken(idToken);
+    } catch (error) {
+      setErrorMessage(authErrorMessage(error));
+    } finally {
+      setBusy(false);
     }
-    void finishGoogleSignIn();
-  }, [response]);
+  }, []);
 
   async function submitEmail() {
     if (busy) return;
@@ -120,15 +105,6 @@ export default function SignInRoute() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function startGoogle() {
-    if (!request) {
-      setErrorMessage('Google sign-in is not configured for this app. Add the OAuth client IDs.');
-      return;
-    }
-    setErrorMessage(null);
-    void promptGoogle().catch((error) => setErrorMessage(authErrorMessage(error)));
   }
 
   return (
@@ -211,14 +187,12 @@ export default function SignInRoute() {
             style={styles.appleButton}
           />
         )}
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={startGoogle}
-          style={[styles.secondaryButton, busy && styles.disabled]}
-        >
-          <Text style={styles.secondaryButtonText}>Continue with Google</Text>
-        </Pressable>
+        <GoogleSignInControl
+          busy={busy}
+          onError={setErrorMessage}
+          onIdToken={finishGoogleSignIn}
+          styles={styles}
+        />
 
         {errorMessage && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -244,6 +218,92 @@ export default function SignInRoute() {
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+type SignInStyles = ReturnType<typeof createStyles>;
+
+type GoogleSignInControlProps = {
+  busy: boolean;
+  onError: (message: string | null) => void;
+  onIdToken: (idToken: string) => Promise<void>;
+  styles: SignInStyles;
+};
+
+function GoogleSignInControl(props: GoogleSignInControlProps) {
+  const clientId =
+    Platform.OS === 'ios'
+      ? IOS_CLIENT_ID
+      : Platform.OS === 'android'
+        ? ANDROID_CLIENT_ID
+        : WEB_CLIENT_ID;
+
+  if (!clientId) {
+    const requiredVariable =
+      Platform.OS === 'ios'
+        ? 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID'
+        : Platform.OS === 'android'
+          ? 'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID'
+          : 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID';
+
+    return (
+      <>
+        <Pressable
+          accessibilityRole="button"
+          disabled
+          style={[props.styles.secondaryButton, props.styles.disabled]}
+        >
+          <Text style={props.styles.secondaryButtonText}>Google sign-in not configured</Text>
+        </Pressable>
+        <Text style={props.styles.configurationHint}>
+          Set {requiredVariable} in your local environment to enable Google sign-in.
+        </Text>
+      </>
+    );
+  }
+
+  return <ConfiguredGoogleSignInControl {...props} />;
+}
+
+function ConfiguredGoogleSignInControl({
+  busy,
+  onError,
+  onIdToken,
+  styles,
+}: GoogleSignInControlProps) {
+  const [request, response, promptGoogle] = Google.useAuthRequest({
+    webClientId: WEB_CLIENT_ID || undefined,
+    iosClientId: IOS_CLIENT_ID || undefined,
+    androidClientId: ANDROID_CLIENT_ID || undefined,
+  });
+
+  useEffect(() => {
+    if (response?.type !== 'success') return;
+    const idToken = response.authentication?.idToken ?? response.params.id_token;
+    if (!idToken) {
+      onError('Google sign-in did not return an identity token. Check OAuth configuration.');
+      return;
+    }
+    void onIdToken(idToken);
+  }, [onError, onIdToken, response]);
+
+  function startGoogle() {
+    if (!request) return;
+    onError(null);
+    void promptGoogle().catch((error) => onError(authErrorMessage(error)));
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={busy || !request}
+      onPress={startGoogle}
+      style={[styles.secondaryButton, busy && styles.disabled]}
+    >
+      <Text style={styles.secondaryButtonText}>
+        {request ? 'Continue with Google' : 'Preparing Google sign-in…'}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -306,6 +366,7 @@ function createStyles(colors: ThemeColors) {
     secondaryButtonText: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 15 },
     disabled: { opacity: 0.6 },
     error: { marginTop: 14, color: colors.danger, fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 },
+    configurationHint: { marginTop: 8, color: colors.icon, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 },
     switchMode: { alignSelf: 'center', marginTop: 22, padding: 8 },
     switchModeText: { color: colors.primary, fontFamily: fonts.semiBold, fontSize: 14 },
     legal: { marginTop: 18, color: colors.icon, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, textAlign: 'center' },
