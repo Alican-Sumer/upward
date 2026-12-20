@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CheckIcon, ChevronLeftIcon } from '../components/common/icons';
 import { HapticPressable } from '../components/common/HapticPressable';
+import { resetOnboarding } from '../onboarding/answers';
 import { useTheme, useThemedStyles } from '../components/providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors, type ThemePreference } from '../theme';
 
@@ -88,6 +89,23 @@ export default function SettingsRoute() {
           {saveError}
         </Text>
       )}
+
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Getting started</Text>
+      <Text style={styles.sectionDescription}>See the start flow again, from the logo.</Text>
+      <HapticPressable
+        accessibilityRole="button"
+        onPress={() => {
+          resetOnboarding()
+            .catch((error) => console.warn('Could not reset onboarding', error))
+            .finally(() => router.replace('/start'));
+        }}
+        style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+      >
+        <View style={styles.optionCopy}>
+          <Text style={styles.optionTitle}>Replay onboarding</Text>
+          <Text style={styles.optionDetail}>Answer the questions and build a new program</Text>
+        </View>
+      </HapticPressable>
     </View>
   );
 }
@@ -120,6 +138,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.text,
     },
     headerSpacer: { width: 42 },
+    sectionSpaced: { marginTop: 34 },
     sectionTitle: {
       fontFamily: fonts.semiBold,
       fontSize: 26,
