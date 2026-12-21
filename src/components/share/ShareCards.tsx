@@ -232,6 +232,35 @@ const THEMES: Record<
   },
 };
 
+/**
+ * The picture behind the card. Shards is the default; the duo scenes are for a workout with
+ * one friend. Each comes in the card's blue and pink.
+ */
+export type CardScene = 'shards' | 'dap' | 'side';
+
+export const SCENES: Record<CardScene, { label: string; blue: number; pink: number }> = {
+  shards: {
+    label: 'Shards',
+    blue: require('../../../assets/share/card-blue.jpg'),
+    pink: require('../../../assets/share/card-pink.jpg'),
+  },
+  dap: {
+    label: 'Dap-up',
+    blue: require('../../../assets/share/duo-dap-blue.jpg'),
+    pink: require('../../../assets/share/duo-dap-pink.jpg'),
+  },
+  side: {
+    label: 'Side by side',
+    blue: require('../../../assets/share/duo-side-blue.jpg'),
+    pink: require('../../../assets/share/duo-side-pink.jpg'),
+  },
+};
+
+/** True when the workout was done with exactly one friend: the duo scenes fit it. */
+export function isDuo(stats: ShareStats) {
+  return !!stats.party && !/\s/.test(stats.party.trim());
+}
+
 /** What a card's ref points at: the view that gets captured as the image. */
 export type CardRef = ComponentRef<typeof View>;
 
@@ -326,6 +355,7 @@ type CardProps = {
   width: number;
   /** A photo used in place of the card's own background. */
   media: string | null;
+  scene?: CardScene;
   typeface?: CardTypeface;
   /** The title's size against the design's, which fills the line with "PUSH DAY". */
   titleScale?: number;
@@ -350,6 +380,7 @@ export const WorkoutCard = forwardRef<CardRef, CardProps>(function WorkoutCard(
     volumeMode,
     width,
     media,
+    scene = 'shards',
     typeface = 'mixed',
     titleScale = TITLE_SCALES.medium,
   },
@@ -445,8 +476,33 @@ export const WorkoutCard = forwardRef<CardRef, CardProps>(function WorkoutCard(
             style={StyleSheet.absoluteFill}
           />
         </>
-      ) : (
+      ) : scene === 'shards' ? (
         <Image source={look.background} style={fill} resizeMode="cover" />
+      ) : (
+        <>
+          <Image source={SCENES[scene][theme]} style={fill} resizeMode="cover" />
+          {/* The duo scenes are busy behind the type: a soft fall-off keeps it readable. */}
+          <LinearGradient
+            colors={
+              theme === 'blue'
+                ? ['rgba(0, 10, 40, 0)', 'rgba(0, 10, 40, 0.5)', 'rgba(0, 10, 40, 0.72)']
+                : ['rgba(50, 0, 24, 0)', 'rgba(50, 0, 24, 0.45)', 'rgba(50, 0, 24, 0.68)']
+            }
+            locations={[0.35, 0.62, 1]}
+            style={StyleSheet.absoluteFill}
+          />
+          {/* And a little shade down the left, where the text column runs. */}
+          <LinearGradient
+            colors={
+              theme === 'blue'
+                ? ['rgba(0, 10, 40, 0.5)', 'rgba(0, 10, 40, 0)']
+                : ['rgba(50, 0, 24, 0.45)', 'rgba(50, 0, 24, 0)']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0.8, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </>
       )}
 
       <Text

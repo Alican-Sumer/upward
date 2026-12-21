@@ -38,7 +38,10 @@ import { brandGradient, fonts, partyGradient } from '../../theme';
 import {
   CARD_ASPECT,
   type CardRef,
+  type CardScene,
   type CardTheme,
+  isDuo,
+  SCENES,
   type ShareLift,
   type ShareProfile,
   type ShareStats,
@@ -142,6 +145,9 @@ export function ShareSheet({
   const lift = stats.lifts[liftIndex] ?? null;
   const [volumeMode, setVolumeMode] = useState<VolumeMode>('rep');
   const [media, setMedia] = useState<string | null>(null);
+  // A workout with one friend opens on a duo scene; everything else on the shards.
+  const duo = isDuo(stats);
+  const [scene, setScene] = useState<CardScene>(duo ? 'dap' : 'shards');
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState<Action | null>(null);
   const card = useRef<CardRef | null>(null);
@@ -286,6 +292,7 @@ export function ShareSheet({
                 volumeMode={volumeMode}
                 width={cardWidth}
                 media={media}
+                scene={scene}
               />
             ) : (
               <ActivityIndicator color="#FFFFFF" style={StyleSheet.absoluteFill} />
@@ -315,8 +322,23 @@ export function ShareSheet({
                 <View style={styles.divider} />
               </>
             )}
+            {duo && (
+              <>
+                <Row label="Scene">
+                  <ScenePicker
+                    theme={theme}
+                    value={media ? null : scene}
+                    onChange={(next) => {
+                      setMedia(null);
+                      setScene(next);
+                    }}
+                  />
+                </Row>
+                <View style={styles.divider} />
+              </>
+            )}
             <Row
-              label="Background"
+              label={duo ? 'Photo' : 'Background'}
               onPress={pickMedia}
               accessibilityHint="Puts one of your photos behind the card"
             >
@@ -555,6 +577,45 @@ function Row({
     >
       {content}
     </HapticPressable>
+  );
+}
+
+const SCENE_ORDER: CardScene[] = ['dap', 'side', 'shards'];
+
+/** The pictures the card can sit on, as small swatches in the card's current color. */
+function ScenePicker({
+  theme,
+  value,
+  onChange,
+}: {
+  theme: CardTheme;
+  /** Null while one of the user's own photos is on the card. */
+  value: CardScene | null;
+  onChange: (scene: CardScene) => void;
+}) {
+  return (
+    <View style={styles.scenes} accessibilityRole="radiogroup">
+      {SCENE_ORDER.map((id) => {
+        const selected = value === id;
+        return (
+          <HapticPressable
+            key={id}
+            accessibilityRole="radio"
+            accessibilityLabel={`${SCENES[id].label} scene`}
+            accessibilityState={{ selected }}
+            hitSlop={4}
+            onPress={() => onChange(id)}
+            style={({ pressed }) => [
+              styles.scene,
+              selected && styles.sceneSelected,
+              pressed && styles.roundPressed,
+            ]}
+          >
+            <Image source={SCENES[id][theme]} style={styles.sceneImage} resizeMode="cover" />
+          </HapticPressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -834,6 +895,18 @@ const styles = StyleSheet.create({
   rowValueMuted: { fontFamily: fonts.medium, fontSize: 15, color: 'rgba(255, 255, 255, 0.55)' },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: HAIRLINE },
   thumb: { width: 28, height: 38, borderRadius: 6 },
+  scenes: { flexDirection: 'row', gap: 8 },
+  scene: {
+    width: 34,
+    height: 50,
+    padding: 2,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    opacity: 0.6,
+  },
+  sceneSelected: { borderColor: '#FFFFFF', opacity: 1 },
+  sceneImage: { width: '100%', height: '100%', borderRadius: 6 },
   clear: {
     width: 24,
     height: 24,
