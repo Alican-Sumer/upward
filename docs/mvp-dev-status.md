@@ -47,10 +47,10 @@ Add `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false` and run `npm run dev:spark -- --w
 Create an Upward RevenueCat project with **Test Store** products for monthly and annual subscriptions. Attach both to entitlement `premium` and to the current offering. Use a native Expo development build and run:
 
 ```sh
-EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY=<test-store-public-key> npm run dev:emulator
+EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY="test_REPLACE_ME" npm run dev:emulator
 ```
 
-Keep Auth, Firestore and Functions on `demo-upward`. The SDK uses the emulator user's Firebase UID as the RevenueCat App User ID. Check that the offering loads, the test checkout succeeds and CustomerInfo shows the entitlement. The app may show a pending-access message because the local Firebase claim is still set separately for emulator testing. Verify the live purchase-to-Firebase claim and native store restore in a separate signed sandbox run. This workflow keeps Upward Dev on Spark. [RevenueCat Test Store](https://www.revenuecat.com/docs/test-and-launch/sandbox/test-store) · [Expo setup](https://www.revenuecat.com/docs/getting-started/installation/expo)
+Replace `test_REPLACE_ME` with the Test Store SDK key. Keep Auth, Firestore and Functions on `demo-upward`. The SDK uses the emulator user's Firebase UID as the RevenueCat App User ID. Check that the offering loads, the test checkout succeeds and CustomerInfo shows the entitlement. The app may show a pending-access message because the local Firebase claim is still set separately for emulator testing. Verify the live purchase-to-Firebase claim and native store restore in a separate signed sandbox run. This workflow keeps Upward Dev on Spark. [RevenueCat Test Store](https://www.revenuecat.com/docs/test-and-launch/sandbox/test-store) · [Expo setup](https://www.revenuecat.com/docs/getting-started/installation/expo)
 
 ## What remains and when it matters
 
