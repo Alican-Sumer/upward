@@ -1,0 +1,206 @@
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
+
+import {
+  isRecord,
+  validateOnboardingAnswers,
+} from '../../shared/contracts';
+
+const FUNCTIONS_REGION = 'us-east4';
+const MIN_RECENT_AUTH_SECONDS = 5 * 60;
+
+const app = getApps()[0] ?? initializeApp();
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+type CallableHandler = (request: CallableRequest<unknown>) => Promise<unknown>;
+
+function callable(name: string, handler: CallableHandler, timeoutSeconds = 60) {
+  return onCall({ region: FUNCTIONS_REGION, timeoutSeconds }, async (request) => {
+    try {
+      return await handler(request as CallableRequest<unknown>);
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      console.error(`Callable ${name} failed`, error);
+      throw new HttpsError('internal', 'The request could not be completed. Please try again.');
+    }
+  });
+}
+
+function requireUid(request: CallableRequest<unknown>): string {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  return uid;
+}
+
+function requireRecord(value: unknown, message = 'Request data is invalid.') {
+  if (!isRecord(value)) throw new HttpsError('invalid-argument', message);
+  return value;
+}
+
+function isValidTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateAnswers(value: unknown) {
+  try {
+    return validateOnboardingAnswers(value);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Onboarding answers are invalid.';
+    throw new HttpsError('invalid-argument', message);
+  }
+}
+
+export const completeOnboarding = callable('completeOnboarding', async (request) => {
+  const uid = requireUid(request);
+  const input = requireRecord(request.data);
+  const answers = validateAnswers(input.answers);
+  if (!isValidTimezone(input.timezone)) {
+    throw new HttpsError('invalid-argument', 'A valid device timezone is required.');
+  }
+
+  const userRef = db.doc(`users/${uid}`);
+  const deletionRef = db.doc(`deletingAccounts/${uid}`);
+  const metricsRef = userRef.collection('bodyMetrics').doc('current');
+  const profileRef = db.doc(`profiles/${uid}`);
+  const now = FieldValue.serverTimestamp();
+
+  await db.runTransaction(async (transaction) => {
+    const [userSnapshot, deletion] = await transaction.getAll(userRef, deletionRef);
+    if (deletion.exists) throw new HttpsError('failed-precondition', 'This account is being deleted.');
+    const existing = userSnapshot.data();
+    const onboarding = isRecord(existing?.onboarding) ? existing.onboarding : {};
+    if (onboarding.status === 'complete') return;
+
+    transaction.set(
+      userRef,
+      {
+        uid,
+        displayName: answers.displayName,
+        timezone: input.timezone,
+        weightUnit: answers.bodyWeightUnit,
+        heightDisplayUnitPreference: 'locale',
+        trainingPreferences: {
+          goal: answers.goal,
+          experienceLevel: answers.experienceLevel,
+          workoutStyle: answers.workoutStyle,
+          sessionsPerWeek: answers.sessionsPerWeek,
+          ...(answers.trainingDays ? { trainingDays: answers.trainingDays } : {}),
+          cardio: answers.cardio,
+          muscleGroupEmphasis: answers.muscleGroupEmphasis,
+          targetSessionMinutes: answers.targetSessionMinutes,
+          trainingLocation: answers.trainingLocation,
+          ...(answers.equipmentIds ? { equipmentIds: answers.equipmentIds } : {}),
+        },
+        ...(answers.referralSource ? { referralSource: answers.referralSource } : {}),
+        onboarding: {
+          ...onboarding,
+          schemaVersion: 1,
+          status: 'complete',
+          currentStep: 4,
+          updatedAt: now,
+          completedAt: now,
+          ...(onboarding.startedAt ? {} : { startedAt: now }),
+        },
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+    // The public name card other members see in search and on posts.
+    transaction.set(
+      profileRef,
+      {
+        uid,
+        displayName: answers.displayName,
+        nameLower: answers.displayName.toLowerCase(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+    transaction.set(
+      metricsRef,
+      {
+        gender: answers.gender,
+        ...(answers.genderSelfDescription ? { genderSelfDescription: answers.genderSelfDescription } : {}),
+        birthDate: answers.birthDate,
+        heightCm: answers.heightCm,
+        heightDisplayUnit: answers.heightDisplayUnit,
+        bodyWeightValue: answers.bodyWeightValue,
+        bodyWeightUnit: answers.bodyWeightUnit,
+        updatedAt: now,
+        source: 'manual',
+      },
+      { merge: true },
+    );
+  });
+
+  return { status: 'complete' };
+});
+
+/** Everything the account put into Discover: its posts, follows, profile and presence. */
+async function deleteSocialData(uid: string) {
+  const posts = await db.collection('posts').where('ownerUid', '==', uid).get();
+  for (const post of posts.docs) await db.recursiveDelete(post.ref);
+  const [following, followers] = await Promise.all([
+    db.collection('follows').where('followerUid', '==', uid).get(),
+    db.collection('follows').where('followeeUid', '==', uid).get(),
+  ]);
+  // Kudos and comments left on other people's posts go too, and their counts drop.
+  const [kudos, comments] = await Promise.all([
+    db.collectionGroup('kudos').where('uid', '==', uid).get(),
+    db.collectionGroup('comments').where('authorUid', '==', uid).get(),
+  ]);
+  const writer = db.bulkWriter();
+  for (const gift of kudos.docs) {
+    void writer.delete(gift.ref);
+    const post = gift.ref.parent.parent;
+    if (post) void writer.update(post, { kudosCount: FieldValue.increment(-1) });
+  }
+  for (const comment of comments.docs) {
+    void writer.delete(comment.ref);
+    const post = comment.ref.parent.parent;
+    if (post) void writer.update(post, { commentCount: FieldValue.increment(-1) });
+  }
+  for (const follow of [...following.docs, ...followers.docs]) void writer.delete(follow.ref);
+  void writer.delete(db.doc(`profiles/${uid}`));
+  void writer.delete(db.doc(`presence/${uid}`));
+  await writer.close();
+}
+
+export const deleteAccount = callable('deleteAccount', async (request) => {
+  const uid = requireUid(request);
+  const input = requireRecord(request.data);
+  if (input.confirmation !== true) {
+    throw new HttpsError('invalid-argument', 'Confirm account deletion to continue.');
+  }
+  const authTime = Number(request.auth?.token.auth_time ?? 0);
+  if (authTime === 0 || Date.now() / 1000 - authTime > MIN_RECENT_AUTH_SECONDS) {
+    throw new HttpsError('failed-precondition', 'Sign in again before deleting your account.');
+  }
+
+  const deletionRef = db.doc(`deletingAccounts/${uid}`);
+  await deletionRef.set({ requestedAt: FieldValue.serverTimestamp() });
+  await db.recursiveDelete(db.doc(`users/${uid}`));
+  await db.doc(`revenuecatCustomers/${uid}`).delete();
+  await deleteSocialData(uid);
+
+  // Billing event retention is governed by the store and Upward's published retention policy.
+  // Keep the deletion marker past the lifetime of already-issued ID tokens.
+  try {
+    await auth.deleteUser(uid);
+  } catch (error) {
+    if (!isRecord(error) || error.code !== 'auth/user-not-found') throw error;
+  }
+  await deletionRef.update({ expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000) });
+  return { status: 'deleted' };
+}, 300);

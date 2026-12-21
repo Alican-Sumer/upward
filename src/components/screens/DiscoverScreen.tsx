@@ -1,6 +1,7 @@
+import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
@@ -8,13 +9,8 @@ import { BrandFill } from '../common/BrandFill';
 import { FlameIcon } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
-import {
-  type ActiveFriend,
-  FEED,
-  type MilestonePost,
-  TRAINING_NOW,
-  type WorkoutPost,
-} from '../../discoverData';
+import { type FeedItem, useFeed, useFollows, useKudos, usePresence } from '../../backend/useSocial';
+import type { ActiveFriend, MilestonePost, WorkoutPost } from '../../discoverData';
 import type { MuscleGroup } from '../../exerciseLibrary';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
@@ -70,7 +66,34 @@ function formatDuration(minutes: number) {
   return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-/** A social feed of friends' workouts, PRs, and milestones. Mock data for now. */
+function toCard(post: FeedItem): WorkoutPost | MilestonePost {
+  const shared = {
+    id: post.id,
+    name: post.ownerName,
+    minutesAgo: post.minutesAgo,
+    kudos: post.kudosCount,
+    comments: post.commentCount,
+    following: true,
+  };
+  if (post.kind === 'milestone') {
+    return { ...shared, kind: 'milestone', headline: post.headline ?? '', detail: post.detail ?? '' };
+  }
+  return {
+    ...shared,
+    kind: 'workout',
+    place: post.place ?? '',
+    title: post.title,
+    caption: post.caption,
+    durationMin: post.durationMin,
+    volumeKg: post.volumeKg,
+    sets: post.sets,
+    split: post.split,
+    exercises: post.exercises,
+    streak: post.streak,
+  };
+}
+
+/** A social feed of the workouts, PRs and milestones of people the user follows. */
 export function DiscoverScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -79,9 +102,22 @@ export function DiscoverScreen() {
   const [feed, setFeed] = useState<Feed>('following');
   // Bumped on refresh, so each card replays its entrance.
   const [refreshKey, setRefreshKey] = useState(0);
-  const { refreshControl, contentStyle } = useBrandRefresh(() => setRefreshKey((key) => key + 1));
+  const follows = useFollows();
+  const { posts: items, loading, error, refresh } = useFeed(feed, follows.following, follows.loaded);
+  const training: ActiveFriend[] = usePresence(follows.following).map((person) => ({
+    id: person.uid,
+    name: person.name,
+    doing: person.doing,
+  }));
+  const kudos = useKudos(items.map((item) => item.id));
+  const { refreshControl, contentStyle } = useBrandRefresh(() => {
+    setRefreshKey((key) => key + 1);
+    refresh();
+  });
 
-  const posts = FEED.filter((post) => feed === 'everyone' || post.following);
+  const posts = items.map(toCard);
+  const requests = follows.requests.length;
+  const message = error ?? follows.error;
 
   return (
     <View style={styles.screen}>
@@ -101,24 +137,49 @@ export function DiscoverScreen() {
               <Text accessibilityRole="header" style={styles.screenTitle} maxFontSizeMultiplier={1}>
                 Discover
               </Text>
-              <View style={styles.liveCount}>
-                <LiveDot />
-                <Text style={styles.liveCountText} maxFontSizeMultiplier={1}>
-                  {TRAINING_NOW.length} training now
-                </Text>
+              <View style={styles.topActions}>
+                {training.length > 0 && (
+                  <View style={styles.liveCount}>
+                    <LiveDot />
+                    <Text style={styles.liveCountText} maxFontSizeMultiplier={1}>
+                      {training.length} training now
+                    </Text>
+                  </View>
+                )}
+                <HapticPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    requests > 0
+                      ? `Friends, ${requests} follow ${requests === 1 ? 'request' : 'requests'}`
+                      : 'Find friends'
+                  }
+                  onPress={() => router.push('/friends')}
+                  style={({ pressed }) => [styles.friendsButton, pressed && styles.actionPressed]}
+                >
+                  <PeopleIcon />
+                  {requests > 0 && (
+                    <View style={styles.requestBadge}>
+                      <Text style={styles.requestBadgeText} maxFontSizeMultiplier={1}>
+                        {requests > 9 ? '9+' : requests}
+                      </Text>
+                    </View>
+                  )}
+                </HapticPressable>
               </View>
             </View>
 
+            {training.length > 0 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               style={styles.friends}
               contentContainerStyle={styles.friendsContent}
             >
-              {TRAINING_NOW.map((friend) => (
+              {training.map((friend) => (
                 <FriendBubble key={friend.id} friend={friend} />
               ))}
             </ScrollView>
+            )}
 
             <View style={styles.segment} accessibilityRole="tablist">
               {(['following', 'everyone'] as const).map((option) => {
@@ -145,23 +206,94 @@ export function DiscoverScreen() {
         </View>
 
         <View style={styles.feed}>
-          {posts.map((post, index) => (
-            <Appear key={`${post.id}-${feed}-${refreshKey}`} index={index}>
-              {post.kind === 'workout' ? (
-                <WorkoutCard post={post} />
-              ) : (
-                <MilestoneCard post={post} />
-              )}
-            </Appear>
-          ))}
-          <Text style={styles.endText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            You’re all caught up
-          </Text>
+          {message && (
+            <Text accessibilityRole="alert" style={styles.errorText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {message}
+            </Text>
+          )}
+          {loading && !message && <ActivityIndicator color={colors.primary} style={styles.loading} />}
+          {!loading && posts.length === 0 && !message && (
+            <EmptyFeed scope={feed} followsAnyone={follows.following.length > 0} />
+          )}
+          {posts.map((post, index) => {
+            const actions = {
+              given: kudos.given.has(post.id),
+              onKudos: () => kudos.toggle(post.id),
+              onComments: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
+            };
+            return (
+              <Appear key={`${post.id}-${feed}-${refreshKey}`} index={index}>
+                {post.kind === 'workout' ? (
+                  <WorkoutCard post={post} {...actions} />
+                ) : (
+                  <MilestoneCard post={post} {...actions} />
+                )}
+              </Appear>
+            );
+          })}
+          {posts.length > 0 && (
+            <Text style={styles.endText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              You’re all caught up
+            </Text>
+          )}
         </View>
       </ScrollView>
     </View>
   );
 }
+
+function PeopleIcon() {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 20 20" fill="none">
+      <Path
+        d="M7.5 9.2C9.2 9.2 10.5 7.9 10.5 6.2C10.5 4.5 9.2 3.2 7.5 3.2C5.8 3.2 4.5 4.5 4.5 6.2C4.5 7.9 5.8 9.2 7.5 9.2Z M1.8 16.6C2.4 13.9 4.7 12 7.5 12C10.3 12 12.6 13.9 13.2 16.6 M13.2 9C14.6 9 15.7 7.9 15.7 6.5C15.7 5.1 14.6 4 13.2 4 M15 12.3C16.6 12.9 17.8 14.4 18.2 16.2"
+        stroke="#FFFFFF"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+/** What to show when there are no posts yet. */
+function EmptyFeed({ scope, followsAnyone }: { scope: Feed; followsAnyone: boolean }) {
+  const styles = useStyles();
+  const title =
+    scope === 'everyone'
+      ? 'Nothing shared yet'
+      : followsAnyone
+        ? 'Quiet in here'
+        : 'Train with friends';
+  const body =
+    scope === 'everyone'
+      ? 'When members share workouts with everyone, they show up here.'
+      : followsAnyone
+        ? 'Workouts from you and the people you follow show up here. Finish one to post it.'
+        : 'Follow people to see their workouts, PRs and streaks. Yours show up here too.';
+  return (
+    <View style={[styles.card, styles.empty]}>
+      <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {title}
+      </Text>
+      <Text style={styles.emptyBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        {body}
+      </Text>
+      <HapticPressable
+        accessibilityRole="button"
+        onPress={() => router.push('/friends')}
+        style={({ pressed }) => [styles.emptyButton, pressed && styles.actionPressed]}
+      >
+        <BrandFill style={StyleSheet.absoluteFill} />
+        <Text style={styles.emptyButtonText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          Find friends
+        </Text>
+      </HapticPressable>
+    </View>
+  );
+}
+
+type ActionProps = { given: boolean; onKudos: () => void; onComments: () => void };
 
 /** Cards rise in one after another the first time they show. */
 function Appear({ index, children }: { index: number; children: React.ReactNode }) {
@@ -289,12 +421,15 @@ function PostHeader({ name, detail, onBrand }: { name: string; detail: string; o
   );
 }
 
-function WorkoutCard({ post }: { post: WorkoutPost }) {
+function WorkoutCard({ post, ...actions }: { post: WorkoutPost } & ActionProps) {
   const styles = useStyles();
   const prs = post.exercises.filter((exercise) => exercise.pr).length;
   return (
     <View style={styles.card}>
-      <PostHeader name={post.name} detail={`${timeAgo(post.minutesAgo)} · ${post.place}`} />
+      <PostHeader
+        name={post.name}
+        detail={post.place ? `${timeAgo(post.minutesAgo)} · ${post.place}` : timeAgo(post.minutesAgo)}
+      />
 
       <View style={styles.titleRow}>
         <Text style={styles.postTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
@@ -345,12 +480,12 @@ function WorkoutCard({ post }: { post: WorkoutPost }) {
         ))}
       </View>
 
-      <Actions kudos={post.kudos} comments={post.comments} name={post.name} />
+      <Actions kudos={post.kudos} comments={post.comments} name={post.name} {...actions} />
     </View>
   );
 }
 
-function MilestoneCard({ post }: { post: MilestonePost }) {
+function MilestoneCard({ post, ...actions }: { post: MilestonePost } & ActionProps) {
   const styles = useStyles();
   return (
     <View style={[styles.card, styles.milestone]}>
@@ -363,7 +498,7 @@ function MilestoneCard({ post }: { post: MilestonePost }) {
       <Text style={styles.milestoneDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
         {post.detail}
       </Text>
-      <Actions kudos={post.kudos} comments={post.comments} name={post.name} onBrand />
+      <Actions kudos={post.kudos} comments={post.comments} name={post.name} onBrand {...actions} />
     </View>
   );
 }
@@ -464,22 +599,24 @@ function Actions({
   comments,
   name,
   onBrand,
+  given,
+  onKudos,
+  onComments,
 }: {
   kudos: number;
   comments: number;
   name: string;
   onBrand?: boolean;
-}) {
+} & ActionProps) {
   const styles = useStyles();
   const { colors } = useTheme();
   const reduced = useReducedMotion();
-  const [given, setGiven] = useState(false);
   const [pop] = useState(() => new Animated.Value(1));
   const [float] = useState(() => new Animated.Value(0));
 
   const toggle = () => {
     const next = !given;
-    setGiven(next);
+    onKudos();
     if (!next || reduced) return;
     pop.setValue(0.6);
     Animated.spring(pop, { toValue: 1, speed: 18, bounciness: 18, useNativeDriver: true }).start();
@@ -494,7 +631,8 @@ function Actions({
 
   const idle = onBrand ? colors.onPrimary : colors.icon;
   const lit = onBrand ? colors.onPrimary : colors.brandDeep;
-  const count = kudos + (given ? 1 : 0);
+  // The post's count already includes the user's kudos once the write lands locally.
+  const count = kudos;
 
   return (
     <View style={[styles.actions, onBrand && styles.actionsOnBrand]}>
@@ -548,16 +686,18 @@ function Actions({
         </Animated.Text>
       </HapticPressable>
 
-      <View
-        style={styles.action}
-        accessible
-        accessibilityLabel={`${comments} ${comments === 1 ? 'comment' : 'comments'}`}
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel={`${comments} ${comments === 1 ? 'comment' : 'comments'}. Open comments`}
+        hitSlop={8}
+        onPress={onComments}
+        style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
       >
         <ChatIcon color={idle} />
         <Text style={[styles.actionText, onBrand && styles.onBrand]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {comments}
         </Text>
-      </View>
+      </HapticPressable>
     </View>
   );
 }
@@ -590,6 +730,30 @@ function createStyles(colors: ThemeColors) {
       letterSpacing: -0.3,
       color: colors.onPrimary,
     },
+    topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    friendsButton: {
+      width: 34,
+      height: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.3)',
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    requestBadge: {
+      position: 'absolute',
+      top: -4,
+      right: -4,
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 9,
+      backgroundColor: colors.onPrimary,
+    },
+    requestBadgeText: { fontFamily: fonts.semiBold, fontSize: 10.5, color: colors.brandDeep },
     liveCount: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -826,6 +990,40 @@ function createStyles(colors: ThemeColors) {
       lineHeight: 21,
       color: 'rgba(255, 255, 255, 0.9)',
     },
+
+    loading: { marginTop: 40 },
+    errorText: {
+      marginTop: 12,
+      textAlign: 'center',
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      color: colors.danger,
+    },
+    empty: { alignItems: 'center', paddingVertical: 28, paddingHorizontal: 24 },
+    emptyTitle: {
+      fontFamily: fonts.display,
+      fontSize: 24,
+      letterSpacing: -0.6,
+      paddingRight: 4,
+      color: colors.text,
+    },
+    emptyBody: {
+      marginTop: 6,
+      textAlign: 'center',
+      fontFamily: fonts.medium,
+      fontSize: 14.5,
+      lineHeight: 20,
+      color: colors.icon,
+    },
+    emptyButton: {
+      marginTop: 18,
+      height: 44,
+      paddingHorizontal: 22,
+      justifyContent: 'center',
+      overflow: 'hidden',
+      borderRadius: 22,
+    },
+    emptyButtonText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.onPrimary },
 
     endText: {
       marginTop: 8,

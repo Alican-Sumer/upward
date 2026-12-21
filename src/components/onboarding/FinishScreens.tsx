@@ -1,17 +1,32 @@
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
+import type { PurchasesPackage } from 'react-native-purchases';
+
+import { LegalLinks } from '../account/LegalLinks';
 import { CheckIcon } from '../common/icons';
+import { PAYWALL_SKIP_ALLOWED, useAuth } from '../providers/AuthProvider';
+import { getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
 import { type Answers, LOCATIONS, type Program, WEEKDAYS } from '../../onboarding/answers';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
-import { BackButton, MAX_FONT_SCALE, PrimaryButton, TextButton } from './parts';
+import { BackButton, GlassInput, MAX_FONT_SCALE, PrimaryButton, TextButton } from './parts';
 
 /** Content that rises in, one block after another. */
 function Rise({ index, children }: { index: number; children: React.ReactNode }) {
@@ -44,10 +59,9 @@ function Rise({ index, children }: { index: number; children: React.ReactNode })
 const U_ICON = require('../../../assets/brand/upward-u-white.png');
 
 const GOAL_LINE: Record<NonNullable<Answers['goal']>, string> = {
-  strength: 'Built to move more weight, week after week.',
-  muscle: 'Built to add size with smart, steady volume.',
-  lean: 'Built to keep your muscle and sharpen your shape.',
-  weightLoss: 'Built to burn fat with efficient, high-tempo sessions.',
+  buildStrength: 'Built to move more weight, week after week.',
+  buildMuscle: 'Built to add size with smart, steady volume.',
+  loseFat: 'Built to burn fat while you keep your muscle.',
 };
 
 /**
@@ -98,7 +112,7 @@ export function ProgramScreen({
             {program.name}
           </Text>
           <Text style={program_styles.tagline} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {GOAL_LINE[answers.goal ?? 'muscle']}
+            {GOAL_LINE[answers.goal ?? 'buildMuscle']}
           </Text>
         </Rise>
 
@@ -453,51 +467,77 @@ function AuthButton({
   icon,
   onPress,
   glass,
+  busy,
+  disabled,
 }: {
   label: string;
   icon: React.ReactNode;
   onPress: () => void;
   glass?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <HapticPressable
       accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
       onPress={onPress}
       style={({ pressed }) => [
         auth_styles.button,
         glass && auth_styles.buttonGlass,
+        disabled && auth_styles.buttonDisabled,
         pressed && auth_styles.buttonPressed,
       ]}
     >
-      <View style={auth_styles.buttonIcon}>{icon}</View>
-      <Text
-        style={[auth_styles.buttonText, glass && auth_styles.buttonTextGlass]}
-        maxFontSizeMultiplier={MAX_FONT_SCALE}
-      >
-        {label}
-      </Text>
+      {busy ? (
+        <ActivityIndicator color={glass ? '#FFFFFF' : '#0045F5'} />
+      ) : (
+        <>
+          <View style={auth_styles.buttonIcon}>{icon}</View>
+          <Text
+            style={[auth_styles.buttonText, glass && auth_styles.buttonTextGlass]}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
+          >
+            {label}
+          </Text>
+        </>
+      )}
     </HapticPressable>
   );
 }
 
-/**
- * Join Upward after the program, or Log in for returning users. Sign-in itself isn't wired
- * up yet (the Firebase work lands it), so each option just carries on.
- */
+export type AuthMethod = 'apple' | 'google' | 'email';
+
+/** Join Upward after the program, or Log in for returning users. */
 export function AccountScreen({
   mode,
   onBack,
-  onAuthenticated,
   onSwitch,
+  onApple,
+  onGoogle,
+  onEmail,
+  busy,
+  error,
+  appleAvailable,
+  googleAvailable,
 }: {
   mode: 'join' | 'login';
   onBack: () => void;
-  onAuthenticated: (method: 'apple' | 'google' | 'email') => void;
   onSwitch: () => void;
+  onApple: () => void;
+  onGoogle: () => void;
+  onEmail: () => void;
+  /** Which sign-in is in progress, or 'saving' while the answers are sent. */
+  busy: AuthMethod | 'saving' | null;
+  error: string | null;
+  appleAvailable: boolean;
+  googleAvailable: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const join = mode === 'join';
   const verb = join ? 'Sign up' : 'Log in';
+  const working = busy !== null;
   return (
     <View style={[auth_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
       <View style={auth_styles.topBar}>
@@ -517,29 +557,43 @@ export function AccountScreen({
             {join ? 'Join Upward' : 'Welcome back'}
           </Text>
           <Text style={auth_styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {join
-              ? 'Your custom workout program is ready.'
-              : 'Log in to pick up right where you left off.'}
+            {busy === 'saving'
+              ? 'Saving your program…'
+              : join
+                ? 'Your custom workout program is ready.'
+                : 'Log in to pick up right where you left off.'}
           </Text>
         </Rise>
       </View>
 
       <Rise index={1}>
         <View style={auth_styles.buttons}>
+          {error ? (
+            <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {error}
+            </Text>
+          ) : null}
+          {appleAvailable && (
+            <AuthButton
+              label={`${verb} with Apple`}
+              icon={<AppleLogo color="#000000" />}
+              onPress={onApple}
+              busy={busy === 'apple' || (busy === 'saving' && join)}
+              disabled={working}
+            />
+          )}
           <AuthButton
-            label={`${verb} with Apple`}
-            icon={<AppleLogo color="#000000" />}
-            onPress={() => onAuthenticated('apple')}
-          />
-          <AuthButton
-            label={`${verb} with Google`}
+            label={googleAvailable ? `${verb} with Google` : 'Google sign-in isn’t set up yet'}
             icon={<GoogleLogo />}
-            onPress={() => onAuthenticated('google')}
+            onPress={onGoogle}
+            busy={busy === 'google'}
+            disabled={working || !googleAvailable}
           />
           <AuthButton
             label={join ? 'Continue with email' : 'Log in with email'}
             icon={<MailIcon />}
-            onPress={() => onAuthenticated('email')}
+            onPress={onEmail}
+            disabled={working}
             glass
           />
           <TextButton
@@ -549,6 +603,96 @@ export function AccountScreen({
         </View>
       </Rise>
     </View>
+  );
+}
+
+/** Email and password, for creating an account or logging in. */
+export function EmailScreen({
+  mode,
+  onBack,
+  onSubmit,
+  onResetPassword,
+  busy,
+  error,
+  notice,
+}: {
+  mode: 'join' | 'login';
+  onBack: () => void;
+  onSubmit: (email: string, password: string) => void;
+  onResetPassword: (email: string) => void;
+  busy: boolean;
+  error: string | null;
+  notice: string | null;
+}) {
+  const insets = useSafeAreaInsets();
+  const join = mode === 'join';
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const ready = email.trim().length > 3 && password.length >= (join ? 8 : 1);
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[auth_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}
+    >
+      <View style={auth_styles.topBar}>
+        <BackButton onPress={onBack} />
+      </View>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={auth_styles.emailBody}
+      >
+        <Text accessibilityRole="header" style={auth_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          {join ? 'Create your account' : 'Log in'}
+        </Text>
+        <Text style={auth_styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          {join ? 'Save your program and start training.' : 'Welcome back. Enter your email and password.'}
+        </Text>
+        <View style={auth_styles.fields}>
+          <GlassInput
+            label="Email"
+            value={email}
+            onChangeText={setEmail}
+            placeholder="you@example.com"
+            keyboardType="email-address"
+            textContentType="emailAddress"
+            autoComplete="email"
+            autoFocus
+          />
+          <GlassInput
+            label="Password"
+            value={password}
+            onChangeText={setPassword}
+            placeholder={join ? 'At least 8 characters' : 'Your password'}
+            secureTextEntry
+            textContentType={join ? 'newPassword' : 'password'}
+            autoComplete={join ? 'new-password' : 'current-password'}
+            onSubmitEditing={() => ready && !busy && onSubmit(email, password)}
+          />
+        </View>
+        {error ? (
+          <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {error}
+          </Text>
+        ) : null}
+        {notice ? (
+          <Text accessibilityLiveRegion="polite" style={auth_styles.notice} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {notice}
+          </Text>
+        ) : null}
+      </ScrollView>
+      <View style={auth_styles.buttons}>
+        <PrimaryButton
+          label={join ? 'Create account' : 'Log in'}
+          onPress={() => onSubmit(email, password)}
+          disabled={!ready}
+          busy={busy}
+        />
+        {!join && (
+          <TextButton label="Forgot your password?" onPress={() => onResetPassword(email)} />
+        )}
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -602,6 +746,27 @@ const auth_styles = StyleSheet.create({
     boxShadow: 'none',
   },
   buttonPressed: { transform: [{ scale: 0.98 }], opacity: 0.9 },
+  buttonDisabled: { opacity: 0.55 },
+  error: {
+    marginBottom: 4,
+    padding: 12,
+    borderRadius: 16,
+    overflow: 'hidden',
+    fontFamily: fonts.semiBold,
+    fontSize: 14.5,
+    lineHeight: 20,
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(255, 59, 92, 0.32)',
+  },
+  notice: {
+    marginTop: 14,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    lineHeight: 21,
+    color: '#FFFFFF',
+  },
+  emailBody: { paddingTop: 18, paddingBottom: 20 },
+  fields: { marginTop: 26, gap: 14 },
   buttonIcon: { width: 22, alignItems: 'center' },
   buttonText: { fontFamily: fonts.semiBold, fontSize: 17, color: '#15181D' },
   buttonTextGlass: { color: '#FFFFFF' },
@@ -618,19 +783,146 @@ const FEATURES = [
   'PRs, streaks and your complete history',
 ];
 
-export function PaywallScreen({
-  onBack,
-  onFinish,
-}: {
-  onBack: () => void;
-  onFinish: (plan: Plan, trial: boolean) => void;
-}) {
+// Shown until the store's real prices load, and in builds without subscriptions set up.
+const FALLBACK_PRICES: Record<Plan, string> = { yearly: '$29.99', monthly: '$4.99' };
+
+const PURCHASE_PENDING =
+  'Your purchase went through. Access can take a moment to arrive; tap Check access to refresh.';
+
+function cancelled(error: unknown) {
+  return typeof error === 'object' && error !== null && 'userCancelled' in error && error.userCancelled === true;
+}
+
+function trialText(item: PurchasesPackage | undefined) {
+  const intro = item?.product.introPrice;
+  if (!intro || intro.price !== 0) return null;
+  const unit = intro.periodUnit.toLowerCase();
+  const count = intro.periodNumberOfUnits;
+  return `${count}-${unit}${count === 1 ? '' : 's'} free trial`;
+}
+
+/**
+ * Get Full Access: the yearly and monthly plans from RevenueCat, purchase, restore, and a
+ * testing skip in development builds.
+ */
+export function PaywallScreen() {
   const insets = useSafeAreaInsets();
+  const { user, refreshEntitlements, skipPaywall } = useAuth();
   const [plan, setPlan] = useState<Plan>('yearly');
+  const [packages, setPackages] = useState<Partial<Record<Plan, PurchasesPackage>>>({});
+  const web = Platform.OS === 'web';
+  const [loading, setLoading] = useState(!web && !!user);
+  const [busy, setBusy] = useState<'buy' | 'restore' | 'refresh' | null>(null);
+  const [error, setError] = useState<string | null>(web ? 'Subscribe in the iOS or Android app.' : null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!user || web) return;
+    let active = true;
+    getOfferingForAccount(user.uid)
+      .then((offerings) => {
+        if (!active) return;
+        const current = offerings.current;
+        if (!current) {
+          setError('Subscription plans aren’t set up in RevenueCat yet.');
+          return;
+        }
+        setPackages({
+          yearly: current.annual ?? undefined,
+          monthly: current.monthly ?? undefined,
+        });
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : 'Plans couldn’t be loaded.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, web]);
+
+  const selected = packages[plan];
+  const price = (which: Plan) => packages[which]?.product.priceString ?? FALLBACK_PRICES[which];
+  const trial = trialText(selected);
+
+  const buy = async () => {
+    if (!user || busy) return;
+    if (!selected) {
+      setError(error ?? 'This plan isn’t available yet.');
+      return;
+    }
+    setBusy('buy');
+    setError(null);
+    try {
+      const { customerInfo } = await purchaseForAccount(user.uid, selected);
+      if (!customerInfo.entitlements.active.premium) {
+        throw new Error('The purchase didn’t unlock Upward. Check the "premium" entitlement in RevenueCat.');
+      }
+      const synced = await refreshEntitlements();
+      setPending(!synced);
+      if (!synced) setError(PURCHASE_PENDING);
+    } catch (purchaseError) {
+      if (!cancelled(purchaseError)) {
+        setError(purchaseError instanceof Error ? purchaseError.message : 'The purchase didn’t go through.');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restore = async () => {
+    if (!user || busy) return;
+    setBusy('restore');
+    setError(null);
+    try {
+      const customerInfo = await restoreForAccount(user.uid);
+      if (!customerInfo.entitlements.active.premium) {
+        throw new Error('No Upward subscription was found for this store account.');
+      }
+      const synced = await refreshEntitlements();
+      setPending(!synced);
+      if (!synced) setError(PURCHASE_PENDING);
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : 'Purchases couldn’t be restored.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const checkAccess = async () => {
+    if (busy) return;
+    setBusy('refresh');
+    setError(null);
+    try {
+      const synced = await refreshEntitlements(pending);
+      if (synced) setPending(false);
+      else setError(pending ? PURCHASE_PENDING : 'No active subscription yet.');
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : 'Access couldn’t be checked.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <View style={[pay_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 12 }]}>
-      <View style={auth_styles.topBar}>
-        <BackButton onPress={onBack} />
+      <View style={[auth_styles.topBar, pay_styles.topBar]}>
+        {PAYWALL_SKIP_ALLOWED ? (
+          <HapticPressable
+            accessibilityRole="button"
+            accessibilityHint="Testing builds only. Opens the app without a subscription."
+            onPress={skipPaywall}
+            style={({ pressed }) => [pay_styles.skip, pressed && pay_styles.skipPressed]}
+          >
+            <Text style={pay_styles.skipText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              Skip (testing)
+            </Text>
+          </HapticPressable>
+        ) : null}
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={pay_styles.scroll}>
         <Rise index={0}>
@@ -656,31 +948,50 @@ export function PaywallScreen({
           <View style={pay_styles.plans} accessibilityRole="radiogroup">
             <PlanCard
               title="Yearly"
-              price="$29.99"
+              price={price('yearly')}
               per="/yr"
-              note="Just $2.50 a month"
+              note={trialText(packages.yearly) ?? 'Best value'}
               badge="SAVE 50%"
               selected={plan === 'yearly'}
               onPress={() => setPlan('yearly')}
             />
             <PlanCard
               title="Monthly"
-              price="$4.99"
+              price={price('monthly')}
               per="/mo"
-              note="Billed monthly"
+              note={trialText(packages.monthly) ?? 'Billed monthly'}
               selected={plan === 'monthly'}
               onPress={() => setPlan('monthly')}
             />
           </View>
+          {loading ? <ActivityIndicator color="#FFFFFF" style={pay_styles.loading} /> : null}
+          {error ? (
+            <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {error}
+            </Text>
+          ) : null}
         </Rise>
       </ScrollView>
 
       <View style={pay_styles.footer}>
-        <PrimaryButton label="Start Free Trial" onPress={() => onFinish(plan, true)} />
-        <TextButton label="Join Plan" onPress={() => onFinish(plan, false)} />
+        <PrimaryButton
+          label={trial ? 'Start Free Trial' : 'Join Plan'}
+          onPress={buy}
+          busy={busy === 'buy'}
+          disabled={loading || (busy !== null && busy !== 'buy')}
+        />
+        <View style={pay_styles.links}>
+          <TextButton label="Restore purchases" onPress={restore} />
+          <TextButton label={pending ? 'Check access' : 'Already subscribed?'} onPress={checkAccess} />
+        </View>
         <Text style={pay_styles.legal} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          Free trial, then {plan === 'yearly' ? '$29.99 a year' : '$4.99 a month'}. Cancel anytime.
+          {trial ? `${trial}, then ` : ''}
+          {plan === 'yearly' ? `${price('yearly')} a year` : `${price('monthly')} a month`}. Renews
+          automatically. Cancel anytime in your store settings.
         </Text>
+        <View style={pay_styles.legalLinks}>
+          <LegalLinks color="rgba(255, 255, 255, 0.85)" />
+        </View>
       </View>
     </View>
   );
@@ -813,6 +1124,21 @@ const pay_styles = StyleSheet.create({
   planPer: { fontFamily: fonts.semiBold, fontSize: 14, color: 'rgba(255, 255, 255, 0.75)' },
   planPerOn: { color: '#7C838E' },
   footer: { paddingTop: 10, gap: 2 },
+  topBar: { alignItems: 'flex-end' },
+  skip: {
+    height: 34,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.4)',
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  skipPressed: { opacity: 0.7 },
+  skipText: { fontFamily: fonts.semiBold, fontSize: 14, color: '#FFFFFF' },
+  loading: { marginTop: 14 },
+  links: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  legalLinks: { alignItems: 'center' },
   legal: {
     marginTop: 2,
     textAlign: 'center',

@@ -205,7 +205,7 @@ export function StartWorkoutMenu({
       <View style={styles.column}>
         <Option
           title="Choose a Routine"
-          description="Use one of your saved plans, or browse routines published by the community and popular go-to programs."
+          description="Use one of your saved plans or browse the starter routines."
           onPress={() => goTo('sources')}
           shine
         />

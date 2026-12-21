@@ -40,6 +40,7 @@ export function tabBarBottomOffset(bottomInset: number) {
 function useReducedTransparency() {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
+    if (Platform.OS !== 'ios') return;
     AccessibilityInfo.isReduceTransparencyEnabled().then(setReduced);
     const subscription = AccessibilityInfo.addEventListener(
       'reduceTransparencyChanged',

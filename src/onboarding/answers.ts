@@ -1,28 +1,40 @@
 // What the start flow asks, kept on the device until accounts exist. When the backend lands
 // these map onto its onboarding contract (goal, experience, sessions per week and so on).
 
+import {
+  type GenderChoice,
+  MUSCLE_GROUPS,
+  type OnboardingAnswers,
+  WEEKDAYS,
+  type Weekday,
+} from '../../shared/contracts';
 import type { EquipmentId } from '../equipment';
 import type { MuscleGroup } from '../exerciseLibrary';
-import { loadPreference, savePreference } from '../workoutHistory';
+import { savePreference } from '../workoutHistory';
 
-export type Goal = 'strength' | 'muscle' | 'lean' | 'weightLoss';
-export type Experience = 'beginner' | 'intermediate' | 'advanced';
-export type Gender = 'male' | 'female' | 'other';
+// The answers use the backend's own values, so sending them is mostly a copy.
+export type Goal = OnboardingAnswers['goal'];
+export type Experience = OnboardingAnswers['experienceLevel'];
+export type WorkoutStyle = OnboardingAnswers['workoutStyle'];
+export type Gender = GenderChoice;
 export type WeightUnit = 'lb' | 'kg';
 export type HeightUnit = 'cm' | 'ftin';
-export type Location = 'largeGym' | 'smallGym' | 'garageGym' | 'home' | 'none';
-export type Cardio = 'none' | 'start' | 'end';
-export type Minutes = 30 | 60 | 75;
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
-export type Weekday = (typeof WEEKDAYS)[number];
-export const MIN_DAYS = 2;
-export const MAX_DAYS = 6;
+export type Location = OnboardingAnswers['trainingLocation'];
+export type Cardio = OnboardingAnswers['cardio'];
+export type Minutes = 30 | 45 | 60 | 75 | 90 | 120;
+export { WEEKDAYS, type Weekday };
+export const MIN_DAYS = 1;
+export const MAX_DAYS = 7;
 
 export type Answers = {
   goal?: Goal;
   experience?: Experience;
+  workoutStyle?: WorkoutStyle;
   healthConnected: boolean;
+  displayName: string;
   gender?: Gender;
+  /** Only for "Self-describe". */
+  genderSelfDescription: string;
   /** yyyy-mm-dd */
   birthday?: string;
   /** Always stored in kilograms; `weightUnit` is only how it's shown. */
@@ -47,6 +59,8 @@ export type Answers = {
 
 export const DEFAULT_ANSWERS: Answers = {
   healthConnected: false,
+  displayName: '',
+  genderSelfDescription: '',
   weightKg: 75,
   weightUnit: 'lb',
   heightCm: 175,
@@ -59,10 +73,22 @@ export const DEFAULT_ANSWERS: Answers = {
 };
 
 export const GOALS: { id: Goal; title: string; detail: string }[] = [
-  { id: 'strength', title: 'Lift heavier', detail: 'Build raw strength on the big lifts' },
-  { id: 'muscle', title: 'Build muscle', detail: 'Add size with focused volume' },
-  { id: 'lean', title: 'Get lean and defined', detail: 'Keep your muscle and sharpen up' },
-  { id: 'weightLoss', title: 'Lose weight', detail: 'Burn fat with efficient sessions' },
+  { id: 'buildMuscle', title: 'Build muscle', detail: 'Add size with focused volume' },
+  { id: 'loseFat', title: 'Lose fat', detail: 'Get lean while keeping your muscle' },
+  { id: 'buildStrength', title: 'Build strength', detail: 'Lift heavier on the big lifts' },
+];
+
+export const WORKOUT_STYLES: { id: WorkoutStyle; title: string; detail: string }[] = [
+  {
+    id: 'guided',
+    title: 'Guided',
+    detail: 'Upward plans every session and tells you what to lift next',
+  },
+  {
+    id: 'buildYourOwn',
+    title: 'Build my own',
+    detail: 'Make your own routines; we’ll suggest exercises and track progress',
+  },
 ];
 
 export const EXPERIENCE: { id: Experience; title: string; detail: string }[] = [
@@ -72,26 +98,31 @@ export const EXPERIENCE: { id: Experience; title: string; detail: string }[] = [
 ];
 
 export const GENDERS: { id: Gender; title: string }[] = [
-  { id: 'male', title: 'Male' },
-  { id: 'female', title: 'Female' },
-  { id: 'other', title: 'Other / prefer not to say' },
+  { id: 'woman', title: 'Woman' },
+  { id: 'man', title: 'Man' },
+  { id: 'nonBinary', title: 'Non-binary' },
+  { id: 'selfDescribed', title: 'Self-describe' },
+  { id: 'preferNotToSay', title: 'Prefer not to say' },
 ];
 
 export const LOCATIONS: { id: Location; title: string; detail: string }[] = [
   {
-    id: 'largeGym',
-    title: 'Large gym',
-    detail: 'Full commercial gym: racks, barbells, cables, machines and free weights',
+    id: 'commercialGym',
+    title: 'Commercial gym',
+    detail: 'A full gym: racks, barbells, cables, machines and free weights',
   },
   { id: 'smallGym', title: 'Small gym', detail: 'A public gym with limited equipment' },
-  { id: 'garageGym', title: 'Garage gym', detail: 'A rack and barbell, dumbbells and a bench' },
-  { id: 'home', title: 'At home', detail: 'Limited equipment such as dumbbells and bands' },
-  { id: 'none', title: 'No equipment', detail: 'Just your bodyweight, anywhere' },
+  {
+    id: 'homeGym',
+    title: 'Home gym',
+    detail: 'Your own setup, from a few dumbbells to a garage rack',
+  },
+  { id: 'bodyweightOnly', title: 'Bodyweight only', detail: 'No equipment. Train anywhere' },
 ];
 
 /** What each place usually has, before the user fine-tunes it. */
 export const LOCATION_EQUIPMENT: Record<Location, EquipmentId[]> = {
-  largeGym: [
+  commercialGym: [
     'bodyweight',
     'barbell',
     'dumbbell',
@@ -106,9 +137,8 @@ export const LOCATION_EQUIPMENT: Record<Location, EquipmentId[]> = {
     'specialty',
   ],
   smallGym: ['bodyweight', 'barbell', 'dumbbell', 'ezBar', 'cable', 'machine', 'bands'],
-  garageGym: ['bodyweight', 'barbell', 'dumbbell', 'kettlebell', 'bands', 'ezBar'],
-  home: ['bodyweight', 'dumbbell', 'bands', 'kettlebell', 'stabilityBall', 'foamRoller'],
-  none: ['bodyweight'],
+  homeGym: ['bodyweight', 'barbell', 'dumbbell', 'kettlebell', 'bands', 'ezBar', 'foamRoller'],
+  bodyweightOnly: ['bodyweight'],
 };
 
 export const CARDIO: { id: Cardio; title: string; detail: string }[] = [
@@ -127,9 +157,12 @@ export const FOCUS: { id: MuscleGroup; title: string }[] = [
 ];
 
 export const DURATIONS: { id: Minutes; title: string; detail: string }[] = [
-  { id: 30, title: 'Short', detail: '30 minutes' },
-  { id: 60, title: 'Medium', detail: '1 hour' },
-  { id: 75, title: 'Long', detail: '1 hour 15 minutes' },
+  { id: 30, title: '30 minutes', detail: 'Quick and focused' },
+  { id: 45, title: '45 minutes', detail: 'A solid session' },
+  { id: 60, title: '1 hour', detail: 'Room for every lift' },
+  { id: 75, title: '1 hour 15 minutes', detail: 'Extra volume' },
+  { id: 90, title: '1 hour 30 minutes', detail: 'Long, thorough sessions' },
+  { id: 120, title: '2 hours', detail: 'The full grind' },
 ];
 
 export const REFERRALS = [
@@ -144,7 +177,7 @@ export const REFERRALS = [
 ];
 
 export function equipmentFor(answers: Answers): EquipmentId[] {
-  return answers.equipment ?? LOCATION_EQUIPMENT[answers.location ?? 'largeGym'];
+  return answers.equipment ?? LOCATION_EQUIPMENT[answers.location ?? 'commercialGym'];
 }
 
 // --- Unit helpers --------------------------------------------------------------------------
@@ -307,6 +340,7 @@ export function defaultTrainingDays(count: number): Weekday[] {
 
 /** Which sessions run on which days, for each number of days a week. */
 const SPLITS: Record<number, { name: string; days: [string, SessionKind][] }> = {
+  1: { name: 'Full Body', days: [['Wed', 'full']] },
   2: { name: 'Full Body', days: [['Mon', 'full'], ['Thu', 'full']] },
   3: {
     name: 'Push Pull Legs',
@@ -331,28 +365,35 @@ const SPLITS: Record<number, { name: string; days: [string, SessionKind][] }> = 
       ['Sat', 'legs'],
     ],
   },
+  7: {
+    name: 'Push Pull Legs ×2 + Full Body',
+    days: [
+      ['Mon', 'push'],
+      ['Tue', 'pull'],
+      ['Wed', 'legs'],
+      ['Thu', 'push'],
+      ['Fri', 'pull'],
+      ['Sat', 'legs'],
+      ['Sun', 'full'],
+    ],
+  },
 };
 
 const GOAL_PROGRAM: Record<Goal, { name: string; scheme: string; detail: string }> = {
-  strength: {
+  buildStrength: {
     name: 'Strength Builder',
     scheme: '4–6 reps',
     detail: 'Heavy compound lifts first, 2–3 minutes rest, and a little more weight each week.',
   },
-  muscle: {
+  buildMuscle: {
     name: 'Muscle Builder',
     scheme: '8–12 reps',
     detail: 'Moderate weights close to failure with 60–90 seconds rest for steady growth.',
   },
-  lean: {
+  loseFat: {
     name: 'Lean & Defined',
     scheme: '10–15 reps',
-    detail: 'Supersets keep the pace up so you hold your muscle and burn more.',
-  },
-  weightLoss: {
-    name: 'Fat Burner',
-    scheme: '12–15 reps',
-    detail: 'Circuit-style sessions with short rest to keep your heart rate up.',
+    detail: 'Supersets and short rest keep the pace up so you hold your muscle and burn more.',
   },
 };
 
@@ -375,15 +416,15 @@ export type Program = {
 };
 
 export function buildProgram(answers: Answers): Program {
-  const goal = GOAL_PROGRAM[answers.goal ?? 'muscle'];
-  const days = Math.min(6, Math.max(2, answers.daysPerWeek));
-  // Lean and weight-loss three-day plans work better as full-body sessions.
+  const goal = GOAL_PROGRAM[answers.goal ?? 'buildMuscle'];
+  const days = Math.min(MAX_DAYS, Math.max(MIN_DAYS, answers.daysPerWeek));
+  // Three-day fat-loss plans work better as full-body sessions.
   const split =
-    days === 3 && (answers.goal === 'lean' || answers.goal === 'weightLoss')
+    days === 3 && answers.goal === 'loseFat'
       ? { name: 'Full Body', days: [['Mon', 'full'], ['Wed', 'full'], ['Fri', 'full']] as [string, SessionKind][] }
       : SPLITS[days];
   const minutes = answers.minutes ?? 60;
-  const perSession = minutes <= 30 ? 4 : minutes <= 60 ? 5 : 6;
+  const perSession = minutes <= 45 ? 4 : minutes <= 60 ? 5 : minutes <= 90 ? 6 : 7;
   const kit = equipmentFor(answers);
   const focus = answers.focus;
   const chosenDays =
@@ -432,18 +473,39 @@ export function buildProgram(answers: Answers): Program {
 // --- Saving --------------------------------------------------------------------------------
 
 const ANSWERS_KEY = 'onboardingAnswers';
-const DONE_KEY = 'onboardingComplete';
 
-export async function hasOnboarded() {
-  return (await loadPreference(DONE_KEY)) === '1';
+/** The answers in the shape the backend's `completeOnboarding` takes. */
+export function toBackendAnswers(answers: Answers): OnboardingAnswers {
+  const lb = answers.weightUnit === 'lb';
+  return {
+    displayName: answers.displayName.trim(),
+    gender: answers.gender ?? 'preferNotToSay',
+    ...(answers.gender === 'selfDescribed'
+      ? { genderSelfDescription: answers.genderSelfDescription.trim() }
+      : {}),
+    birthDate: answers.birthday ?? '',
+    heightCm: Math.round(answers.heightCm * 10) / 10,
+    heightDisplayUnit: answers.heightUnit === 'cm' ? 'cm' : 'in',
+    bodyWeightValue: lb
+      ? Math.round(answers.weightKg * LB_PER_KG)
+      : Math.round(answers.weightKg * 2) / 2,
+    bodyWeightUnit: answers.weightUnit,
+    goal: answers.goal ?? 'buildMuscle',
+    experienceLevel: answers.experience ?? 'beginner',
+    workoutStyle: answers.workoutStyle ?? 'guided',
+    sessionsPerWeek: answers.daysPerWeek,
+    trainingDays: answers.trainingDays,
+    cardio: answers.cardio ?? 'none',
+    // No groups picked means a balanced program, which is every group.
+    muscleGroupEmphasis: answers.focus.length ? answers.focus : [...MUSCLE_GROUPS],
+    targetSessionMinutes: answers.minutes ?? 60,
+    trainingLocation: answers.location ?? 'commercialGym',
+    equipmentIds: equipmentFor(answers),
+    ...(answers.referral ? { referralSource: answers.referral } : {}),
+  };
 }
 
-export async function finishOnboarding(answers?: Answers) {
-  if (answers) await savePreference(ANSWERS_KEY, JSON.stringify(answers));
-  await savePreference(DONE_KEY, '1');
-}
-
-/** For Settings: show the start flow again on the next launch. */
-export async function resetOnboarding() {
-  await savePreference(DONE_KEY, '0');
+/** Keeps the answers on this device too, for building the suggested program offline. */
+export async function saveAnswersLocally(answers: Answers) {
+  await savePreference(ANSWERS_KEY, JSON.stringify(answers));
 }

@@ -6,9 +6,11 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { SPARK_PREVIEW } from '../backend/firebase';
+import { AuthProvider, useAuth } from '../components/providers/AuthProvider';
 import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
 import { loadThemePreference } from '../workoutHistory';
 import type { ThemePreference } from '../theme';
@@ -54,28 +56,70 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider initialPreference={preference}>
-        <AppNavigator />
+        <AuthProvider>
+          <AppNavigator />
+        </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
+// Screens on the plain background, which need dark status bar text in light mode.
+const LIGHT_SCREENS = /^\/(settings|friends|post\/)/;
+
 function AppNavigator() {
   const pathname = usePathname();
   const { colors, isDark } = useTheme();
-  const neutralScreen = pathname === '/settings';
+  const { user, profile, loading, profileLoading, initializationError, profileError } = useAuth();
+  const ready = !loading && !profileLoading && !initializationError && !profileError;
+  const onboarded = !SPARK_PREVIEW && ready && !!user && profile?.onboarding?.status === 'complete';
+  const [startedNavigator, setStartedNavigator] = useState(false);
+  const startupSettled = !loading && !profileLoading;
+  if (startupSettled && !startedNavigator) setStartedNavigator(true);
+
+  if (!startedNavigator && !startupSettled) {
+    return (
+      <View style={[styles.startup, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <StatusBar style={isDark || !neutralScreen ? 'light' : 'dark'} />
+      <StatusBar style={isDark || !LIGHT_SCREENS.test(pathname) ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="settings" />
-        {/* The start flow has its own back button; a swipe shouldn't skip out of it. */}
-        <Stack.Screen name="start" options={{ gestureEnabled: false, animation: 'fade' }} />
-        <Stack.Screen name="my-workouts/index" />
-        <Stack.Screen name="my-workouts/[id]" />
+        {/*
+          New users answer the questions first and create their account at the end, so the
+          start flow is open to anyone who hasn't finished onboarding. It's also open to the
+          signed-in when they replay it from Settings.
+        */}
+        <Stack.Protected guard={!SPARK_PREVIEW} redirectTo="index">
+          <Stack.Screen name="start" options={{ gestureEnabled: false, animation: 'fade' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={SPARK_PREVIEW && ready && !user} redirectTo="index">
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user} redirectTo="index">
+          <Stack.Screen name="account" />
+        </Stack.Protected>
+        <Stack.Protected guard={onboarded} redirectTo="index">
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="my-workouts/index" />
+          <Stack.Screen name="my-workouts/[id]" />
+          <Stack.Screen name="friends" />
+          <Stack.Screen name="post/[id]" />
+        </Stack.Protected>
+        {/*
+          Both stay open once onboarded; the paywall and the tabs move the user between
+          themselves when access changes. Guarding them on access itself would swap both
+          guards in one render (skip, purchase) and strand the navigator on a blank screen.
+        */}
+        <Stack.Protected guard={onboarded} redirectTo="index">
+          <Stack.Screen name="paywall" options={{ gestureEnabled: false, animation: 'fade' }} />
+          <Stack.Screen name="(tabs)" />
+        </Stack.Protected>
       </Stack>
     </View>
   );
@@ -83,4 +127,5 @@ function AppNavigator() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  startup: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });

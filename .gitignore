@@ -8,6 +8,11 @@ node_modules/
 dist/
 web-build/
 expo-env.d.ts
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+functions/.env*
+functions/lib/
 
 # Native
 .kotlin/
@@ -31,6 +36,9 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+.env.*
+!.env.example
 .env*.local
 
 # typescript

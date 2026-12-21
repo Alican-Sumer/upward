@@ -1,6 +1,8 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { httpsCallable } from 'firebase/functions';
 import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -15,9 +17,22 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
+import {
+  authErrorMessage,
+  createEmailAccount,
+  requestAppleCredential,
+  resetAccountPassword,
+  signInWithEmail,
+  signInWithGoogle,
+  signInWithProvider,
+  signOutAccount,
+} from '../../backend/auth';
+import { getFirebaseServices } from '../../backend/firebase';
+import { googleConfigured } from '../../backend/googleCredential';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon } from '../common/icons';
+import { useAuth } from '../providers/AuthProvider';
 import { type EquipmentId, EQUIPMENT, type SetupId } from '../../equipment';
 import { rememberSetup } from '../../lastSetup';
 import {
@@ -28,7 +43,6 @@ import {
   DEFAULT_ANSWERS,
   DURATIONS,
   EXPERIENCE,
-  finishOnboarding,
   FOCUS,
   formatHeightFtIn,
   GENDERS,
@@ -41,17 +55,21 @@ import {
   MIN_DAYS,
   REFERRALS,
   defaultTrainingDays,
+  saveAnswersLocally,
+  toBackendAnswers,
   type Weekday,
   WEEKDAYS,
+  WORKOUT_STYLES,
 } from '../../onboarding/answers';
 import { HEALTH_SOURCE, requestHealthProfile } from '../../onboarding/health';
 import { enableWorkoutPreviews } from '../../onboarding/notifications';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
-import { EquipmentArt } from './EquipmentArt';
-import { AccountScreen, PaywallScreen, ProgramScreen } from './FinishScreens';
+import { EquipmentTile } from './EquipmentTile';
+import { AccountScreen, type AuthMethod, EmailScreen, ProgramScreen } from './FinishScreens';
 import {
   BackButton,
+  GlassInput,
   MAX_FONT_SCALE,
   OptionCard,
   PrimaryButton,
@@ -68,7 +86,9 @@ import { StartScreen } from './StartScreen';
 const QUESTIONS = [
   'goal',
   'experience',
+  'style',
   'health',
+  'name',
   'gender',
   'birthday',
   'weight',
@@ -83,7 +103,7 @@ const QUESTIONS = [
   'referral',
 ] as const;
 type Question = (typeof QUESTIONS)[number];
-type Step = 'start' | 'login' | Question | 'preparing' | 'program' | 'account' | 'paywall';
+type Step = 'start' | 'login' | 'email' | Question | 'preparing' | 'program' | 'account';
 
 const U_ICON = require('../../../assets/brand/upward-u-white.png');
 
@@ -92,11 +112,10 @@ const ALMOST_DONE_TOTAL = QUESTIONS.length - ALMOST_DONE_FROM;
 
 // The setup Create a Routine should start on, from where the user trains.
 const LOCATION_SETUP: Record<Location, SetupId> = {
-  largeGym: 'commercial',
+  commercialGym: 'commercial',
   smallGym: 'commercial',
-  garageGym: 'home',
-  home: 'minimal',
-  none: 'bodyweight',
+  homeGym: 'home',
+  bodyweightOnly: 'bodyweight',
 };
 
 function isoDate(date: Date) {
@@ -122,9 +141,29 @@ function ageFrom(iso: string) {
   return age;
 }
 
-/** The whole start flow, from the logo to the paywall, on the live workout's blue. */
+function wasCancelled(error: unknown) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error.code === 'ERR_REQUEST_CANCELED' || error.code === 'auth/popup-closed-by-user')
+  );
+}
+
+/**
+ * The whole start flow on the live workout's blue: the questions, the suggested program, and
+ * creating the account, which saves the answers to the backend. From there the app's routing
+ * takes over (paywall, then the app).
+ *
+ * `?preview=1` (Settings → Replay onboarding) walks through it without saving anything.
+ */
 export function OnboardingFlow() {
   const insets = useSafeAreaInsets();
+  const { preview } = useLocalSearchParams<{ preview?: string }>();
+  const previewing = preview === '1';
+  const { user, profile, profileLoading } = useAuth();
+  const onboarded = profile?.onboarding?.status === 'complete';
+
   const [step, setStep] = useState<Step>('start');
   const [answers, setAnswers] = useState<Answers>(DEFAULT_ANSWERS);
   const [fromHealth, setFromHealth] = useState<Set<'gender' | 'birthday'>>(new Set());
@@ -132,15 +171,37 @@ export function OnboardingFlow() {
   const [direction, setDirection] = useState<1 | -1>(1);
   const history = useRef<Step[]>([]);
 
+  const [authBusy, setAuthBusy] = useState<AuthMethod | 'saving' | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Whether the email form creates an account or logs in.
+  const [emailMode, setEmailMode] = useState<'join' | 'login'>('join');
+  // Set after a log-in, until the account's profile has loaded.
+  const [awaitingLogin, setAwaitingLogin] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    AppleAuthentication.isAvailableAsync()
+      .then(setAppleAvailable)
+      .catch(() => setAppleAvailable(false));
+  }, []);
+
   const go = (next: Step) => {
     history.current.push(step);
     setDirection(1);
+    setAuthError(null);
+    setNotice(null);
     setStep(next);
   };
   const back = () => {
-    const previous = history.current.pop();
+    let previous = history.current.pop();
+    // Once signed in, going back skips the sign-in screens.
+    while (user && (previous === 'login' || previous === 'email')) previous = history.current.pop();
     if (!previous) return false;
     setDirection(-1);
+    setAuthError(null);
+    setNotice(null);
     setStep(previous);
     return true;
   };
@@ -153,25 +214,92 @@ export function OnboardingFlow() {
   // Android's back button steps back through the flow instead of leaving it.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () =>
-      step === 'preparing' ? true : back(),
+      step === 'preparing' || authBusy !== null ? true : back(),
     );
     return () => sub.remove();
   });
 
-  const complete = async () => {
-    if (answers.location) rememberSetup(LOCATION_SETUP[answers.location]);
-    await finishOnboarding(answers).catch((error) =>
-      console.warn('Could not save onboarding answers', error),
+  // Someone who logs in but never finished setting up answers the questions first. (Anyone
+  // already set up is sent on by the redirect below.)
+  if (awaitingLogin && user && !profileLoading && !onboarded) {
+    setAwaitingLogin(false);
+    setAuthBusy(null);
+    setDirection(1);
+    setStep('goal');
+  }
+
+  /** Sends the answers to the backend. Once it marks onboarding done, the redirect moves on. */
+  const saveProgram = async () => {
+    setAuthBusy('saving');
+    setAuthError(null);
+    try {
+      const { functions } = getFirebaseServices();
+      await httpsCallable(functions, 'completeOnboarding')({
+        answers: toBackendAnswers(answers),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      });
+      if (answers.location) rememberSetup(LOCATION_SETUP[answers.location]);
+      await saveAnswersLocally(answers).catch((error) =>
+        console.warn('Could not keep the onboarding answers on this device', error),
+      );
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Your program couldn’t be saved. Try again.');
+      setAuthBusy(null);
+    }
+  };
+
+  /** Runs a sign-in, then saves the program (joining) or waits for the profile (logging in). */
+  const authenticate = async (method: AuthMethod, mode: 'join' | 'login', run: () => Promise<unknown>) => {
+    if (authBusy) return;
+    setAuthBusy(method);
+    setAuthError(null);
+    setNotice(null);
+    try {
+      await run();
+    } catch (error) {
+      if (!wasCancelled(error)) setAuthError(authErrorMessage(error));
+      setAuthBusy(null);
+      return;
+    }
+    if (mode === 'join') await saveProgram();
+    else setAwaitingLogin(true);
+  };
+
+  const apple = (mode: 'join' | 'login') =>
+    authenticate('apple', mode, async () => {
+      const { credential } = await requestAppleCredential();
+      await signInWithProvider(credential);
+    });
+  const google = (mode: 'join' | 'login') => authenticate('google', mode, () => signInWithGoogle());
+  const openEmail = (mode: 'join' | 'login') => {
+    setEmailMode(mode);
+    go('email');
+  };
+  const submitEmail = (email: string, password: string) =>
+    authenticate('email', emailMode, () =>
+      emailMode === 'join' ? createEmailAccount(email, password) : signInWithEmail(email, password),
     );
-    router.replace('/workout');
+  const resetPassword = async (email: string) => {
+    setAuthError(null);
+    setNotice(null);
+    if (!email.trim()) {
+      setAuthError('Enter your email first, then tap Forgot your password.');
+      return;
+    }
+    try {
+      await resetAccountPassword(email);
+      setNotice('If an account uses that email, a reset link is on its way.');
+    } catch (error) {
+      setAuthError(authErrorMessage(error));
+    }
   };
-  const logIn = async () => {
-    await finishOnboarding().catch((error) => console.warn('Could not save onboarding', error));
-    router.replace('/workout');
-  };
+
+  // Set up already (just now, or logging back in): the app's routing takes it from here.
+  if (onboarded && !previewing) return <Redirect href="/" />;
 
   const questionIndex = QUESTIONS.indexOf(step as Question);
   const almostDone = questionIndex >= ALMOST_DONE_FROM;
+  const signedIn = !!user;
 
   let body: React.ReactNode;
   switch (step) {
@@ -183,8 +311,27 @@ export function OnboardingFlow() {
         <AccountScreen
           mode="login"
           onBack={back}
-          onAuthenticated={logIn}
           onSwitch={() => go('goal')}
+          onApple={() => apple('login')}
+          onGoogle={() => google('login')}
+          onEmail={() => openEmail('login')}
+          busy={authBusy}
+          error={authError}
+          appleAvailable={appleAvailable}
+          googleAvailable={googleConfigured}
+        />
+      );
+      break;
+    case 'email':
+      body = (
+        <EmailScreen
+          mode={emailMode}
+          onBack={back}
+          onSubmit={submitEmail}
+          onResetPassword={resetPassword}
+          busy={authBusy !== null}
+          error={authError}
+          notice={notice}
         />
       );
       break;
@@ -196,22 +343,35 @@ export function OnboardingFlow() {
         <ProgramScreen
           program={buildProgram(answers)}
           answers={answers}
-          onContinue={() => go('account')}
+          onContinue={() => (previewing ? router.replace('/workout') : go('account'))}
         />
       );
       break;
     case 'account':
-      body = (
+      body = signedIn ? (
+        // Signed in already (an earlier try didn't save): just save the program.
+        <FinishSetup
+          email={user.email}
+          busy={authBusy === 'saving'}
+          error={authError}
+          onSave={() => void saveProgram()}
+          onSwitchAccount={() => void signOutAccount()}
+          onBack={back}
+        />
+      ) : (
         <AccountScreen
           mode="join"
           onBack={back}
-          onAuthenticated={() => go('paywall')}
           onSwitch={() => go('login')}
+          onApple={() => apple('join')}
+          onGoogle={() => google('join')}
+          onEmail={() => openEmail('join')}
+          busy={authBusy}
+          error={authError}
+          appleAvailable={appleAvailable}
+          googleAvailable={googleConfigured}
         />
       );
-      break;
-    case 'paywall':
-      body = <PaywallScreen onBack={back} onFinish={complete} />;
       break;
     default:
       body = (
@@ -222,18 +382,18 @@ export function OnboardingFlow() {
           set={set}
           next={nextQuestion}
           onHealth={async () => {
-            const profile = await requestHealthProfile().catch(() => null);
-            if (profile) {
+            const healthProfile = await requestHealthProfile().catch(() => null);
+            if (healthProfile) {
               set({
                 healthConnected: true,
-                ...(profile.gender && { gender: profile.gender }),
-                ...(profile.birthday && { birthday: profile.birthday }),
-                ...(profile.weightKg && { weightKg: profile.weightKg }),
-                ...(profile.heightCm && { heightCm: profile.heightCm }),
+                ...(healthProfile.gender && { gender: healthProfile.gender }),
+                ...(healthProfile.birthday && { birthday: healthProfile.birthday }),
+                ...(healthProfile.weightKg && { weightKg: healthProfile.weightKg }),
+                ...(healthProfile.heightCm && { heightCm: healthProfile.heightCm }),
               });
               const prefilled = new Set<'gender' | 'birthday'>();
-              if (profile.gender) prefilled.add('gender');
-              if (profile.birthday) prefilled.add('birthday');
+              if (healthProfile.gender) prefilled.add('gender');
+              if (healthProfile.birthday) prefilled.add('birthday');
               setFromHealth(prefilled);
             }
             nextQuestion();
@@ -271,6 +431,47 @@ export function OnboardingFlow() {
       <StepTransition key={step} direction={direction}>
         {body}
       </StepTransition>
+    </View>
+  );
+}
+
+/** For someone already signed in whose program didn't save: save it, or switch accounts. */
+function FinishSetup({
+  email,
+  busy,
+  error,
+  onSave,
+  onSwitchAccount,
+  onBack,
+}: {
+  email: string | null;
+  busy: boolean;
+  error: string | null;
+  onSave: () => void;
+  onSwitchAccount: () => void;
+  onBack: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.finish, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
+      <View style={styles.header}>
+        <BackButton onPress={onBack} />
+      </View>
+      <View style={styles.finishBody}>
+        <StepTitle
+          title="Save your program"
+          subtitle={email ? `Signed in as ${email}.` : 'You’re signed in.'}
+        />
+        {error ? (
+          <Text accessibilityRole="alert" style={styles.errorText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {error}
+          </Text>
+        ) : null}
+      </View>
+      <View style={styles.finishButtons}>
+        <PrimaryButton label="Save my program" onPress={onSave} busy={busy} />
+        <TextButton label="Use a different account" onPress={onSwitchAccount} />
+      </View>
     </View>
   );
 }
@@ -398,6 +599,59 @@ function questionContent({
           </>
         ),
       };
+    case 'style':
+      return {
+        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.workoutStyle} />,
+        content: (
+          <>
+            <StepTitle
+              title="How do you like to train?"
+              subtitle="You can switch any time in Settings."
+            />
+            <Options>
+              {WORKOUT_STYLES.map((style) => (
+                <OptionCard
+                  key={style.id}
+                  title={style.title}
+                  detail={style.detail}
+                  selected={answers.workoutStyle === style.id}
+                  onPress={() => set({ workoutStyle: style.id })}
+                />
+              ))}
+            </Options>
+          </>
+        ),
+      };
+    case 'name':
+      return {
+        scroll: false,
+        footer: (
+          <PrimaryButton label="Next" onPress={next} disabled={!answers.displayName.trim()} />
+        ),
+        content: (
+          <>
+            <StepTitle
+              title="What should we call you?"
+              subtitle="This is how friends will see you on Upward."
+            />
+            <View style={styles.nameField}>
+              <GlassInput
+                label="Your name"
+                value={answers.displayName}
+                onChangeText={(displayName) => set({ displayName })}
+                placeholder="First name or nickname"
+                autoCapitalize="words"
+                autoComplete="name"
+                textContentType="name"
+                maxLength={80}
+                returnKeyType="next"
+                onSubmitEditing={() => answers.displayName.trim() && next()}
+                autoFocus
+              />
+            </View>
+          </>
+        ),
+      };
     case 'health':
       return {
         scroll: false,
@@ -419,7 +673,16 @@ function questionContent({
       };
     case 'gender':
       return {
-        footer: <PrimaryButton label="Next" onPress={next} disabled={!answers.gender} />,
+        footer: (
+          <PrimaryButton
+            label="Next"
+            onPress={next}
+            disabled={
+              !answers.gender ||
+              (answers.gender === 'selfDescribed' && !answers.genderSelfDescription.trim())
+            }
+          />
+        ),
         content: (
           <>
             <StepTitle
@@ -441,6 +704,18 @@ function questionContent({
                 />
               ))}
             </Options>
+            {answers.gender === 'selfDescribed' ? (
+              <View style={styles.describe}>
+                <GlassInput
+                  label="How do you describe yourself?"
+                  value={answers.genderSelfDescription}
+                  onChangeText={(genderSelfDescription) => set({ genderSelfDescription })}
+                  autoCapitalize="sentences"
+                  maxLength={80}
+                  autoFocus
+                />
+              </View>
+            ) : null}
           </>
         ),
       };
@@ -851,11 +1126,11 @@ function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Parti
   const toggleDay = (day: Weekday) => {
     const on = chosen.includes(day);
     if (on && chosen.length <= MIN_DAYS) {
-      setHint(`Train at least ${MIN_DAYS} days a week.`);
+      setHint('Keep at least one training day.');
       return;
     }
     if (!on && chosen.length >= MAX_DAYS) {
-      setHint(`Keep at least one rest day. Tap a day to swap it out.`);
+      setHint(`That’s all ${MAX_DAYS} days.`);
       return;
     }
     setHint(null);
@@ -869,7 +1144,7 @@ function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Parti
     <>
       <StepTitle title="Set your workout schedule" subtitle="How many days a week can you train?" />
       <View style={styles.dayCounts} accessibilityRole="radiogroup">
-        {[2, 3, 4, 5, 6].map((count) => {
+        {Array.from({ length: MAX_DAYS - MIN_DAYS + 1 }, (_, i) => MIN_DAYS + i).map((count) => {
           const selected = answers.daysPerWeek === count;
           return (
             <HapticPressable
@@ -930,7 +1205,7 @@ function SchedulePicker({ answers, set }: { answers: Answers; set: (patch: Parti
 // --- Equipment ------------------------------------------------------------------------------
 
 function EquipmentPicker({ answers, set }: { answers: Answers; set: (patch: Partial<Answers>) => void }) {
-  const place = answers.location ?? 'largeGym';
+  const place = answers.location ?? 'commercialGym';
   const selected = answers.equipment ?? LOCATION_EQUIPMENT[place];
   const toggle = (id: EquipmentId) =>
     set({
@@ -946,31 +1221,15 @@ function EquipmentPicker({ answers, set }: { answers: Answers; set: (patch: Part
         subtitle={`Optional. We picked what a ${placeName} usually has; tap anything to change it.`}
       />
       <View style={styles.kit}>
-        {EQUIPMENT.filter((item) => item.id !== 'strongman').map((item) => {
-          const on = selected.includes(item.id);
-          return (
-            <HapticPressable
-              key={item.id}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: on }}
-              accessibilityLabel={item.name}
-              onPress={() => toggle(item.id)}
-              style={({ pressed }) => [styles.kitTile, on && styles.kitTileOn, pressed && styles.chipPressed]}
-            >
-              <EquipmentArt id={item.id} color={on ? '#0045F5' : '#FFFFFF'} size={42} />
-              <Text
-                style={[styles.kitName, on && styles.kitNameOn]}
-                numberOfLines={2}
-                maxFontSizeMultiplier={MAX_FONT_SCALE}
-              >
-                {item.name}
-              </Text>
-              <View style={[styles.kitCheck, on && styles.kitCheckOn]}>
-                {on && <CheckIcon color="#FFFFFF" size={10} />}
-              </View>
-            </HapticPressable>
-          );
-        })}
+        {EQUIPMENT.filter((item) => item.id !== 'strongman').map((item) => (
+          <EquipmentTile
+            key={item.id}
+            id={item.id}
+            name={item.name}
+            on={selected.includes(item.id)}
+            onPress={() => toggle(item.id)}
+          />
+        ))}
       </View>
     </>
   );
@@ -1048,6 +1307,22 @@ function NotificationPreview({ answers, set }: { answers: Answers; set: (patch: 
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  describe: { marginTop: 18 },
+  nameField: { marginTop: 10 },
+  finish: { flex: 1, paddingHorizontal: 2 },
+  finishBody: { flex: 1, justifyContent: 'center', paddingHorizontal: 20 },
+  finishButtons: { paddingHorizontal: 20, gap: 4 },
+  errorText: {
+    marginTop: 18,
+    padding: 12,
+    borderRadius: 16,
+    overflow: 'hidden',
+    fontFamily: fonts.semiBold,
+    fontSize: 14.5,
+    lineHeight: 20,
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(255, 59, 92, 0.32)',
+  },
   whiteBackdrop: { backgroundColor: '#FFFFFF' },
   question: { flex: 1 },
   header: {
@@ -1121,13 +1396,13 @@ const styles = StyleSheet.create({
   timeSpinner: { alignSelf: 'stretch', height: 170 },
   androidPick: { marginTop: 8 },
 
-  dayCounts: { flexDirection: 'row', gap: 10 },
+  dayCounts: { flexDirection: 'row', gap: 7 },
   dayCount: {
     flex: 1,
-    aspectRatio: 0.85,
+    aspectRatio: 0.8,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 20,
+    borderRadius: 16,
     borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.24)',
@@ -1138,7 +1413,7 @@ const styles = StyleSheet.create({
   dayCountText: {
     paddingHorizontal: 4,
     fontFamily: fonts.display,
-    fontSize: 32,
+    fontSize: 26,
     color: '#FFFFFF',
   },
   dayCountTextOn: { color: '#0045F5' },
@@ -1184,46 +1459,6 @@ const styles = StyleSheet.create({
   },
 
   kit: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  kitTile: {
-    width: '30%',
-    flexGrow: 1,
-    aspectRatio: 0.95,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 6,
-    borderRadius: 22,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.24)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  kitTileOn: {
-    borderColor: '#FFFFFF',
-    backgroundColor: '#FFFFFF',
-    boxShadow: '0 10px 24px rgba(0, 30, 120, 0.25)',
-  },
-  kitName: {
-    textAlign: 'center',
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-    lineHeight: 16,
-    color: '#FFFFFF',
-  },
-  kitNameOn: { color: '#0045F5' },
-  kitCheck: {
-    position: 'absolute',
-    top: 9,
-    right: 9,
-    width: 18,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  kitCheckOn: { borderColor: '#0045F5', backgroundColor: '#0045F5' },
   chipPressed: { transform: [{ scale: 0.96 }] },
   chipText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
 

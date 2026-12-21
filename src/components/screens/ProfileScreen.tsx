@@ -10,11 +10,13 @@ import { HapticPressable } from '../common/HapticPressable';
 import { ChevronRightIcon, DumbbellIcon, SettingsIcon } from '../common/icons';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
+import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { useWorkoutDays } from '../providers/useWorkoutDays';
 import { COMPETITORS, CURRENT_LEAGUE, LEAGUES } from '../../leaderboardData';
-import { MY_WORKOUTS } from '../../myWorkoutsData';
+// Level, XP, points, records and badges are still mock until the backend tracks them.
 import { BADGES, type Badge, PERSONAL_RECORDS, PROFILE } from '../../profileData';
-import { CURRENT_STREAK, isStreakDay } from '../../streakData';
+import { localDayKey, workoutStreak } from '../../workoutDays';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -61,6 +63,18 @@ export function ProfileScreen() {
   const league = LEAGUES[CURRENT_LEAGUE];
   const xpShare = Math.min(1, PROFILE.xp / PROFILE.xpToNext);
 
+  // Who they are and how they've trained, from their account and workout history.
+  const { user, profile } = useAuth();
+  const summary = useWorkoutDays();
+  const name: string = profile?.displayName || user?.displayName || 'You';
+  const created = user?.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
+  const joined = created
+    ? `Joined ${created.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`
+    : 'New to Upward';
+  const workouts = summary?.count ?? 0;
+  const trainedDays = summary?.days ?? new Set<string>();
+  const streak = workoutStreak(trainedDays, new Date());
+
   return (
     <View style={styles.screen}>
       <OverscrollBackdrop />
@@ -88,7 +102,7 @@ export function ProfileScreen() {
             </View>
 
             <View style={styles.hero}>
-              <Avatar />
+              <Avatar name={name} />
               <View style={styles.identity}>
                 <Text
                   accessibilityRole="header"
@@ -98,10 +112,10 @@ export function ProfileScreen() {
                   minimumFontScale={0.7}
                   maxFontSizeMultiplier={1}
                 >
-                  {PROFILE.name}
+                  {name}
                 </Text>
                 <Text style={styles.handle} numberOfLines={1} maxFontSizeMultiplier={1.1}>
-                  {PROFILE.handle} · {PROFILE.joined}
+                  {joined}
                 </Text>
                 <View style={styles.leagueChip}>
                   <Text style={styles.leagueText} maxFontSizeMultiplier={1}>
@@ -131,9 +145,9 @@ export function ProfileScreen() {
             </View>
 
             <View style={styles.stats}>
-              <Stat label="Workouts" value={String(MY_WORKOUTS.length)} />
+              <Stat label="Workouts" value={String(workouts)} />
               <View style={styles.statDivider} />
-              <Stat label="Day streak" value={String(CURRENT_STREAK)} flame />
+              <Stat label="Day streak" value={String(streak)} flame />
               <View style={styles.statDivider} />
               <Stat label="Points" value={formatNumber(points)} />
               <View style={styles.statDivider} />
@@ -145,7 +159,7 @@ export function ProfileScreen() {
         <View style={styles.body}>
           <HapticPressable
             accessibilityRole="button"
-            accessibilityLabel={`My Workouts, ${MY_WORKOUTS.length} sessions`}
+            accessibilityLabel={`My Workouts, ${workouts} sessions`}
             onPress={() => router.push('/my-workouts')}
             style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
           >
@@ -157,12 +171,12 @@ export function ProfileScreen() {
               My Workouts
             </Text>
             <Text style={styles.linkCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {MY_WORKOUTS.length} sessions
+              {workouts} {workouts === 1 ? 'session' : 'sessions'}
             </Text>
             <ChevronRightIcon color={colors.iconFaint} />
           </HapticPressable>
 
-          <WeekCard />
+          <WeekCard trainedDays={trainedDays} streak={streak} />
 
           <View style={styles.card}>
             <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
@@ -218,14 +232,14 @@ export function ProfileScreen() {
 }
 
 /** Initials until users can upload a photo, ringed in white with their level pinned on. */
-function Avatar() {
+function Avatar({ name }: { name: string }) {
   const styles = useStyles();
   return (
-    <View style={styles.avatarWrap} accessible accessibilityLabel={`${PROFILE.name}, level ${PROFILE.level}`}>
+    <View style={styles.avatarWrap} accessible accessibilityLabel={`${name}, level ${PROFILE.level}`}>
       <View style={styles.avatarRing}>
         <View style={styles.avatar}>
           <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
-            {initials(PROFILE.name)}
+            {initials(name)}
           </Text>
         </View>
       </View>
@@ -292,11 +306,12 @@ function Stat({ label, value, flame }: { label: string; value: string; flame?: b
 }
 
 /** This week at a glance: a flame on every day of the streak. */
-function WeekCard() {
+function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; streak: number }) {
   const styles = useStyles();
   const today = new Date();
   const days = thisWeek(today);
-  const trained = days.filter((day) => isStreakDay(day, today)).length;
+  const trainedOn = (day: Date) => trainedDays.has(localDayKey(day));
+  const trained = days.filter(trainedOn).length;
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
@@ -309,7 +324,7 @@ function WeekCard() {
       </View>
       <View style={styles.week}>
         {days.map((day, i) => {
-          const done = isStreakDay(day, today);
+          const done = trainedOn(day);
           const isToday = day.toDateString() === today.toDateString();
           const future = day > today && !isToday;
           return (
@@ -351,7 +366,9 @@ function WeekCard() {
         })}
       </View>
       <Text style={styles.weekHint} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {CURRENT_STREAK}-day streak. Train tomorrow to keep it going.
+        {streak > 0
+          ? `${streak}-day streak. Train tomorrow to keep it going.`
+          : 'Log a workout to start a streak.'}
       </Text>
     </View>
   );

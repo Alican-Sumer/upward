@@ -1,8 +1,9 @@
-import { type Href, router, usePathname } from 'expo-router';
+import { type Href, Redirect, router, usePathname } from 'expo-router';
 import { TopTabs } from 'expo-router/js-top-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navigation/TabBar';
+import { useAuth } from '../../components/providers/AuthProvider';
 import { WorkoutOverlays, useWorkoutOverlays } from '../../components/workout/WorkoutOverlays';
 
 const TAB_HREFS = {
@@ -13,6 +14,9 @@ const TAB_HREFS = {
 } satisfies Record<TabName, Href>;
 
 export default function TabLayout() {
+  const { hasAccess } = useAuth();
+  // Access lapsed (or was never there): back to the paywall.
+  if (!hasAccess) return <Redirect href="/paywall" />;
   return (
     <WorkoutOverlays>
       <TabLayoutContent />

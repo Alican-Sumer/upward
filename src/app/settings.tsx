@@ -1,12 +1,12 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Link, router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CheckIcon, ChevronLeftIcon } from '../components/common/icons';
 import { HapticPressable } from '../components/common/HapticPressable';
-import { resetOnboarding } from '../onboarding/answers';
 import { useTheme, useThemedStyles } from '../components/providers/ThemeProvider';
+import { loadShareSetting, saveShareSetting, type ShareSetting } from '../backend/social';
 import { fonts, shadows, type ThemeColors, type ThemePreference } from '../theme';
 
 const OPTIONS: { value: ThemePreference; label: string; detail: string }[] = [
@@ -15,12 +15,38 @@ const OPTIONS: { value: ThemePreference; label: string; detail: string }[] = [
   { value: 'dark', label: 'Dark', detail: 'Always use the dark appearance' },
 ];
 
+const SHARING: { value: ShareSetting; label: string; detail: string }[] = [
+  { value: 'followers', label: 'Followers', detail: 'People you approve see your workouts' },
+  { value: 'public', label: 'Everyone', detail: 'Any Upward member can see your workouts' },
+  { value: 'off', label: 'Off', detail: 'Finished workouts stay private' },
+];
+
 export default function SettingsRoute() {
   const insets = useSafeAreaInsets();
   const { colors, preference, setPreference } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<ShareSetting | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadShareSetting()
+      .then((setting) => {
+        if (active) setSharing(setting);
+      })
+      .catch(() => {
+        if (active) setSharing('followers');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function chooseSharing(next: ShareSetting) {
+    setSharing(next);
+    saveShareSetting(next).catch((error) => console.warn('Could not save sharing setting', error));
+  }
 
   async function chooseTheme(next: ThemePreference) {
     if (saving || next === preference) return;
@@ -37,7 +63,11 @@ export default function SettingsRoute() {
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 12 }]}>
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 32 }}
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.header}>
         <HapticPressable
           accessibilityRole="button"
@@ -52,6 +82,8 @@ export default function SettingsRoute() {
         </Text>
         <View style={styles.headerSpacer} />
       </View>
+
+      <Link href="/account" style={styles.sectionTitle}>Account and subscription</Link>
 
       <Text style={styles.sectionTitle}>Appearance</Text>
       <Text style={styles.sectionDescription}>Choose how Upward looks on this device.</Text>
@@ -90,23 +122,62 @@ export default function SettingsRoute() {
         </Text>
       )}
 
-      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Getting started</Text>
-      <Text style={styles.sectionDescription}>See the start flow again, from the logo.</Text>
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Sharing</Text>
+      <Text style={styles.sectionDescription}>Who sees your finished workouts on Discover.</Text>
+      <View style={styles.options} accessibilityRole="radiogroup">
+        {SHARING.map(({ value, label, detail }) => {
+          const selected = sharing === value;
+          return (
+            <HapticPressable
+              key={value}
+              accessibilityRole="radio"
+              accessibilityLabel={`${label}: ${detail}`}
+              accessibilityState={{ selected }}
+              disabled={sharing === null}
+              onPress={() => chooseSharing(value)}
+              style={({ pressed }) => [
+                styles.option,
+                selected && styles.optionSelected,
+                pressed && styles.optionPressed,
+              ]}
+            >
+              <View style={styles.optionCopy}>
+                <Text style={styles.optionTitle}>{label}</Text>
+                <Text style={styles.optionDetail}>{detail}</Text>
+              </View>
+              <View style={[styles.radio, selected && styles.radioSelected]}>
+                {selected && <CheckIcon color={colors.onPrimary} size={13} />}
+              </View>
+            </HapticPressable>
+          );
+        })}
+      </View>
       <HapticPressable
         accessibilityRole="button"
-        onPress={() => {
-          resetOnboarding()
-            .catch((error) => console.warn('Could not reset onboarding', error))
-            .finally(() => router.replace('/start'));
-        }}
+        onPress={() => router.push('/friends')}
+        style={({ pressed }) => [styles.option, styles.optionGap, pressed && styles.optionPressed]}
+      >
+        <View style={styles.optionCopy}>
+          <Text style={styles.optionTitle}>Friends</Text>
+          <Text style={styles.optionDetail}>Find people, and handle follow requests</Text>
+        </View>
+      </HapticPressable>
+
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Getting started</Text>
+      <Text style={styles.sectionDescription}>
+        See the start flow again, from the logo. Your answers and program stay as they are.
+      </Text>
+      <HapticPressable
+        accessibilityRole="button"
+        onPress={() => router.push({ pathname: '/start', params: { preview: '1' } })}
         style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
       >
         <View style={styles.optionCopy}>
           <Text style={styles.optionTitle}>Replay onboarding</Text>
-          <Text style={styles.optionDetail}>Answer the questions and build a new program</Text>
+          <Text style={styles.optionDetail}>A preview: nothing you pick is saved</Text>
         </View>
       </HapticPressable>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -167,6 +238,7 @@ function createStyles(colors: ThemeColors) {
     },
     optionSelected: { borderColor: colors.primary, backgroundColor: colors.tile },
     optionPressed: { opacity: 0.75 },
+    optionGap: { marginTop: 10 },
     optionCopy: { flex: 1, gap: 4 },
     optionTitle: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.text },
     optionDetail: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },

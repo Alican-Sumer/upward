@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Animated, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  StyleSheet,
+  Text,
+  TextInput,
+  type TextInputProps,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
@@ -106,12 +116,15 @@ export function PrimaryButton({
   label,
   onPress,
   disabled,
+  busy,
   variant = 'white',
   style,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** Shows a spinner in place of the label and ignores taps. */
+  busy?: boolean;
   variant?: 'white' | 'brand';
   style?: StyleProp<ViewStyle>;
 }) {
@@ -119,8 +132,9 @@ export function PrimaryButton({
   return (
     <HapticPressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled, busy }}
+      disabled={disabled || busy}
       onPress={onPress}
       style={({ pressed }) => [
         styles.primary,
@@ -131,13 +145,48 @@ export function PrimaryButton({
       ]}
     >
       {variant === 'brand' && <BrandFill style={StyleSheet.absoluteFill} />}
-      <Text
-        style={[styles.primaryText, variant === 'brand' && styles.primaryTextBrand]}
-        maxFontSizeMultiplier={MAX_FONT_SCALE}
-      >
+      {busy ? (
+        <ActivityIndicator color={variant === 'brand' ? '#FFFFFF' : '#0045F5'} />
+      ) : (
+        <Text
+          style={[styles.primaryText, variant === 'brand' && styles.primaryTextBrand]}
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
+        >
+          {label}
+        </Text>
+      )}
+    </HapticPressable>
+  );
+}
+
+/** A text field on the blue background, with its label above. */
+export function GlassInput({ label, ...input }: TextInputProps & { label: string }) {
+  const styles = useStyles();
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={styles.inputBlock}>
+      <Text style={styles.inputLabel} maxFontSizeMultiplier={MAX_FONT_SCALE}>
         {label}
       </Text>
-    </HapticPressable>
+      <TextInput
+        accessibilityLabel={label}
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholderTextColor="rgba(255, 255, 255, 0.5)"
+        selectionColor="#FFFFFF"
+        maxFontSizeMultiplier={MAX_FONT_SCALE}
+        {...input}
+        onFocus={(event) => {
+          setFocused(true);
+          input.onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setFocused(false);
+          input.onBlur?.(event);
+        }}
+        style={[styles.input, focused && styles.inputFocused, input.style]}
+      />
+    </View>
   );
 }
 
@@ -350,6 +399,27 @@ function createStyles(colors: ThemeColors) {
     primaryDisabled: { opacity: 0.45, boxShadow: 'none' },
     primaryPressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
     primaryText: { fontFamily: fonts.semiBold, fontSize: 17, color: '#0045F5' },
+    inputBlock: { gap: 8 },
+    inputLabel: {
+      fontFamily: fonts.semiBold,
+      fontSize: 13,
+      letterSpacing: 1.1,
+      textTransform: 'uppercase',
+      color: 'rgba(255, 255, 255, 0.78)',
+    },
+    input: {
+      height: 58,
+      paddingHorizontal: 18,
+      borderRadius: 20,
+      borderCurve: 'continuous',
+      borderWidth: 1.5,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      fontFamily: fonts.semiBold,
+      fontSize: 18,
+      color: '#FFFFFF',
+    },
+    inputFocused: { borderColor: '#FFFFFF', backgroundColor: 'rgba(255, 255, 255, 0.18)' },
     primaryTextBrand: { color: '#FFFFFF' },
 
     textButton: {
