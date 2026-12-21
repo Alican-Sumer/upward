@@ -14,7 +14,10 @@ import { StyleSheet, View } from 'react-native';
 
 import { ActiveWorkoutScreen } from './ActiveWorkoutScreen';
 import { PartyQueueFlow } from '../party/PartyQueueFlow';
+import { PartyInvites } from '../party/PartyInvites';
 import { PartyStrip } from '../party/PartyStrip';
+import { useAuth } from '../providers/AuthProvider';
+import { reportProgress } from '../../backend/party';
 import { PartyTheme } from '../providers/ThemeProvider';
 import type { Friend } from '../../friends';
 import { partyConfetti } from '../../theme';
@@ -25,7 +28,7 @@ import { type StartMenuStep, StartWorkoutMenu } from './StartWorkoutMenu';
 type WorkoutOverlaysValue = {
   isWorkoutFlowActive: boolean;
   openStartMenu: () => void;
-  openPartyQueue: () => void;
+  openPartyQueue: (partyId?: string) => void;
 };
 
 // Long enough for the workout's page to finish sliding in.
@@ -45,11 +48,15 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [workout, setWorkout] = useState<{
     routine: Routine;
     id: number;
-    party?: Friend[];
+    party?: { id: string; friends: Friend[] };
   } | null>(null);
   const [partyOpen, setPartyOpen] = useState(false);
   // A fresh Party Queue (no friends picked, nobody ready) every time it opens.
   const [partyKey, setPartyKey] = useState(0);
+  // Set when opening a party someone invited the user to, straight into its lobby.
+  const [joinPartyId, setJoinPartyId] = useState<string | undefined>();
+  const { user } = useAuth();
+  const uid = user?.uid ?? '';
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
   const openStartMenu = useCallback(() => {
@@ -67,7 +74,8 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
     setTimeout(() => setWorkout(null), FINISH_HANDOFF_MS);
   }, []);
 
-  const openPartyQueue = useCallback(() => {
+  const openPartyQueue = useCallback((partyId?: string) => {
+    setJoinPartyId(partyId);
     setPartyKey((key) => key + 1);
     setPartyOpen(true);
   }, []);
@@ -117,11 +125,21 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
             <PartyTheme key={workout.id}>
               <ActiveWorkoutScreen
                 routine={workout.routine}
-                onFinish={finishWorkout}
-                partyWith={workout.party.map((friend) => friend.name)}
+                onFinish={(historyId) => {
+                  const partyId = workout.party!.id;
+                  reportProgress(partyId, uid, 0, true).catch(() => {});
+                  finishWorkout(historyId);
+                }}
+                onProgress={(setsDone) =>
+                  void reportProgress(workout.party!.id, uid, setsDone).catch((error) =>
+                    console.warn('Could not share party progress', error),
+                  )
+                }
+                partyWith={workout.party.friends.map((friend) => friend.name)}
                 party={
                   <PartyStrip
-                    friends={workout.party}
+                    partyId={workout.party.id}
+                    myUid={uid}
                     totalSets={workout.routine.exercises.reduce((sum, e) => sum + e.sets, 0)}
                   />
                 }
@@ -142,10 +160,16 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
           visible={partyOpen}
           blurTarget={blurTarget}
           onClose={() => setPartyOpen(false)}
-          onStart={(routine, friends) => {
-            setWorkout({ routine, id: Date.now(), party: friends });
+          joinPartyId={joinPartyId}
+          onStart={(routine, partyId, friends) => {
+            setWorkout({ routine, id: Date.now(), party: { id: partyId, friends } });
             setPartyOpen(false);
           }}
+        />
+        {/* Invites from friends, over the tabs while nothing else is open. */}
+        <PartyInvites
+          hidden={startMenuOpen || creating || partyOpen || workout !== null}
+          onJoin={openPartyQueue}
         />
       </View>
     </WorkoutOverlaysContext.Provider>

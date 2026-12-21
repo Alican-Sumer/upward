@@ -122,6 +122,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
         uid,
         displayName: answers.displayName,
         nameLower: answers.displayName.toLowerCase(),
+        socialEnabled: true,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       },
@@ -147,10 +148,19 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
   return { status: 'complete' };
 });
 
-/** Everything the account put into Discover: its posts, follows, profile and presence. */
+/**
+ * Everything the account put into Discover and Party Queue: its posts, follows, profile,
+ * presence and parties.
+ */
 async function deleteSocialData(uid: string) {
   const posts = await db.collection('posts').where('ownerUid', '==', uid).get();
   for (const post of posts.docs) await db.recursiveDelete(post.ref);
+  // Parties it led go; in anyone else's, it has left.
+  const parties = await db.collection('parties').where('memberUids', 'array-contains', uid).get();
+  for (const party of parties.docs) {
+    if (party.get('leaderUid') === uid) await db.recursiveDelete(party.ref);
+    else await party.ref.collection('members').doc(uid).set({ state: 'left' }, { merge: true });
+  }
   const [following, followers] = await Promise.all([
     db.collection('follows').where('followerUid', '==', uid).get(),
     db.collection('follows').where('followeeUid', '==', uid).get(),
@@ -164,12 +174,13 @@ async function deleteSocialData(uid: string) {
   for (const gift of kudos.docs) {
     void writer.delete(gift.ref);
     const post = gift.ref.parent.parent;
-    if (post) void writer.update(post, { kudosCount: FieldValue.increment(-1) });
+    // The post may be gone already (its owner turned social off); then there's no count.
+    if (post) writer.update(post, { kudosCount: FieldValue.increment(-1) }).catch(() => {});
   }
   for (const comment of comments.docs) {
     void writer.delete(comment.ref);
     const post = comment.ref.parent.parent;
-    if (post) void writer.update(post, { commentCount: FieldValue.increment(-1) });
+    if (post) writer.update(post, { commentCount: FieldValue.increment(-1) }).catch(() => {});
   }
   for (const follow of [...following.docs, ...followers.docs]) void writer.delete(follow.ref);
   void writer.delete(db.doc(`profiles/${uid}`));

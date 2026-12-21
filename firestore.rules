@@ -99,6 +99,11 @@ service cloud.firestore {
         && get(followDoc(request.auth.uid, owner)).data.status == 'accepted';
     }
 
+    // Social features are on for this account (the default until it turns them off).
+    function socialOn(uid) {
+      return get(/databases/$(database)/documents/profiles/$(uid)).data.get('socialEnabled', true) != false;
+    }
+
     function canSee(post) {
       return post.ownerUid == request.auth.uid || post.visibility == 'public' || follows(post.ownerUid);
     }
@@ -137,6 +142,11 @@ service cloud.firestore {
     // Public name cards, for search and post headers. Written by completeOnboarding.
     match /profiles/{uid} {
       allow read: if member();
+      // The owner can only switch social features on or off.
+      allow update: if member() && uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['socialEnabled', 'updatedAt'])
+        && request.resource.data.socialEnabled is bool
+        && request.resource.data.updatedAt == request.time;
     }
 
     // `{follower}_{followee}`. A follow starts pending; the followee accepts it or deletes it.
@@ -152,7 +162,9 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && exists(/databases/$(database)/documents/profiles/$(request.resource.data.followeeUid));
+        && exists(/databases/$(database)/documents/profiles/$(request.resource.data.followeeUid))
+        && socialOn(request.auth.uid)
+        && socialOn(request.resource.data.followeeUid);
       allow update: if member()
         && resource.data.followeeUid == request.auth.uid
         && resource.data.status == 'pending'
@@ -166,6 +178,7 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if member() && canSee(resource.data);
       allow create: if member()
+        && socialOn(request.auth.uid)
         && validPost(request.resource.data)
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.createdAt == request.time
@@ -233,6 +246,7 @@ service cloud.firestore {
       allow read: if member()
         && (resource.data.uid == request.auth.uid || follows(resource.data.uid));
       allow create, update: if member() && uid == request.auth.uid
+        && socialOn(uid)
         && request.resource.data.keys().hasOnly(['uid', 'name', 'doing', 'active', 'updatedAt'])
         && request.resource.data.uid == uid
         && text(request.resource.data.name, 80)
@@ -240,6 +254,79 @@ service cloud.firestore {
         && request.resource.data.active is bool
         && request.resource.data.updatedAt == request.time;
       allow delete: if signedIn() && uid == request.auth.uid;
+    }
+
+    // --- Party Queue: a leader, up to four friends they follow, one routine --------------------
+
+    // Every invitee is someone the leader follows, and nobody's listed twice.
+    function invitable(uids) {
+      return uids.size() >= 2 && uids.size() <= 5
+        && uids.toSet().size() == uids.size()
+        && follows(uids[1])
+        && (uids.size() < 3 || follows(uids[2]))
+        && (uids.size() < 4 || follows(uids[3]))
+        && (uids.size() < 5 || follows(uids[4]));
+    }
+
+    function partyDoc(partyId) {
+      return /databases/$(database)/documents/parties/$(partyId);
+    }
+
+    match /parties/{partyId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if member()
+        && socialOn(request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'leaderUid', 'memberUids', 'names', 'status', 'routine', 'routineVersion', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.leaderUid == request.auth.uid
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids[0] == request.auth.uid
+        && invitable(request.resource.data.memberUids)
+        && request.resource.data.names is map
+        && request.resource.data.names.size() == request.resource.data.memberUids.size()
+        && request.resource.data.names.keys().hasAll(request.resource.data.memberUids)
+        && request.resource.data.status == 'lobby'
+        && request.resource.data.routine == null
+        && request.resource.data.routineVersion == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      // The leader runs the party: the routine, its version, and lobby -> live -> ended.
+      allow update: if signedIn() && resource.data.leaderUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['routine', 'routineVersion', 'status', 'updatedAt'])
+        && request.resource.data.status in ['lobby', 'live', 'ended']
+        && request.resource.data.routineVersion is int
+        && request.resource.data.routineVersion >= resource.data.routineVersion
+        && (request.resource.data.routine == null || request.resource.data.routine is map)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && resource.data.leaderUid == request.auth.uid;
+
+      match /members/{uid} {
+        allow read: if signedIn() && request.auth.uid in get(partyDoc(partyId)).data.memberUids;
+        // The leader adds everyone when the party starts: themselves joined, the rest invited.
+        allow create: if signedIn()
+          && getAfter(partyDoc(partyId)).data.leaderUid == request.auth.uid
+          && uid in getAfter(partyDoc(partyId)).data.memberUids
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'state', 'readyFor', 'setsDone', 'finished', 'updatedAt'])
+          && request.resource.data.uid == uid
+          && text(request.resource.data.name, 80)
+          && request.resource.data.state == (uid == request.auth.uid ? 'joined' : 'invited')
+          && request.resource.data.readyFor == 0
+          && request.resource.data.setsDone == 0
+          && request.resource.data.finished == false
+          && request.resource.data.updatedAt == request.time;
+        // Each member answers, readies up and reports progress for themselves.
+        allow update: if signedIn() && uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['state', 'readyFor', 'setsDone', 'finished', 'updatedAt'])
+          && request.resource.data.state in ['invited', 'joined', 'declined', 'left']
+          && request.resource.data.readyFor is int
+          && request.resource.data.setsDone is int
+          && request.resource.data.setsDone >= 0 && request.resource.data.setsDone <= 1000
+          && request.resource.data.finished is bool
+          && request.resource.data.updatedAt == request.time;
+      }
     }
 
     match /users/{uid} {

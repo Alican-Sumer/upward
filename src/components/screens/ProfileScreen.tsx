@@ -3,17 +3,24 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient as SvgGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { BrandFill } from '../common/BrandFill';
-import { FlameIcon } from '../common/Flame';
+import {
+  FLAME_BADGE_BODY_Y,
+  FLAME_BADGE_HEIGHT,
+  FLAME_BADGE_WIDTH,
+  FlameBadge,
+  FlameIcon,
+} from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
-import { ChevronRightIcon, DumbbellIcon, SettingsIcon } from '../common/icons';
+import { ChevronRightIcon, SettingsIcon } from '../common/icons';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
-import { COMPETITORS, CURRENT_LEAGUE, LEAGUES } from '../../leaderboardData';
+import { COMPETITORS } from '../../leaderboardData';
 // Level, XP, points, records and badges are still mock until the backend tracks them.
 import { BADGES, type Badge, PERSONAL_RECORDS, PROFILE } from '../../profileData';
 import { localDayKey, workoutStreak } from '../../workoutDays';
@@ -60,7 +67,6 @@ export function ProfileScreen() {
 
   const rank = COMPETITORS.findIndex((competitor) => competitor.isYou) + 1;
   const points = COMPETITORS.find((competitor) => competitor.isYou)?.points ?? 0;
-  const league = LEAGUES[CURRENT_LEAGUE];
   const xpShare = Math.min(1, PROFILE.xp / PROFILE.xpToNext);
 
   // Who they are and how they've trained, from their account and workout history.
@@ -117,11 +123,6 @@ export function ProfileScreen() {
                 <Text style={styles.handle} numberOfLines={1} maxFontSizeMultiplier={1.1}>
                   {joined}
                 </Text>
-                <View style={styles.leagueChip}>
-                  <Text style={styles.leagueText} maxFontSizeMultiplier={1}>
-                    {league.name} League · #{rank}
-                  </Text>
-                </View>
               </View>
             </View>
 
@@ -157,24 +158,7 @@ export function ProfileScreen() {
         </View>
 
         <View style={styles.body}>
-          <HapticPressable
-            accessibilityRole="button"
-            accessibilityLabel={`My Workouts, ${workouts} sessions`}
-            onPress={() => router.push('/my-workouts')}
-            style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
-          >
-            <View style={styles.linkIcon}>
-              <BrandFill style={StyleSheet.absoluteFill} />
-              <DumbbellIcon color={colors.onPrimary} />
-            </View>
-            <Text style={styles.linkTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              My Workouts
-            </Text>
-            <Text style={styles.linkCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {workouts} {workouts === 1 ? 'session' : 'sessions'}
-            </Text>
-            <ChevronRightIcon color={colors.iconFaint} />
-          </HapticPressable>
+          <MyWorkoutsCard workouts={workouts} />
 
           <WeekCard trainedDays={trainedDays} streak={streak} />
 
@@ -305,7 +289,96 @@ function Stat({ label, value, flame }: { label: string; value: string; flame?: b
   );
 }
 
-/** This week at a glance: a flame on every day of the streak. */
+/** A chunky dumbbell in the brand gradient, drawn free-standing (no tile behind it). */
+function GradientDumbbell({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Defs>
+        <SvgGradient id="dumbbellFill" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#0045F5" />
+          <Stop offset="0.55" stopColor="#007BF5" />
+          <Stop offset="1" stopColor="#12B5F5" />
+        </SvgGradient>
+      </Defs>
+      <Rect x="4" y="16" width="5" height="16" rx="2.5" fill="url(#dumbbellFill)" opacity={0.7} />
+      <Rect x="9" y="9" width="8" height="30" rx="3.5" fill="url(#dumbbellFill)" />
+      <Rect x="17" y="21" width="14" height="6" rx="3" fill="url(#dumbbellFill)" opacity={0.85} />
+      <Rect x="31" y="9" width="8" height="30" rx="3.5" fill="url(#dumbbellFill)" />
+      <Rect x="39" y="16" width="5" height="16" rx="2.5" fill="url(#dumbbellFill)" opacity={0.7} />
+      <Path d="M12 13V20" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={2} strokeLinecap="round" />
+      <Path d="M34 13V20" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/**
+ * The way into My Workouts: a big gradient dumbbell that does a little lift when pressed,
+ * the session count, and a glowing arrow orb peeking in from the edge.
+ */
+function MyWorkoutsCard({ workouts }: { workouts: number }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const reduced = useReducedMotion();
+  const [lift] = useState(() => new Animated.Value(0));
+  const press = (down: boolean) => {
+    if (reduced) return;
+    Animated.spring(lift, {
+      toValue: down ? 1 : 0,
+      friction: down ? 6 : 4,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
+  };
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={`My Workouts, ${workouts} ${workouts === 1 ? 'session' : 'sessions'}`}
+      onPress={() => router.push('/my-workouts')}
+      onPressIn={() => press(true)}
+      onPressOut={() => press(false)}
+      style={({ pressed }) => [styles.workoutsCard, pressed && styles.workoutsCardPressed]}
+    >
+      <View style={styles.workoutsOrb} pointerEvents="none">
+        <BrandFill style={StyleSheet.absoluteFill} />
+      </View>
+      <View style={styles.workoutsOrbArrow} pointerEvents="none">
+        <ChevronRightIcon color={colors.onPrimary} />
+      </View>
+      <Animated.View
+        style={[
+          styles.workoutsIcon,
+          {
+            transform: [
+              { translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -6] }) },
+              { rotate: lift.interpolate({ inputRange: [0, 1], outputRange: ['-28deg', '-8deg'] }) },
+              { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) },
+            ],
+          },
+        ]}
+      >
+        <GradientDumbbell size={58} />
+      </Animated.View>
+      <View style={styles.workoutsCopy}>
+        <Text style={styles.workoutsEyebrow} maxFontSizeMultiplier={1}>
+          YOUR TRAINING LOG
+        </Text>
+        <Text style={styles.workoutsTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          My Workouts
+        </Text>
+        <Text style={styles.workoutsCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          {workouts === 0
+            ? 'Your first session lands here'
+            : `${workouts} ${workouts === 1 ? 'session' : 'sessions'} logged`}
+        </Text>
+      </View>
+    </HapticPressable>
+  );
+}
+
+/**
+ * This week, the way the home calendar shows it: a living flame on every day trained,
+ * today ringed in white, and the streak up top.
+ */
 function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; streak: number }) {
   const styles = useStyles();
   const today = new Date();
@@ -313,14 +386,22 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
   const trainedOn = (day: Date) => trainedDays.has(localDayKey(day));
   const trained = days.filter(trainedOn).length;
   return (
-    <View style={styles.card}>
+    <View style={styles.weekCard}>
+      <BrandFill style={StyleSheet.absoluteFill} />
       <View style={styles.cardHeader}>
-        <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        <Text
+          accessibilityRole="header"
+          style={styles.weekTitle}
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
+        >
           This week
         </Text>
-        <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {trained} of 7 days
-        </Text>
+        <View style={styles.streakPill} accessibilityLabel={`${streak} day streak`}>
+          <FlameIcon size={12} />
+          <Text style={styles.streakPillText} maxFontSizeMultiplier={1}>
+            {streak}
+          </Text>
+        </View>
       </View>
       <View style={styles.week}>
         {days.map((day, i) => {
@@ -342,33 +423,27 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
               >
                 {WEEKDAYS[i]}
               </Text>
-              <View
-                style={[
-                  styles.dayDot,
-                  done && styles.dayDotDone,
-                  isToday && !done && styles.dayDotToday,
-                  future && styles.dayDotFuture,
-                ]}
-              >
+              <View style={[styles.dayBox, future && styles.dayFuture]}>
                 {done ? (
-                  <>
-                    <BrandFill style={StyleSheet.absoluteFill} />
-                    <FlameIcon size={14} />
-                  </>
+                  <FlameBadge filled={isToday} delay={i * 140} />
                 ) : (
-                  <Text style={styles.dayNumber} maxFontSizeMultiplier={1}>
-                    {day.getDate()}
-                  </Text>
+                  isToday && <View style={styles.todayCircle} />
                 )}
+                <Text
+                  style={[styles.dayNumber, isToday && styles.dayNumberToday]}
+                  maxFontSizeMultiplier={1}
+                >
+                  {day.getDate()}
+                </Text>
               </View>
             </View>
           );
         })}
       </View>
       <Text style={styles.weekHint} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {streak > 0
-          ? `${streak}-day streak. Train tomorrow to keep it going.`
-          : 'Log a workout to start a streak.'}
+        {trained > 0
+          ? `${trained} of 7 days this week${streak > 1 ? ` · ${streak}-day streak, keep it going` : ''}`
+          : 'Log a workout to light your first flame.'}
       </Text>
     </View>
   );
@@ -471,18 +546,6 @@ function createStyles(colors: ThemeColors) {
       color: colors.onPrimary,
     },
     handle: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
-    leagueChip: {
-      alignSelf: 'flex-start',
-      marginTop: 6,
-      height: 26,
-      paddingHorizontal: 11,
-      justifyContent: 'center',
-      borderRadius: 13,
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.3)',
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    },
-    leagueText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.onPrimary },
 
     level: { marginTop: 20 },
     levelRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
@@ -552,29 +615,58 @@ function createStyles(colors: ThemeColors) {
     cardTitle: { fontFamily: fonts.semiBold, fontSize: 17, letterSpacing: -0.3, color: colors.text },
     cardMeta: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
 
-    week: { marginTop: 14, flexDirection: 'row', justifyContent: 'space-between' },
-    day: { alignItems: 'center', gap: 7 },
-    dayLabel: { fontFamily: fonts.semiBold, fontSize: 12, color: colors.iconFaint },
-    dayLabelToday: { color: colors.brandAccent },
-    dayDot: {
-      width: 38,
-      height: 38,
-      alignItems: 'center',
-      justifyContent: 'center',
+    weekCard: {
       overflow: 'hidden',
-      borderRadius: 19,
-      backgroundColor: colors.tile,
+      padding: 18,
+      paddingBottom: 16,
+      borderRadius: 28,
+      borderCurve: 'continuous',
+      boxShadow: shadows.brand,
     },
-    dayDotDone: { boxShadow: '0 4px 12px rgba(0, 69, 245, 0.28)' },
-    dayDotToday: { borderWidth: 2, borderColor: colors.brandAccent },
-    dayDotFuture: { opacity: 0.55 },
+    weekTitle: { fontFamily: fonts.semiBold, fontSize: 17, letterSpacing: -0.3, color: colors.onPrimary },
+    streakPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      height: 28,
+      paddingHorizontal: 11,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.35)',
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    },
+    streakPillText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
+    week: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between' },
+    day: { flex: 1, alignItems: 'center', gap: 2 },
+    dayLabel: { fontFamily: fonts.medium, fontSize: 12.5, color: 'rgba(255, 255, 255, 0.72)' },
+    dayLabelToday: { fontFamily: fonts.semiBold, color: colors.onPrimary },
+    dayBox: { width: FLAME_BADGE_WIDTH, height: FLAME_BADGE_HEIGHT + 6 },
+    dayFuture: { opacity: 0.5 },
+    todayCircle: {
+      position: 'absolute',
+      top: FLAME_BADGE_BODY_Y - 18,
+      left: (FLAME_BADGE_WIDTH - 36) / 2,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.onPrimary,
+      boxShadow: '0 0 14px rgba(255, 255, 255, 0.55)',
+    },
     dayNumber: {
+      position: 'absolute',
+      top: FLAME_BADGE_BODY_Y - 18,
+      left: 0,
+      right: 0,
+      height: 36,
+      lineHeight: 36,
+      textAlign: 'center',
       fontFamily: fonts.semiBold,
-      fontSize: 14,
-      color: colors.icon,
+      fontSize: 16,
+      color: colors.onPrimary,
       fontVariant: ['tabular-nums'],
     },
-    weekHint: { marginTop: 14, fontFamily: fonts.medium, fontSize: 13.5, color: colors.icon },
+    dayNumberToday: { color: '#0045F5' },
+    weekHint: { marginTop: 6, fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
 
     prGrid: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     prTile: {
@@ -643,31 +735,55 @@ function createStyles(colors: ThemeColors) {
       textAlign: 'center',
     },
 
-    link: {
-      height: 64,
+    workoutsCard: {
+      height: 104,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
-      paddingLeft: 12,
-      paddingRight: 18,
-      borderRadius: 24,
+      gap: 14,
+      paddingLeft: 16,
+      paddingRight: 70,
+      overflow: 'hidden',
+      borderRadius: 28,
       borderCurve: 'continuous',
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
       boxShadow: shadows.card,
     },
-    linkPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.tilePressed },
-    linkIcon: {
-      width: 40,
-      height: 40,
-      alignItems: 'center',
-      justifyContent: 'center',
+    workoutsCardPressed: { transform: [{ scale: 0.98 }] },
+    workoutsOrb: {
+      position: 'absolute',
+      right: -46,
+      top: -14,
+      width: 132,
+      height: 132,
       overflow: 'hidden',
-      borderRadius: 14,
-      borderCurve: 'continuous',
+      borderRadius: 66,
+      opacity: 0.95,
     },
-    linkTitle: { flex: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.text },
-    linkCount: { fontFamily: fonts.medium, fontSize: 14, color: colors.icon },
+    workoutsOrbArrow: {
+      position: 'absolute',
+      right: 18,
+      top: 0,
+      bottom: 0,
+      justifyContent: 'center',
+    },
+    workoutsIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center' },
+    workoutsCopy: { flex: 1, gap: 1 },
+    workoutsEyebrow: {
+      fontFamily: fonts.semiBold,
+      fontSize: 10.5,
+      letterSpacing: 1.3,
+      color: colors.brandAccent,
+    },
+    workoutsTitle: {
+      paddingRight: 4,
+      fontFamily: fonts.display,
+      fontSize: 25,
+      lineHeight: 30,
+      letterSpacing: -0.7,
+      color: colors.text,
+    },
+    workoutsCount: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.icon },
   });
 }

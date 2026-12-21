@@ -10,6 +10,7 @@ import {
   subscribeFeed,
   subscribeFollows,
   subscribePresence,
+  subscribeSocialEnabled,
 } from './social';
 
 const NO_FOLLOWS = { outgoing: [] as Follow[], incoming: [] as Follow[] };
@@ -156,4 +157,23 @@ export function useKudos(postIds: string[]) {
   };
 
   return { given, toggle };
+}
+
+/** Whether social features are on for this account. Undefined until it's known. */
+export function useSocialEnabled() {
+  const { user } = useAuth();
+  const uid = user?.uid ?? null;
+  const [state, setState] = useState<{ uid: string; enabled: boolean } | null>(null);
+  useEffect(() => {
+    if (!uid) return;
+    return subscribeSocialEnabled(
+      uid,
+      (enabled) => setState({ uid, enabled }),
+      (cause) => {
+        console.warn('Could not load the social setting', cause);
+        setState({ uid, enabled: true });
+      },
+    );
+  }, [uid]);
+  return state?.uid === uid ? state.enabled : undefined;
 }

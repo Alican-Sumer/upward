@@ -28,7 +28,7 @@ import { localDayKey, workoutStreak } from '../workoutDays';
 import { loadPreference, loadWorkoutHistory, savePreference } from '../workoutHistory';
 import { getFirebaseServices } from './firebase';
 
-export type PublicProfile = { uid: string; displayName: string };
+export type PublicProfile = { uid: string; displayName: string; socialEnabled: boolean };
 
 export type Follow = {
   followerUid: string;
@@ -111,13 +111,61 @@ export async function searchProfiles(text: string, myUid: string): Promise<Publi
     ),
   );
   return snapshot.docs
-    .map((item) => ({ uid: item.id, displayName: String(item.data().displayName ?? '') }))
-    .filter((profile) => profile.uid !== myUid && profile.displayName);
+    .map((item) => readProfile(item.id, item.data()))
+    // People with social turned off don't show up in search.
+    .filter((profile) => profile.uid !== myUid && profile.displayName && profile.socialEnabled);
+}
+
+function readProfile(uid: string, data: Record<string, unknown>): PublicProfile {
+  return {
+    uid,
+    displayName: String(data.displayName ?? ''),
+    socialEnabled: data.socialEnabled !== false,
+  };
 }
 
 export async function loadProfile(uid: string): Promise<PublicProfile | null> {
   const snapshot = await getDoc(doc(db(), 'profiles', uid));
-  return snapshot.exists() ? { uid, displayName: String(snapshot.data().displayName ?? '') } : null;
+  return snapshot.exists() ? readProfile(uid, snapshot.data()) : null;
+}
+
+// --- Social on or off ---------------------------------------------------------------------------
+
+/** Whether the user takes part in Discover and Party Queue, kept live. Undefined while loading. */
+export function subscribeSocialEnabled(
+  myUid: string,
+  onChange: (enabled: boolean) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(
+    doc(db(), 'profiles', myUid),
+    (snapshot) => onChange(snapshot.data()?.socialEnabled !== false),
+    onError,
+  );
+}
+
+export async function isSocialEnabled(myUid: string) {
+  return (await loadProfile(myUid))?.socialEnabled !== false;
+}
+
+/**
+ * Turns social features on or off for the account. Off hides the user from search, stops
+ * follow requests, posts, "training now" and party invites, and takes their shared workouts
+ * off Discover. The people they follow are kept, so turning it back on restores their feed.
+ */
+export async function setSocialEnabled(myUid: string, enabled: boolean) {
+  await updateDoc(doc(db(), 'profiles', myUid), {
+    socialEnabled: enabled,
+    updatedAt: serverTimestamp(),
+  });
+  if (enabled) return;
+  await deleteDoc(doc(db(), 'presence', myUid)).catch(() => {});
+  const posts = await getDocs(query(collection(db(), 'posts'), where('ownerUid', '==', myUid)));
+  for (const group of chunks(posts.docs, 400)) {
+    const batch = writeBatch(db());
+    for (const post of group) batch.delete(post.ref);
+    await batch.commit();
+  }
 }
 
 const followId = (follower: string, followee: string) => `${follower}_${followee}`;
@@ -452,7 +500,7 @@ function postFromWorkout(workout: PastWorkout) {
  */
 export async function shareLatestWorkout(myUid: string) {
   const setting = await loadShareSetting();
-  if (setting === 'off') return;
+  if (setting === 'off' || !(await isSocialEnabled(myUid))) return;
   const history = await loadWorkoutHistory(myUid);
   const latest = history[0];
   if (!latest || latest.exercises.every((exercise) => exercise.sets.length === 0)) return;

@@ -9,7 +9,16 @@ import { BrandFill } from '../common/BrandFill';
 import { FlameIcon } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
-import { type FeedItem, useFeed, useFollows, useKudos, usePresence } from '../../backend/useSocial';
+import { setSocialEnabled } from '../../backend/social';
+import {
+  type FeedItem,
+  useFeed,
+  useFollows,
+  useKudos,
+  usePresence,
+  useSocialEnabled,
+} from '../../backend/useSocial';
+import { useAuth } from '../providers/AuthProvider';
 import type { ActiveFriend, MilestonePost, WorkoutPost } from '../../discoverData';
 import type { MuscleGroup } from '../../exerciseLibrary';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
@@ -95,6 +104,108 @@ function toCard(post: FeedItem): WorkoutPost | MilestonePost {
 
 /** A social feed of the workouts, PRs and milestones of people the user follows. */
 export function DiscoverScreen() {
+  const social = useSocialEnabled();
+  if (social === false) return <SocialOff />;
+  return <FeedScreen />;
+}
+
+/** Discover with social turned off: what it is, and one tap to turn it back on. */
+function SocialOff() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reduced = useReducedMotion();
+  const [float] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (reduced) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(float, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(float, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [float, reduced]);
+
+  const turnOn = async () => {
+    if (!user || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await setSocialEnabled(user.uid, true);
+    } catch (cause) {
+      console.warn('Could not turn social on', cause);
+      setError('That didn’t go through. Check your connection and try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.screen}>
+      <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+      <View style={[styles.offContent, { paddingTop: insets.top + 14 }]}>
+        <Text accessibilityRole="header" style={styles.screenTitle} maxFontSizeMultiplier={1}>
+          Discover
+        </Text>
+        <View style={styles.offCenter}>
+          <Animated.View
+            style={[
+              styles.offBadge,
+              { transform: [{ translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, -8] }) }] },
+            ]}
+          >
+            <View style={styles.offBadgeInner}>
+              <PeopleIcon size={40} />
+            </View>
+            <View style={styles.offSlash} />
+          </Animated.View>
+          <Text style={styles.offTitle} maxFontSizeMultiplier={1.1}>
+            Social is turned off
+          </Text>
+          <Text style={styles.offBody} maxFontSizeMultiplier={1.15}>
+            Turn it on to see your friends’ workouts, share yours, and work out together with
+            Party Queue.
+          </Text>
+          {error && (
+            <Text accessibilityRole="alert" style={styles.offError} maxFontSizeMultiplier={1.15}>
+              {error}
+            </Text>
+          )}
+          <HapticPressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void turnOn()}
+            style={({ pressed }) => [styles.offButton, pressed && styles.actionPressed]}
+          >
+            {busy ? (
+              <ActivityIndicator color={colors.brandDeep} />
+            ) : (
+              <Text style={styles.offButtonText} maxFontSizeMultiplier={1.15}>
+                Turn on Social
+              </Text>
+            )}
+          </HapticPressable>
+          <HapticPressable
+            accessibilityRole="link"
+            onPress={() => router.push('/settings')}
+            hitSlop={8}
+            style={({ pressed }) => pressed && styles.actionPressed}
+          >
+            <Text style={styles.offLink} maxFontSizeMultiplier={1.15}>
+              Open Settings
+            </Text>
+          </HapticPressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function FeedScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -242,9 +353,9 @@ export function DiscoverScreen() {
   );
 }
 
-function PeopleIcon() {
+function PeopleIcon({ size = 20 }: { size?: number }) {
   return (
-    <Svg width={20} height={20} viewBox="0 0 20 20" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 20 20" fill="none">
       <Path
         d="M7.5 9.2C9.2 9.2 10.5 7.9 10.5 6.2C10.5 4.5 9.2 3.2 7.5 3.2C5.8 3.2 4.5 4.5 4.5 6.2C4.5 7.9 5.8 9.2 7.5 9.2Z M1.8 16.6C2.4 13.9 4.7 12 7.5 12C10.3 12 12.6 13.9 13.2 16.6 M13.2 9C14.6 9 15.7 7.9 15.7 6.5C15.7 5.1 14.6 4 13.2 4 M15 12.3C16.6 12.9 17.8 14.4 18.2 16.2"
         stroke="#FFFFFF"
@@ -992,6 +1103,72 @@ function createStyles(colors: ThemeColors) {
     },
 
     loading: { marginTop: 40 },
+    offContent: { flex: 1, paddingHorizontal: 20 },
+    offCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 120 },
+    offBadge: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center' },
+    offBadgeInner: {
+      width: 112,
+      height: 112,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 56,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.35)',
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+      boxShadow: '0 0 40px rgba(255, 255, 255, 0.25)',
+    },
+    offSlash: {
+      position: 'absolute',
+      width: 82,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: '#FFFFFF',
+      transform: [{ rotate: '-45deg' }],
+    },
+    offTitle: {
+      marginTop: 28,
+      fontFamily: fonts.display,
+      fontSize: 30,
+      letterSpacing: -0.8,
+      paddingRight: 4,
+      color: colors.onPrimary,
+      textAlign: 'center',
+    },
+    offBody: {
+      marginTop: 8,
+      maxWidth: 320,
+      fontFamily: fonts.medium,
+      fontSize: 15.5,
+      lineHeight: 22,
+      color: colors.onPrimaryMuted,
+      textAlign: 'center',
+    },
+    offError: {
+      marginTop: 12,
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      color: colors.onPrimary,
+      textAlign: 'center',
+    },
+    offButton: {
+      marginTop: 26,
+      height: 52,
+      minWidth: 220,
+      paddingHorizontal: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 26,
+      backgroundColor: colors.onPrimary,
+      boxShadow: '0 10px 28px rgba(0, 32, 120, 0.28)',
+    },
+    offButtonText: { fontFamily: fonts.semiBold, fontSize: 16.5, color: colors.brandDeep },
+    offLink: {
+      marginTop: 16,
+      fontFamily: fonts.semiBold,
+      fontSize: 14.5,
+      color: colors.onPrimary,
+      textDecorationLine: 'underline',
+    },
     errorText: {
       marginTop: 12,
       textAlign: 'center',

@@ -37,7 +37,8 @@ const MONTHS = [
 const PROFILE_ROW = 44;
 const MONTH_ROW = 46;
 const WEEKDAY_ROW = 24;
-const DATE_ROW = 56;
+// Tall enough for today's circle and its glow below the number, so neither is clipped.
+const DATE_ROW = 64;
 // Every date sits in a flame-sized box so streak and plain days line up.
 const DATE_CIRCLE = 38;
 const TOP_GAP = 10;
@@ -351,7 +352,7 @@ function createStyles(colors: ThemeColors) {
 
   grid: { overflow: 'hidden' },
   dateRow: { height: DATE_ROW, flexDirection: 'row' },
-  dateCell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  dateCell: { flex: 1, alignItems: 'center', justifyContent: 'flex-start' },
   dateBox: { width: FLAME_BADGE_WIDTH, height: FLAME_BADGE_HEIGHT },
   // Centered on the flame's round body, so the number sits in the same place either way.
   todayCircle: {

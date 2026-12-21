@@ -2,23 +2,27 @@ import { useEffect, useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { CheckIcon } from '../common/icons';
-import { type Friend, firstName, initials } from '../../friends';
+import type { PartyMember } from '../../backend/party';
+import { useParty } from '../../backend/useParty';
+import { firstName, initials } from '../../friends';
 import { fonts } from '../../theme';
-
-// Mocked until there's a backend: each friend finishes a set every so often, like a real
-// lifter with rest in between.
-const FIRST_SET_MS = [25_000, 60_000] as const;
-const NEXT_SET_MS = [45_000, 110_000] as const;
-
-function between([low, high]: readonly [number, number]) {
-  return low + Math.random() * (high - low);
-}
 
 /**
  * The rest of the party, on the live workout screen: who's in, and how far each friend has
- * got through their own copy of the routine.
+ * got through their own copy of the routine. Live from each member's progress.
  */
-export function PartyStrip({ friends, totalSets }: { friends: Friend[]; totalSets: number }) {
+export function PartyStrip({
+  partyId,
+  myUid,
+  totalSets,
+}: {
+  partyId: string;
+  myUid: string;
+  totalSets: number;
+}) {
+  const { members } = useParty(partyId);
+  const friends = members.filter((member) => member.uid !== myUid && member.state === 'joined');
+  if (friends.length === 0) return null;
   return (
     <View style={styles.section}>
       <Text style={styles.label} maxFontSizeMultiplier={1}>
@@ -29,32 +33,17 @@ export function PartyStrip({ friends, totalSets }: { friends: Friend[]; totalSet
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.row}
       >
-        {friends.map((friend, i) => (
-          <FriendChip key={friend.id} friend={friend} totalSets={totalSets} order={i} />
+        {friends.map((friend) => (
+          <FriendChip key={friend.uid} friend={friend} totalSets={totalSets} />
         ))}
       </ScrollView>
     </View>
   );
 }
 
-function FriendChip({
-  friend,
-  totalSets,
-  order,
-}: {
-  friend: Friend;
-  totalSets: number;
-  order: number;
-}) {
-  const [sets, setSets] = useState(0);
-  const finished = totalSets > 0 && sets >= totalSets;
-
-  useEffect(() => {
-    if (finished) return;
-    const wait = sets === 0 ? between(FIRST_SET_MS) + order * 4000 : between(NEXT_SET_MS);
-    const timer = setTimeout(() => setSets((n) => n + 1), wait);
-    return () => clearTimeout(timer);
-  }, [sets, finished, order]);
+function FriendChip({ friend, totalSets }: { friend: PartyMember; totalSets: number }) {
+  const sets = friend.setsDone;
+  const finished = friend.finished || (totalSets > 0 && sets >= totalSets);
 
   // A quick bump whenever they log a set.
   const [bump] = useState(() => new Animated.Value(1));

@@ -290,3 +290,94 @@ describe('Discover rules', () => {
     await assertSucceeds(deleteDoc(doc(as('alice'), 'presence/alice')));
   });
 });
+
+/** Alice follows Bob, and Bob accepts. */
+async function aliceFollowsBob() {
+  await follow(as('alice'), 'alice', 'bob');
+  await updateDoc(doc(as('bob'), 'follows/alice_bob'), { status: 'accepted', updatedAt: serverTimestamp() });
+}
+
+function startParty(db: ReturnType<typeof as>, id: string, leader: string, invited: string[]) {
+  const batch = writeBatch(db);
+  const everyone = [leader, ...invited];
+  batch.set(doc(db, `parties/${id}`), {
+    leaderUid: leader,
+    memberUids: everyone,
+    names: Object.fromEntries(everyone.map((uid) => [uid, uid])),
+    status: 'lobby',
+    routine: null,
+    routineVersion: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  for (const uid of everyone) {
+    batch.set(doc(db, `parties/${id}/members/${uid}`), {
+      uid, name: uid, state: uid === leader ? 'joined' : 'invited',
+      readyFor: 0, setsDone: 0, finished: false, updatedAt: serverTimestamp(),
+    });
+  }
+  return batch.commit();
+}
+
+describe('Party Queue rules', () => {
+  it('lets a leader invite only people they follow', async () => {
+    await assertFails(startParty(as('alice'), 'p1', 'alice', ['bob']));
+    await aliceFollowsBob();
+    await assertFails(startParty(as('alice'), 'p1', 'alice', ['bob', 'carol']));
+    await assertFails(startParty(as('alice'), 'p1', 'alice', ['bob', 'bob']));
+    await assertFails(startParty(as('bob'), 'p1', 'alice', ['bob']));
+    await assertSucceeds(startParty(as('alice'), 'p1', 'alice', ['bob']));
+  });
+
+  it('runs the lobby: invites, joining, readying up and progress', async () => {
+    await aliceFollowsBob();
+    await startParty(as('alice'), 'p1', 'alice', ['bob']);
+    const bob = as('bob');
+    await assertSucceeds(
+      getDocs(query(collection(bob, 'parties'), where('memberUids', 'array-contains', 'bob'), where('status', '==', 'lobby'))),
+    );
+    await assertFails(getDoc(doc(as('carol'), 'parties/p1')));
+    await assertFails(getDocs(collection(as('carol'), 'parties/p1/members')));
+    await assertSucceeds(getDocs(collection(bob, 'parties/p1/members')));
+
+    await assertSucceeds(updateDoc(doc(bob, 'parties/p1/members/bob'), { state: 'joined', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'parties/p1/members/alice'), { readyFor: 1, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'parties/p1'), { status: 'live', updatedAt: serverTimestamp() }));
+
+    const alice = as('alice');
+    const routine = { id: 'r', name: 'Push', session: 'Push', summary: '', exercises: [{ name: 'Bench Press', sets: 3, reps: '8' }] };
+    await assertSucceeds(updateDoc(doc(alice, 'parties/p1'), { routine, routineVersion: 1, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'parties/p1'), { routineVersion: 0, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'parties/p1'), { memberUids: ['alice', 'bob', 'carol'], updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(bob, 'parties/p1/members/bob'), { readyFor: 1, updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(alice, 'parties/p1'), { status: 'live', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(bob, 'parties/p1/members/bob'), { setsDone: 3, finished: true, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'parties/p1/members/bob'), { setsDone: -1, updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(doc(bob, 'parties/p1')));
+    await assertSucceeds(updateDoc(doc(alice, 'parties/p1'), { status: 'ended', updatedAt: serverTimestamp() }));
+  });
+});
+
+describe('Turning social off', () => {
+  it('only lets the owner flip their own switch', async () => {
+    await assertFails(updateDoc(doc(as('bob'), 'profiles/alice'), { socialEnabled: false, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(as('alice'), 'profiles/alice'), { displayName: 'Someone else', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as('alice'), 'profiles/alice'), { socialEnabled: false, updatedAt: serverTimestamp() }));
+  });
+
+  it('stops posts, presence, follows and parties while it’s off', async () => {
+    await aliceFollowsBob();
+    await updateDoc(doc(as('alice'), 'profiles/alice'), { socialEnabled: false, updatedAt: serverTimestamp() });
+    await assertFails(setDoc(doc(as('alice'), 'posts/a1'), post('alice', 'public')));
+    await assertFails(
+      setDoc(doc(as('alice'), 'presence/alice'), { uid: 'alice', name: 'alice', doing: 'Push', active: true, updatedAt: serverTimestamp() }),
+    );
+    await assertFails(follow(as('carol'), 'carol', 'alice'));
+    await assertFails(follow(as('alice'), 'alice', 'carol'));
+    await assertFails(startParty(as('alice'), 'p1', 'alice', ['bob']));
+
+    await updateDoc(doc(as('alice'), 'profiles/alice'), { socialEnabled: true, updatedAt: serverTimestamp() });
+    await assertSucceeds(setDoc(doc(as('alice'), 'posts/a1'), post('alice', 'public')));
+    await assertSucceeds(follow(as('carol'), 'carol', 'alice'));
+  });
+});

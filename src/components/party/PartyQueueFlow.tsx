@@ -20,7 +20,21 @@ import { buttonHaptic, HapticPressable, successHaptic } from '../common/HapticPr
 import { CheckIcon, CloseIcon } from '../common/icons';
 import { PartyTheme, useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { Confetti } from '../workout/WorkoutCelebration';
-import { type Friend, FRIENDS, firstName, initials, MAX_PARTY_FRIENDS } from '../../friends';
+import {
+  confirmRoutine,
+  createParty,
+  leaveParty,
+  MAX_PARTY_FRIENDS,
+  type PartyMember,
+  reopenRoutine,
+  setPartyStatus,
+  setReady,
+} from '../../backend/party';
+import { setSocialEnabled } from '../../backend/social';
+import { useParty, usePartyFriends } from '../../backend/useParty';
+import { useSocialEnabled } from '../../backend/useSocial';
+import { type Friend, firstName, initials } from '../../friends';
+import { useAuth } from '../providers/AuthProvider';
 import { FREESTYLE, POPULAR_ROUTINES, type Routine } from '../../routines';
 import { useSavedRoutines } from '../../savedRoutines';
 import { fonts, partyConfetti, shadows, type ThemeColors } from '../../theme';
@@ -29,11 +43,6 @@ import { useReducedMotion } from '../../useReducedMotion';
 type Point = { x: number; y: number };
 
 const WASH_START_SCALE = 0.02;
-// How long each friend takes to ready up once you've confirmed: a base, a stagger, and a
-// random wobble, so they don't all tap at once.
-const FRIEND_READY_BASE_MS = 1300;
-const FRIEND_READY_STAGGER_MS = 900;
-const FRIEND_READY_JITTER_MS = 1100;
 // A short pause on "everyone's ready" before the countdown starts.
 const LAUNCH_DELAY_MS = 750;
 const BEATS = ['3', '2', '1', 'GO!'];
@@ -46,8 +55,15 @@ type Props = {
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
   onClose: () => void;
   /** Everyone's ready and the countdown has hit GO: the party workout takes over. */
-  onStart: (routine: Routine, friends: Friend[]) => void;
+  onStart: (routine: Routine, partyId: string, friends: Friend[]) => void;
+  /** Opens straight into this party's lobby, for someone who accepted an invite. */
+  joinPartyId?: string;
 };
+
+/** Someone in the party, as the lobby and the live strip show them. */
+function asFriend(member: PartyMember): Friend {
+  return { id: member.uid, name: member.name, handle: '', activity: '', online: true };
+}
 
 /**
  * Party Queue: invite friends over the blurred home screen, then wash into a pink lobby
@@ -61,13 +77,15 @@ export function PartyQueueFlow(props: Props) {
   );
 }
 
-function Flow({ visible, blurTarget, onClose, onStart }: Props) {
+function Flow({ visible, blurTarget, onClose, onStart, joinPartyId }: Props) {
+  const { user, profile } = useAuth();
   const styles = useStyles();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
-  const [stage, setStage] = useState<'invite' | 'lobby'>('invite');
-  const [invited, setInvited] = useState<Friend[]>([]);
+  const [stage, setStage] = useState<'invite' | 'lobby'>(joinPartyId ? 'lobby' : 'invite');
+  const [partyId, setPartyId] = useState<string | null>(joinPartyId ?? null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   if (visible && !mounted) setMounted(true);
   useEffect(() => {
@@ -85,9 +103,22 @@ function Flow({ visible, blurTarget, onClose, onStart }: Props) {
   const [wash, setWash] = useState<Point | null>(null);
   const [washScale] = useState(() => new Animated.Value(WASH_START_SCALE));
   const [washInverse] = useState(() => Animated.divide(1, washScale));
-  const sendInvites = (friends: Friend[], center: Point) => {
-    if (wash) return;
-    setInvited(friends);
+  const sendInvites = async (friends: Friend[], center: Point) => {
+    if (wash || !user) return;
+    setInviteError(null);
+    try {
+      const name = profile?.displayName || user.displayName || 'Upward member';
+      setPartyId(
+        await createParty(
+          { uid: user.uid, name },
+          friends.map((friend) => ({ uid: friend.id, name: friend.name })),
+        ),
+      );
+    } catch (error) {
+      console.warn('Could not start the party', error);
+      setInviteError('The invites didn’t send. Please try again.');
+      return;
+    }
     setWash(center);
     washScale.setValue(WASH_START_SCALE);
     Animated.timing(washScale, {
@@ -114,7 +145,12 @@ function Flow({ visible, blurTarget, onClose, onStart }: Props) {
       pointerEvents={visible ? 'auto' : 'none'}
     >
       {stage === 'invite' && (
-        <InviteStep blurTarget={blurTarget} onClose={onClose} onInvite={sendInvites} />
+        <InviteStep
+          blurTarget={blurTarget}
+          onClose={onClose}
+          onInvite={(friends, center) => void sendInvites(friends, center)}
+          error={inviteError}
+        />
       )}
       {wash && (
         <Wash
@@ -126,8 +162,14 @@ function Flow({ visible, blurTarget, onClose, onStart }: Props) {
           style={styles.wash}
         />
       )}
-      {stage === 'lobby' && (
-        <Lobby friends={invited} onLeave={onClose} onStart={onStart} active={visible} />
+      {stage === 'lobby' && partyId && user && (
+        <Lobby
+          partyId={partyId}
+          myUid={user.uid}
+          onLeave={onClose}
+          onStart={(routine, friends) => onStart(routine, partyId, friends)}
+          active={visible}
+        />
       )}
     </Animated.View>
   );
@@ -140,13 +182,19 @@ function InviteStep({
   blurTarget,
   onClose,
   onInvite,
+  error,
 }: {
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
   onClose: () => void;
   onInvite: (friends: Friend[], center: Point) => void;
+  error: string | null;
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
+  const { friends: FRIENDS, loaded } = usePartyFriends();
+  const social = useSocialEnabled();
+  const { user } = useAuth();
+  const [turningOn, setTurningOn] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const full = selected.length >= MAX_PARTY_FRIENDS;
   const toggle = (id: string) =>
@@ -199,6 +247,35 @@ function InviteStep({
             contentContainerStyle={styles.friendListContent}
             showsVerticalScrollIndicator={false}
           >
+            {social === false && (
+              <View style={styles.socialOff}>
+                <Text style={styles.noFriends} maxFontSizeMultiplier={1.2}>
+                  Social is turned off, so there’s nobody to invite. Turn it on to party up.
+                </Text>
+                <HapticPressable
+                  accessibilityRole="button"
+                  disabled={turningOn || !user}
+                  onPress={() => {
+                    if (!user) return;
+                    setTurningOn(true);
+                    setSocialEnabled(user.uid, true)
+                      .catch((cause) => console.warn('Could not turn social on', cause))
+                      .finally(() => setTurningOn(false));
+                  }}
+                  style={({ pressed }) => [styles.socialOffButton, pressed && styles.pressed]}
+                >
+                  <BrandFill style={StyleSheet.absoluteFill} />
+                  <Text style={styles.inviteButtonText} maxFontSizeMultiplier={1.2}>
+                    {turningOn ? 'Turning on…' : 'Turn on Social'}
+                  </Text>
+                </HapticPressable>
+              </View>
+            )}
+            {social !== false && loaded && FRIENDS.length === 0 && (
+              <Text style={styles.noFriends} maxFontSizeMultiplier={1.2}>
+                Follow people on Discover to invite them. Anyone you follow shows up here.
+              </Text>
+            )}
             {FRIENDS.map((friend) => {
               const on = selected.includes(friend.id);
               const disabled = full && !on;
@@ -229,7 +306,7 @@ function InviteStep({
                         numberOfLines={1}
                         maxFontSizeMultiplier={1.2}
                       >
-                        {friend.handle} · {friend.activity}
+                        {friend.activity}
                       </Text>
                     </View>
                   </View>
@@ -245,6 +322,12 @@ function InviteStep({
               );
             })}
           </ScrollView>
+
+          {error && (
+            <Text accessibilityRole="alert" style={styles.inviteError} maxFontSizeMultiplier={1.2}>
+              {error}
+            </Text>
+          )}
 
           <HapticPressable
             ref={inviteRef}
@@ -284,12 +367,14 @@ function InviteStep({
 // Lobby
 
 function Lobby({
-  friends,
+  partyId,
+  myUid,
   onLeave,
   onStart,
   active,
 }: {
-  friends: Friend[];
+  partyId: string;
+  myUid: string;
   onLeave: () => void;
   onStart: (routine: Routine, friends: Friend[]) => void;
   /** False while the whole flow fades out, so nothing in it reacts any more. */
@@ -299,46 +384,69 @@ function Lobby({
   const insets = useSafeAreaInsets();
   const lobbyBlur = useRef<ComponentRef<typeof View>>(null);
   const savedRoutines = useSavedRoutines();
+  const { party, members } = useParty(partyId);
+  const leading = party?.leaderUid === myUid;
 
   const [source, setSource] = useState<'mine' | 'popular'>('mine');
   const routines = source === 'mine' ? [FREESTYLE, ...savedRoutines] : POPULAR_ROUTINES;
-  const [routine, setRoutine] = useState<Routine | null>(null);
-  const [leaderReady, setLeaderReady] = useState(false);
-  const [readyIds, setReadyIds] = useState<string[]>([]);
+  // The leader's pick before confirming it; after that the party's routine is the plan.
+  const [picked, setPicked] = useState<Routine | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Once you confirm, your friends ready up one by one (mocked until there's a real backend).
-  useEffect(() => {
-    if (!leaderReady) return;
-    const timers = friends.map((friend, i) =>
-      setTimeout(
-        () => {
-          setReadyIds((ids) => (ids.includes(friend.id) ? ids : [...ids, friend.id]));
-          buttonHaptic();
-        },
-        FRIEND_READY_BASE_MS + i * FRIEND_READY_STAGGER_MS + Math.random() * FRIEND_READY_JITTER_MS,
-      ),
-    );
-    return () => timers.forEach(clearTimeout);
-  }, [leaderReady, friends]);
+  const version = party?.routineVersion ?? 0;
+  const confirmed = party?.routine ? (party.routine as Routine) : null;
+  const ready = (member: PartyMember) => !!confirmed && version > 0 && member.readyFor === version;
+  // Everyone still in it: the leader, who's joined, and who hasn't answered yet.
+  const inParty = members.filter((member) => member.state === 'joined' || member.state === 'invited');
+  const me = members.find((member) => member.uid === myUid);
+  const others = inParty
+    .filter((member) => member.uid !== myUid)
+    .sort((x, y) => Number(y.uid === party?.leaderUid) - Number(x.uid === party?.leaderUid));
+  const iAmReady = me ? ready(me) : false;
+  const allReady = !!confirmed && inParty.length > 0 && inParty.every(ready);
+  const launching = party?.status === 'live' && !!confirmed;
 
-  const allReady = leaderReady && friends.every((friend) => readyIds.includes(friend.id));
+  const run = (task: Promise<unknown>) =>
+    task.catch((cause) => {
+      console.warn('Party update failed', cause);
+      setError('That didn’t go through. Check your connection and try again.');
+    });
+
+  // The leader starts it once everyone's ready; then everyone's countdown runs together.
   useEffect(() => {
-    if (!allReady) return;
+    if (!allReady || !leading || party?.status !== 'lobby') return;
     successHaptic();
-    const timer = setTimeout(() => setLaunching(true), LAUNCH_DELAY_MS);
+    const timer = setTimeout(() => void run(setPartyStatus(partyId, 'live')), LAUNCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [allReady]);
+  }, [allReady, leading, party?.status, partyId]);
+
+  // A member readying up gives everyone a little tap.
+  const readyCount = inParty.filter(ready).length;
+  const lastReady = useRef(readyCount);
+  useEffect(() => {
+    if (readyCount > lastReady.current) buttonHaptic();
+    lastReady.current = readyCount;
+  }, [readyCount]);
 
   const confirm = () => {
-    if (!routine) return;
-    setLeaderReady(true);
+    if (!picked) return;
+    const next = version + 1;
+    setError(null);
+    void run(confirmRoutine(partyId, picked, next).then(() => setReady(partyId, myUid, next)));
   };
   // Changing the routine puts everyone back to Not Ready, so they all agree to the new plan.
   const change = () => {
-    setLeaderReady(false);
-    setReadyIds([]);
+    setError(null);
+    void run(reopenRoutine(partyId, version + 1));
+  };
+  const toggleReady = () => {
+    setError(null);
+    void run(setReady(partyId, myUid, iAmReady ? 0 : version));
+  };
+  const leave = () => {
+    void run(leading ? setPartyStatus(partyId, 'ended') : leaveParty(partyId, myUid));
+    onLeave();
   };
 
   useEffect(() => {
@@ -367,12 +475,29 @@ function Lobby({
     transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }],
   };
 
-  const waitingOn = friends.filter((friend) => !readyIds.includes(friend.id));
-  const heading = allReady
-    ? "Everyone's ready!"
-    : leaderReady
-      ? `Waiting on ${waitingOn.map((friend) => firstName(friend.name)).join(', ')}`
-      : 'Pick the routine';
+  const leaderName = party ? firstName(party.names[party.leaderUid] ?? 'The leader') : '';
+  const waitingOn = inParty.filter((member) => !ready(member) && member.uid !== myUid);
+  const ended = party === null || party?.status === 'ended';
+  const heading = ended
+    ? 'This party has ended'
+    : allReady
+      ? "Everyone's ready!"
+      : !confirmed
+        ? leading
+          ? 'Pick the routine'
+          : `${leaderName} is picking the routine`
+        : iAmReady
+          ? waitingOn.length
+            ? `Waiting on ${waitingOn.map((member) => firstName(member.name)).join(', ')}`
+            : 'Starting…'
+          : 'Ready up when you are';
+
+  const detailFor = (member: PartyMember) =>
+    member.uid === party?.leaderUid
+      ? 'Party leader'
+      : member.state === 'invited'
+        ? 'Invited'
+        : 'In the party';
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -386,7 +511,7 @@ function Lobby({
           <View style={styles.lobbyTop}>
             <View style={styles.lobbyTitles}>
               <Text style={styles.lobbyEyebrow} maxFontSizeMultiplier={1}>
-                PARTY QUEUE · {friends.length + 1}
+                PARTY QUEUE · {Math.max(1, inParty.length)}
               </Text>
               <Text
                 accessibilityRole="header"
@@ -402,7 +527,7 @@ function Lobby({
               accessibilityRole="button"
               accessibilityLabel="Leave party"
               hitSlop={8}
-              onPress={() => setLeaving(true)}
+              onPress={() => (ended ? onLeave() : setLeaving(true))}
               style={({ pressed }) => [styles.glassRound, pressed && styles.roundPressed]}
             >
               <CloseIcon color="#FFFFFF" />
@@ -414,13 +539,13 @@ function Lobby({
             contentContainerStyle={styles.membersContent}
             showsVerticalScrollIndicator={false}
           >
-            <MemberRow name="You" detail="Party leader" ready={leaderReady} />
-            {friends.map((friend) => (
+            <MemberRow name="You" detail={leading ? 'Party leader' : 'In the party'} ready={iAmReady} />
+            {others.map((member) => (
               <MemberRow
-                key={friend.id}
-                name={friend.name}
-                detail={friend.handle}
-                ready={readyIds.includes(friend.id)}
+                key={member.uid}
+                name={member.name}
+                detail={detailFor(member)}
+                ready={ready(member)}
               />
             ))}
           </ScrollView>
@@ -430,45 +555,71 @@ function Lobby({
               <Text style={styles.sectionLabel} maxFontSizeMultiplier={1}>
                 ROUTINE
               </Text>
-              <View style={styles.sourceChips}>
-                {(['mine', 'popular'] as const).map((id) => (
-                  <HapticPressable
-                    key={id}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: source === id, disabled: leaderReady }}
-                    disabled={leaderReady}
-                    onPress={() => setSource(id)}
-                    style={[styles.sourceChip, source === id && styles.sourceChipOn]}
-                  >
-                    <Text
-                      style={[styles.sourceChipText, source === id && styles.sourceChipTextOn]}
-                      maxFontSizeMultiplier={1.1}
+              {leading && !confirmed && (
+                <View style={styles.sourceChips}>
+                  {(['mine', 'popular'] as const).map((id) => (
+                    <HapticPressable
+                      key={id}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: source === id }}
+                      onPress={() => setSource(id)}
+                      style={[styles.sourceChip, source === id && styles.sourceChipOn]}
                     >
-                      {id === 'mine' ? 'Yours' : 'Popular'}
-                    </Text>
-                  </HapticPressable>
-                ))}
-              </View>
+                      <Text
+                        style={[styles.sourceChipText, source === id && styles.sourceChipTextOn]}
+                        maxFontSizeMultiplier={1.1}
+                      >
+                        {id === 'mine' ? 'Yours' : 'Popular'}
+                      </Text>
+                    </HapticPressable>
+                  ))}
+                </View>
+              )}
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tiles}
-              style={leaderReady && styles.tilesLocked}
-            >
-              {routines.map((item) => (
-                <RoutineTile
-                  key={item.id}
-                  routine={item}
-                  selected={routine?.id === item.id}
-                  disabled={leaderReady}
-                  onPress={() => setRoutine(item)}
-                />
-              ))}
-            </ScrollView>
+            {confirmed ? (
+              <View style={styles.tiles}>
+                <RoutineTile routine={confirmed} selected disabled onPress={() => {}} />
+              </View>
+            ) : leading ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.tiles}
+              >
+                {routines.map((item) => (
+                  <RoutineTile
+                    key={item.id}
+                    routine={item}
+                    selected={picked?.id === item.id}
+                    disabled={false}
+                    onPress={() => setPicked(item)}
+                  />
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={styles.waitingText} maxFontSizeMultiplier={1.2}>
+                {ended ? 'The leader closed this party.' : `${leaderName} picks what everyone does.`}
+              </Text>
+            )}
 
-            {leaderReady ? (
+            {error && (
+              <Text accessibilityRole="alert" style={styles.lobbyError} maxFontSizeMultiplier={1.2}>
+                {error}
+              </Text>
+            )}
+
+            {ended ? (
+              <HapticPressable
+                accessibilityRole="button"
+                onPress={onLeave}
+                style={({ pressed }) => [styles.confirmButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.confirmButtonText} maxFontSizeMultiplier={1.2}>
+                  Close
+                </Text>
+              </HapticPressable>
+            ) : leading && confirmed ? (
               <HapticPressable
                 accessibilityRole="button"
                 accessibilityHint="Puts everyone back to Not Ready"
@@ -484,15 +635,15 @@ function Lobby({
                   Change Routine
                 </Text>
               </HapticPressable>
-            ) : (
+            ) : leading ? (
               <HapticPressable
                 accessibilityRole="button"
-                disabled={!routine}
+                disabled={!picked}
                 onPress={confirm}
                 style={({ pressed }) => [
                   styles.confirmButton,
                   pressed && styles.pressed,
-                  !routine && styles.confirmButtonDisabled,
+                  !picked && styles.confirmButtonDisabled,
                 ]}
               >
                 <Text
@@ -500,26 +651,54 @@ function Lobby({
                   numberOfLines={1}
                   maxFontSizeMultiplier={1.2}
                 >
-                  {routine ? `Confirm ${routine.name}` : 'Choose a routine'}
+                  {picked ? `Confirm ${picked.name}` : 'Choose a routine'}
+                </Text>
+              </HapticPressable>
+            ) : (
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: iAmReady, disabled: !confirmed }}
+                disabled={!confirmed || allReady}
+                onPress={toggleReady}
+                style={({ pressed }) => [
+                  iAmReady ? styles.ghostButton : styles.confirmButton,
+                  pressed && styles.pressed,
+                  !confirmed && styles.confirmButtonDisabled,
+                ]}
+              >
+                <Text
+                  style={iAmReady ? styles.ghostButtonText : styles.confirmButtonText}
+                  maxFontSizeMultiplier={1.2}
+                >
+                  {!confirmed ? 'Waiting for the routine' : iAmReady ? 'Not Ready' : 'I’m Ready'}
                 </Text>
               </HapticPressable>
             )}
           </View>
         </Animated.View>
 
-        {launching && routine && <Countdown onGo={() => onStart(routine, friends)} />}
+        {launching && confirmed && (
+          <Countdown
+            onGo={() =>
+              onStart(
+                confirmed,
+                inParty.filter((member) => member.uid !== myUid).map(asFriend),
+              )
+            }
+          />
+        )}
       </BlurTargetView>
 
       <ConfirmDialog
         visible={leaving}
         title="Leave the party?"
-        detail="Your invites will be cancelled."
+        detail={leading ? 'The party ends for everyone.' : 'The others carry on without you.'}
         confirmLabel="Leave Party"
         blurTarget={lobbyBlur}
         onCancel={() => setLeaving(false)}
         onConfirm={() => {
           setLeaving(false);
-          onLeave();
+          leave();
         }}
       />
     </View>
@@ -838,6 +1017,43 @@ function createStyles(colors: ThemeColors) {
     wash: { position: 'absolute', overflow: 'hidden' },
     pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
     hidden: { opacity: 0 },
+    socialOff: { alignItems: 'center', gap: 4, paddingBottom: 8 },
+    socialOffButton: {
+      height: 44,
+      paddingHorizontal: 22,
+      justifyContent: 'center',
+      overflow: 'hidden',
+      borderRadius: 22,
+    },
+    noFriends: {
+      paddingVertical: 18,
+      textAlign: 'center',
+      fontFamily: fonts.medium,
+      fontSize: 14.5,
+      lineHeight: 20,
+      color: colors.icon,
+    },
+    inviteError: {
+      marginTop: 10,
+      textAlign: 'center',
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      color: colors.danger,
+    },
+    waitingText: {
+      marginHorizontal: 22,
+      paddingVertical: 22,
+      fontFamily: fonts.medium,
+      fontSize: 15,
+      color: 'rgba(255, 255, 255, 0.85)',
+    },
+    lobbyError: {
+      marginHorizontal: 22,
+      marginBottom: 8,
+      fontFamily: fonts.medium,
+      fontSize: 14,
+      color: '#FFFFFF',
+    },
 
     invitePanel: {
       width: '100%',

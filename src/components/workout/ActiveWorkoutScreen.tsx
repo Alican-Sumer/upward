@@ -34,7 +34,13 @@ import { type Exercise, FREESTYLE, type Routine } from '../../routines';
 import { saveRoutine } from '../../savedRoutines';
 import { Stepper } from './Stepper';
 import { useAuth } from '../providers/AuthProvider';
-import { endPresence, loadShareSetting, shareLatestWorkout, startPresence } from '../../backend/social';
+import {
+  endPresence,
+  isSocialEnabled,
+  loadShareSetting,
+  shareLatestWorkout,
+  startPresence,
+} from '../../backend/social';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
@@ -136,6 +142,8 @@ type Props = {
   party?: ReactNode;
   /** Confetti colors, e.g. pink for a party workout. */
   confettiPalette?: readonly string[];
+  /** Called as sets are logged, e.g. to show the party how far along this workout is. */
+  onProgress?: (setsDone: number) => void;
 };
 
 /** The live workout: a running clock up top, then the exercise and set you're on. */
@@ -145,6 +153,7 @@ export function ActiveWorkoutScreen({
   partyWith,
   party,
   confettiPalette,
+  onProgress,
 }: Props) {
   const { user, profile } = useAuth();
   const [userId] = useState(user?.uid ?? LOCAL_USER_ID);
@@ -192,9 +201,9 @@ export function ActiveWorkoutScreen({
   useEffect(() => {
     if (userId === LOCAL_USER_ID || !presenceName) return;
     let active = true;
-    const shown = loadShareSetting()
-      .then(async (setting) => {
-        if (!active || setting === 'off') return false;
+    const shown = Promise.all([loadShareSetting(), isSocialEnabled(userId)])
+      .then(async ([setting, social]) => {
+        if (!active || setting === 'off' || !social) return false;
         await startPresence(userId, presenceName, routine.session || routine.name);
         return true;
       })
@@ -218,6 +227,13 @@ export function ActiveWorkoutScreen({
   const current = exercises[exerciseIndex];
   const logged = sessionLog[exerciseIndex] ?? [];
   const setsDone = sessionLog.reduce((sum, sets) => sum + (sets?.length ?? 0), 0);
+  const progress = useRef(onProgress);
+  useEffect(() => {
+    progress.current = onProgress;
+  });
+  useEffect(() => {
+    if (setsDone > 0) progress.current?.(setsDone);
+  }, [setsDone]);
   const totalSets = exercises.reduce((sum, exercise) => sum + exercise.sets, 0);
   const allDone = !freestyle && exercises.length > 0 && !current;
   const isLastSet =
