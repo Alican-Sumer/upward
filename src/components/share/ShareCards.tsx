@@ -1,417 +1,608 @@
+import { useFonts } from 'expo-font';
 import { LinearGradient } from 'expo-linear-gradient';
 import { type ComponentRef, forwardRef } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, type ImageSourcePropType, StyleSheet, Text, View } from 'react-native';
 
-import { brandGradient, fonts } from '../../theme';
-
-const LOGO_WHITE = require('../../../assets/brand/upward-wordmark-white.png');
-const LOGO_BLUE = require('../../../assets/brand/upward-wordmark.png');
+const LOGO = require('../../../assets/brand/upward-wordmark-white.png');
 // The wordmark's width over its height.
 const LOGO_RATIO = 1129 / 303;
 
 /** Story-sized: 9 wide by 16 tall. */
 export const CARD_ASPECT = 16 / 9;
 
-const INK = '#15181D';
-const INK_MUTED = '#7C838E';
-const BLUE = '#0045F5';
+/** The card's own type, loaded only where cards are drawn. */
+const CARD_FONTS = {
+  CardDisplay: require('../../../assets/fonts/Montserrat_800ExtraBold_Italic.ttf'),
+  CardLabel: require('../../../assets/fonts/PlusJakartaSans_500Medium.ttf'),
+  CardValue: require('../../../assets/fonts/PlusJakartaSans_800ExtraBold.ttf'),
+  CardJakartaDisplay: require('../../../assets/fonts/PlusJakartaSans_800ExtraBold_Italic.ttf'),
+  CardMontserratLabel: require('../../../assets/fonts/Montserrat_500Medium.ttf'),
+  CardMontserratValue: require('../../../assets/fonts/Montserrat_700Bold.ttf'),
+};
 
-export type ShareDesign = 'stats' | 'ticket';
+/** A face's vertical metrics, in ems: cap height, ascent (where the line box starts) and line. */
+type Face = { family: string; cap: number; ascent: number; line: number };
+
+const MONTSERRAT = { cap: 0.7, ascent: 0.968, line: 1.219 };
+const JAKARTA = { cap: 0.745, ascent: 1.038, line: 1.26 };
+
+/** Advance widths in ems, so the title and bar can be fitted the same way on every platform. */
+type Widths = { chars: Record<string, number>; average: number; overhang: number };
+
+const MONTSERRAT_ITALIC_WIDTHS: Widths = {
+  chars: {
+    ' ': 0.291,
+    A: 0.786,
+    B: 0.769,
+    C: 0.738,
+    D: 0.826,
+    E: 0.672,
+    F: 0.642,
+    G: 0.77,
+    H: 0.806,
+    I: 0.339,
+    J: 0.55,
+    K: 0.752,
+    L: 0.61,
+    M: 0.954,
+    N: 0.806,
+    O: 0.846,
+    P: 0.737,
+    Q: 0.846,
+    R: 0.74,
+    S: 0.647,
+    T: 0.635,
+    U: 0.772,
+    V: 0.766,
+    W: 1.172,
+    X: 0.737,
+    Y: 0.71,
+    Z: 0.679,
+    '0': 0.685,
+    '1': 0.405,
+    '2': 0.599,
+    '3': 0.603,
+    '4': 0.7,
+    '5': 0.607,
+    '6': 0.649,
+    '7': 0.632,
+    '8': 0.669,
+    '9': 0.649,
+    '&': 0.752,
+    "'": 0.242,
+    '-': 0.388,
+    '.': 0.283,
+    ',': 0.283,
+    '!': 0.301,
+    '?': 0.597,
+    ':': 0.283,
+    '/': 0.415,
+    '(': 0.369,
+    ')': 0.369,
+    '+': 0.609,
+    '•': 0.383,
+    '…': 0.858,
+  },
+  average: 0.74,
+  overhang: 0.1,
+};
+
+const JAKARTA_ITALIC_WIDTHS: Widths = {
+  chars: {
+    ' ': 0.18,
+    A: 0.732,
+    B: 0.696,
+    C: 0.788,
+    D: 0.742,
+    E: 0.589,
+    F: 0.587,
+    G: 0.809,
+    H: 0.732,
+    I: 0.287,
+    J: 0.396,
+    K: 0.687,
+    L: 0.547,
+    M: 0.912,
+    N: 0.742,
+    O: 0.882,
+    P: 0.649,
+    Q: 0.882,
+    R: 0.678,
+    S: 0.65,
+    T: 0.552,
+    U: 0.724,
+    V: 0.712,
+    W: 1.032,
+    X: 0.684,
+    Y: 0.672,
+    Z: 0.567,
+    '0': 0.704,
+    '1': 0.413,
+    '2': 0.615,
+    '3': 0.613,
+    '4': 0.663,
+    '5': 0.613,
+    '6': 0.607,
+    '7': 0.566,
+    '8': 0.635,
+    '9': 0.607,
+    '&': 0.82,
+    "'": 0.333,
+    '-': 0.634,
+    '.': 0.409,
+    ',': 0.386,
+    '!': 0.4,
+    '?': 0.613,
+    ':': 0.408,
+    '/': 0.54,
+    '(': 0.425,
+    ')': 0.424,
+    '+': 0.678,
+    '•': 0.622,
+    '…': 0.809,
+  },
+  average: 0.69,
+  overhang: 0.06,
+};
+
+/**
+ * Which faces the card is set in: the design's mix (an italic display face over a clean sans),
+ * or one family throughout.
+ */
+export type CardTypeface = 'mixed' | 'montserrat' | 'jakarta';
+
+type Typography = {
+  display: Face & { widths: Widths; tracking: number; pillTracking: number };
+  label: Face & { tracking: number };
+  value: Face;
+  /** Where the values' column starts, clear of the longest label. */
+  valueLeft: number;
+};
+
+const TYPEFACES: Record<CardTypeface, Typography> = {
+  mixed: {
+    display: {
+      family: 'CardDisplay',
+      ...MONTSERRAT,
+      widths: MONTSERRAT_ITALIC_WIDTHS,
+      tracking: -0.059,
+      pillTracking: -0.078,
+    },
+    label: { family: 'CardLabel', ...JAKARTA, tracking: 0.087 },
+    value: { family: 'CardValue', ...JAKARTA },
+    valueLeft: 54.5,
+  },
+  montserrat: {
+    display: {
+      family: 'CardDisplay',
+      ...MONTSERRAT,
+      widths: MONTSERRAT_ITALIC_WIDTHS,
+      tracking: -0.059,
+      pillTracking: -0.078,
+    },
+    label: { family: 'CardMontserratLabel', ...MONTSERRAT, tracking: 0.03 },
+    value: { family: 'CardMontserratValue', ...MONTSERRAT },
+    // Montserrat's capitals run wider, so its labels need more room.
+    valueLeft: 58,
+  },
+  jakarta: {
+    display: {
+      family: 'CardJakartaDisplay',
+      ...JAKARTA,
+      widths: JAKARTA_ITALIC_WIDTHS,
+      tracking: -0.02,
+      pillTracking: -0.03,
+    },
+    label: { family: 'CardLabel', ...JAKARTA, tracking: 0.087 },
+    value: { family: 'CardValue', ...JAKARTA },
+    valueLeft: 54.5,
+  },
+};
+
+/*
+ * Capital heights of each line of the design, in card units. Every face is sized from these,
+ * so swapping faces keeps the card's proportions.
+ */
+const CAP = { title: 7.756, pill: 4.466, label: 2.66, value: 3.554, handle: 4.783 };
+
+/** True once the card fonts can be drawn (or failed to load, so the card still shows). */
+export function useCardFonts() {
+  const [loaded, error] = useFonts(CARD_FONTS);
+  return loaded || error !== null;
+}
+
+export type CardTheme = 'blue' | 'pink';
+
+/** Whether the card shows the weight of each rep or the exercise's total volume. */
+export type VolumeMode = 'rep' | 'total';
+
+const THEMES: Record<
+  CardTheme,
+  { background: number; pill: readonly [string, string, ...string[]]; pillText: string }
+> = {
+  blue: {
+    background: require('../../../assets/share/card-blue.jpg'),
+    pill: ['#00D6FF', '#03F0FA', '#00DDFE'],
+    pillText: '#00222A',
+  },
+  pink: {
+    background: require('../../../assets/share/card-pink.jpg'),
+    pill: ['#FC66B9', '#FC66B9'],
+    pillText: '#500122',
+  },
+};
 
 /** What a card's ref points at: the view that gets captured as the image. */
 export type CardRef = ComponentRef<typeof View>;
 
-/** Everything a share card shows, worked out from the saved workout. */
-export type ShareStats = {
-  routine: string;
-  session: string;
-  duration: string;
+/** One exercise from the workout, ready to headline the card. */
+export type ShareLift = {
+  name: string;
   sets: number;
+  /** The weight lifted each rep, e.g. "315 lb", or "BW" for bodyweight work. */
+  weight: string;
+  /** Everything lifted across its sets, e.g. "2,835 lb". */
   volume: string;
-  exercises: number;
-  prs: number;
-  date: string;
-  /** The heaviest set of the workout, e.g. "Barbell Bench Press · 80 kg × 8". */
-  topLift: string | null;
-  /** First names of the friends in a Party Queue workout. */
+  /** Whether a personal record was set on it this workout. */
+  pr: boolean;
+};
+
+/** Everything a share card can show, worked out from the saved workout. */
+export type ShareStats = {
+  /** The routine's name, e.g. "Push Day". */
+  routine: string;
+  /** e.g. "1:15", or "42 min" under an hour. */
+  duration: string;
+  lifts: ShareLift[];
+  /** First names of the friends in a Party Queue workout, e.g. "Maya and Jordan". */
   party: string | null;
 };
 
-type CardProps = {
-  stats: ShareStats;
-  /** The card's width in points. Everything inside scales with it. */
-  width: number;
-  /** A photo behind the overlay. Without one the card is transparent, like a sticker. */
-  media: string | null;
+/** Who's sharing: shown at the bottom of the card. */
+export type ShareProfile = {
+  /** Their username without the @, once they've chosen one. */
+  handle: string | null;
+  /** Shown in place of the username until there is one, and for the initials. */
+  name: string;
+  /** A square picture of them, or none to show their initials. */
+  photo: ImageSourcePropType | null;
 };
 
-/** Floating white type straight over the photo: big duration, a stat row, the logo up top. */
-export const StatsCard = forwardRef<CardRef, CardProps>(function StatsCard(
-  { stats, width, media },
+/** The longest a workout's name can run on the card before it's cut short. */
+const TITLE_MAX_CHARS = 19;
+
+function displayWidth(text: string, widths: Widths, tracking: number) {
+  let width = 0;
+  for (const char of text) width += (widths.chars[char] ?? widths.average) + tracking;
+  return width - tracking + widths.overhang;
+}
+
+/**
+ * The largest size up to `size` at which `text` fits in `max` (both in card units), never
+ * below `min`; text that still doesn't fit there is cut short with an ellipsis.
+ */
+function fitDisplay(
+  text: string,
+  max: number,
+  size: number,
+  min: number,
+  widths: Widths,
+  tracking: number,
+) {
+  const natural = displayWidth(text, widths, tracking) * size;
+  if (natural <= max) return { text, size };
+  const fitted = (max / natural) * size;
+  if (fitted >= min) return { text, size: fitted };
+  let cut = text;
+  while (cut.length > 1 && displayWidth(`${cut}…`, widths, tracking) * min > max) {
+    cut = cut.slice(0, -1);
+  }
+  return { text: `${cut.trimEnd()}…`, size: min };
+}
+
+/** Cuts a name to `max` characters, ending it with an ellipsis at a clean point. */
+function clip(text: string, max: number) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max).replace(/[\s•·,.\-–—]+$/, '')}…`;
+}
+
+function initialsOf(name: string) {
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word[0]);
+  return (letters.length > 1 ? letters[0] + letters.at(-1) : (letters[0] ?? '?')).toUpperCase();
+}
+
+type CardProps = {
+  stats: ShareStats;
+  /** The exercise in the highlight bar; none hides the bar. */
+  lift: ShareLift | null;
+  profile: ShareProfile;
+  theme: CardTheme;
+  volumeMode: VolumeMode;
+  /** The card's width in points. Everything inside scales with it. */
+  width: number;
+  /** A photo used in place of the card's own background. */
+  media: string | null;
+  typeface?: CardTypeface;
+  /** The title's size against the design's, which fills the line with "PUSH DAY". */
+  titleScale?: number;
+};
+
+/** The card's size options for the title, as a share of the design's. */
+export const TITLE_SCALES = { large: 0.86, medium: 0.76, small: 0.66 } as const;
+
+/**
+ * The workout card: the routine's name, the highlighted lift in a bar, its sets and volume,
+ * the workout's length, who it was done with, then the sharer's picture and handle.
+ *
+ * Every position is measured off the 941-wide design, in hundredths of the card's width, and
+ * each line of type is placed by its baseline: a line's box starts one ascent above it.
+ */
+export const WorkoutCard = forwardRef<CardRef, CardProps>(function WorkoutCard(
+  {
+    stats,
+    lift,
+    profile,
+    theme,
+    volumeMode,
+    width,
+    media,
+    typeface = 'mixed',
+    titleScale = TITLE_SCALES.medium,
+  },
   ref,
 ) {
   const u = width / 100;
+  const look = THEMES[theme];
+  const type = TYPEFACES[typeface];
   const shadow = {
-    textShadowColor: 'rgba(0, 12, 48, 0.4)',
-    textShadowOffset: { width: 0, height: u * 0.4 },
-    textShadowRadius: u * 2.4,
+    textShadowColor: 'rgba(0, 0, 30, 0.22)',
+    textShadowOffset: { width: 0, height: u * 0.2 },
+    textShadowRadius: u * 1.2,
   };
+  /** Absolute placement for a line in `face` whose baseline sits `baseline` down the card. */
+  const line = (baseline: number, size: number, face: Face) => ({
+    position: 'absolute' as const,
+    top: u * (baseline - face.ascent * size),
+    fontFamily: face.family,
+    fontSize: u * size,
+    lineHeight: u * size * face.line,
+  });
+  const labelSize = CAP.label / type.label.cap;
+  const valueSize = CAP.value / type.value.cap;
+  const handleSize = CAP.handle / type.value.cap;
+
   const rows = [
-    { label: 'Sets', value: String(stats.sets) },
-    { label: 'Volume', value: stats.volume },
-    stats.prs > 0
-      ? { label: stats.prs === 1 ? 'PR' : 'PRs', value: String(stats.prs) }
-      : { label: 'Exercises', value: String(stats.exercises) },
-  ];
+    lift && { label: 'SETS', value: String(lift.sets) },
+    lift &&
+      (volumeMode === 'rep'
+        ? { label: 'WEIGHT', value: lift.weight }
+        : { label: 'VOLUME', value: lift.volume }),
+    { label: 'WORKOUT DURATION', value: stats.duration },
+  ].filter((row) => row !== null);
+  // Without a highlighted lift the duration takes the first row.
+  const rowBaselines = [78.41, 84.47, 90.53];
+  // With nobody to name, the profile block moves up into that line's place.
+  const partyShift = stats.party ? 0 : -10.2;
+  const raise = lift ? 0 : -(rowBaselines[2] - rowBaselines[0]);
+  const shift = partyShift + raise;
+
+  // The title shrinks to fit a long name; past 19 characters it's cut short.
+  const titleBase = (CAP.title / type.display.cap) * titleScale;
+  const title = fitDisplay(
+    clip(stats.routine.toUpperCase(), TITLE_MAX_CHARS),
+    88,
+    titleBase,
+    titleBase * 0.55,
+    type.display.widths,
+    type.display.tracking,
+  );
+  const pillBase = CAP.pill / type.display.cap;
+  const pill = lift
+    ? fitDisplay(
+        `${lift.pr ? 'NEW PR • ' : ''}${lift.name.toUpperCase()}`,
+        86 - 2.3 - 2.4,
+        pillBase,
+        pillBase * 0.69,
+        type.display.widths,
+        type.display.pillTracking,
+      )
+    : null;
+  const handle = `@${(profile.handle ?? profile.name.replace(/\s+/g, '')).toLowerCase()}`;
+  const avatarStyle = {
+    position: 'absolute' as const,
+    left: u * 8.29,
+    top: u * (103.83 + shift),
+    width: u * 14.13,
+    height: u * 14.13,
+    borderRadius: u * 0.4,
+  };
+  // Sized outright: on web an image otherwise takes its file's pixel size.
+  const fill = {
+    position: 'absolute' as const,
+    top: 0,
+    left: 0,
+    width,
+    height: width * CARD_ASPECT,
+  };
 
   return (
     <View
       ref={ref}
       collapsable={false}
-      style={{ width, height: width * CARD_ASPECT, overflow: 'hidden' }}
+      style={{ width, height: width * CARD_ASPECT, overflow: 'hidden', backgroundColor: '#0045F5' }}
     >
-      {media && (
+      {media ? (
         <>
-          <Image source={{ uri: media }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-          {/* Darkens the top and bottom just enough for white type to read on any photo. */}
+          <Image source={{ uri: media }} style={fill} resizeMode="cover" />
+          {/* Darkens the photo just enough for white type to read on it. */}
           <LinearGradient
-            colors={['rgba(0, 10, 40, 0.42)', 'rgba(0, 10, 40, 0)']}
-            style={[styles.fade, { top: 0, height: '26%' }]}
-          />
-          <LinearGradient
-            colors={['rgba(0, 10, 40, 0)', 'rgba(0, 10, 40, 0.72)']}
-            style={[styles.fade, { bottom: 0, height: '58%' }]}
+            colors={['rgba(0, 8, 30, 0.15)', 'rgba(0, 8, 30, 0.5)', 'rgba(0, 8, 30, 0.2)']}
+            locations={[0, 0.6, 1]}
+            style={StyleSheet.absoluteFill}
           />
         </>
+      ) : (
+        <Image source={look.background} style={fill} resizeMode="cover" />
       )}
 
-      <Image
-        source={LOGO_WHITE}
-        style={{
-          position: 'absolute',
-          top: u * 9,
-          alignSelf: 'center',
-          width: u * 36,
-          height: (u * 36) / LOGO_RATIO,
-        }}
-        resizeMode="contain"
-      />
+      <Text
+        style={[
+          styles.text,
+          shadow,
+          line(57.49, title.size, type.display),
+          {
+            left: u * 7.4,
+            // Room for the italic's lean, so the last letter is never clipped.
+            paddingRight: u * title.size * type.display.widths.overhang,
+            letterSpacing: u * title.size * type.display.tracking,
+          },
+        ]}
+        numberOfLines={1}
+        maxFontSizeMultiplier={1}
+      >
+        {title.text}
+      </Text>
 
-      <View style={{ position: 'absolute', left: u * 8, right: u * 8, bottom: u * 10 }}>
-        <Text
-          style={[styles.eyebrow, shadow, { fontSize: u * 3.4, letterSpacing: u * 0.5 }]}
-          numberOfLines={1}
-          maxFontSizeMultiplier={1}
-        >
-          {stats.routine.toUpperCase()}
-        </Text>
-        <Text
+      {lift && pill && (
+        <LinearGradient
+          colors={look.pill}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
           style={[
-            styles.display,
-            shadow,
-            { fontSize: u * 9.5, lineHeight: u * 11.5, marginTop: u * 1, paddingRight: u * 2 },
-          ]}
-          numberOfLines={2}
-          maxFontSizeMultiplier={1}
-        >
-          {stats.session}
-        </Text>
-        <Text
-          style={[
-            styles.display,
-            shadow,
+            styles.pill,
             {
-              fontSize: u * 22,
-              lineHeight: u * 25,
-              letterSpacing: -u * 0.8,
-              marginTop: u * 1,
-              paddingRight: u * 3,
+              top: u * 61.1,
+              left: u * 7.86,
+              height: u * 9.46,
+              paddingLeft: u * 2.3,
+              paddingRight: u * 2.4,
             },
           ]}
-          numberOfLines={1}
-          maxFontSizeMultiplier={1}
         >
-          {stats.duration}
-        </Text>
-        <LinearGradient
-          colors={brandGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={{ width: u * 18, height: u * 1.6, borderRadius: u, marginTop: u * 2.4 }}
-        />
-
-        <View style={{ flexDirection: 'row', marginTop: u * 6 }}>
-          {rows.map((row, i) => (
-            <View
-              key={row.label}
-              style={[
-                { flex: 1, paddingLeft: i === 0 ? 0 : u * 4 },
-                i > 0 && {
-                  borderLeftWidth: Math.max(1, u * 0.25),
-                  borderLeftColor: 'rgba(255, 255, 255, 0.4)',
-                },
-              ]}
-            >
-              <Text
-                style={[styles.statValue, shadow, { fontSize: u * 6.4 }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                maxFontSizeMultiplier={1}
-              >
-                {row.value}
-              </Text>
-              <Text
-                style={[styles.statLabel, shadow, { fontSize: u * 2.9, letterSpacing: u * 0.35 }]}
-                numberOfLines={1}
-                maxFontSizeMultiplier={1}
-              >
-                {row.label.toUpperCase()}
-              </Text>
-            </View>
-          ))}
-        </View>
-
-        <Text
-          style={[styles.footer, shadow, { fontSize: u * 3.3, marginTop: u * 6 }]}
-          numberOfLines={2}
-          maxFontSizeMultiplier={1}
-        >
-          {stats.date}
-          {stats.party ? ` · with ${stats.party}` : ''}
-        </Text>
-      </View>
-    </View>
-  );
-});
-
-/** A crisp white ticket with a blue duration block, perforated like a race-day stub. */
-export const TicketCard = forwardRef<CardRef, CardProps>(function TicketCard(
-  { stats, width, media },
-  ref,
-) {
-  const u = width / 100;
-  const cells = [
-    { label: 'Sets', value: String(stats.sets) },
-    { label: 'Volume', value: stats.volume },
-    { label: 'Exercises', value: String(stats.exercises) },
-    { label: stats.prs === 1 ? 'PR' : 'PRs', value: String(stats.prs) },
-  ];
-  const hairline = Math.max(1, u * 0.25);
-
-  return (
-    <View
-      ref={ref}
-      collapsable={false}
-      style={{
-        width,
-        height: width * CARD_ASPECT,
-        overflow: 'hidden',
-        justifyContent: 'center',
-        alignItems: 'center',
-      }}
-    >
-      {media && (
-        <>
-          <Image source={{ uri: media }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 10, 40, 0.18)' }]} />
-        </>
-      )}
-
-      <View
-        style={{
-          width: u * 80,
-          marginTop: u * 22,
-          borderRadius: u * 6,
-          borderCurve: 'continuous',
-          backgroundColor: '#FFFFFF',
-          boxShadow: `0 ${u * 3}px ${u * 9}px rgba(0, 20, 80, 0.28)`,
-        }}
-      >
-        <View style={{ alignItems: 'center', paddingTop: u * 7, paddingHorizontal: u * 6 }}>
-          <Image
-            source={LOGO_BLUE}
-            style={{ width: u * 32, height: (u * 32) / LOGO_RATIO }}
-            resizeMode="contain"
-          />
           <Text
             style={[
-              styles.ticketTitle,
-              { fontSize: u * 7, lineHeight: u * 8.6, marginTop: u * 4.5 },
-            ]}
-            numberOfLines={2}
-            maxFontSizeMultiplier={1}
-          >
-            {stats.session}
-          </Text>
-          <Text
-            style={[styles.ticketMuted, { fontSize: u * 3.2, marginTop: u * 0.8 }]}
-            numberOfLines={1}
-            maxFontSizeMultiplier={1}
-          >
-            {stats.routine}
-          </Text>
-        </View>
-
-        {/* The perforation. */}
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            marginTop: u * 5,
-            marginHorizontal: u * 5,
-          }}
-        >
-          {Array.from({ length: 18 }, (_, i) => (
-            <View
-              key={i}
-              style={{
-                width: u * 1.3,
-                height: u * 1.3,
-                borderRadius: u,
-                backgroundColor: 'rgba(21, 40, 70, 0.14)',
-              }}
-            />
-          ))}
-        </View>
-
-        <LinearGradient
-          colors={brandGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={{
-            marginTop: u * 5,
-            marginHorizontal: u * 5,
-            paddingVertical: u * 4,
-            borderRadius: u * 4,
-            alignItems: 'center',
-          }}
-        >
-          <Text
-            style={[styles.blockLabel, { fontSize: u * 2.8, letterSpacing: u * 0.5 }]}
-            maxFontSizeMultiplier={1}
-          >
-            DURATION
-          </Text>
-          <Text
-            style={[
-              styles.display,
+              styles.text,
               {
-                fontSize: u * 15,
-                lineHeight: u * 18,
-                letterSpacing: -u * 0.5,
-                paddingHorizontal: u * 3,
+                fontFamily: type.display.family,
+                color: look.pillText,
+                // The capitals sit centered in the bar at any size.
+                marginTop:
+                  u *
+                  (4.467 + (type.display.cap * pill.size) / 2 - type.display.ascent * pill.size),
+                paddingRight: u * pill.size * type.display.widths.overhang,
+                fontSize: u * pill.size,
+                lineHeight: u * pill.size * type.display.line,
+                letterSpacing: u * pill.size * type.display.pillTracking,
               },
             ]}
             numberOfLines={1}
             maxFontSizeMultiplier={1}
           >
-            {stats.duration}
+            {pill.text}
           </Text>
         </LinearGradient>
+      )}
 
-        <View
-          style={{
-            flexDirection: 'row',
-            flexWrap: 'wrap',
-            marginTop: u * 3,
-            marginHorizontal: u * 5,
-          }}
-        >
-          {cells.map((cell, i) => (
-            <View
-              key={cell.label}
-              style={{
-                width: '50%',
-                paddingVertical: u * 3,
-                paddingLeft: i % 2 === 0 ? u * 1 : u * 5,
-                borderLeftWidth: i % 2 === 1 ? hairline : 0,
-                borderTopWidth: i >= 2 ? hairline : 0,
-                borderColor: 'rgba(21, 40, 70, 0.1)',
-              }}
-            >
-              <Text
-                style={[styles.cellValue, { fontSize: u * 6 }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                maxFontSizeMultiplier={1}
-              >
-                {cell.value}
-              </Text>
-              <Text
-                style={[styles.ticketMuted, { fontSize: u * 2.7, letterSpacing: u * 0.3 }]}
-                numberOfLines={1}
-                maxFontSizeMultiplier={1}
-              >
-                {cell.label.toUpperCase()}
-              </Text>
-            </View>
-          ))}
-        </View>
-
-        {stats.topLift && (
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: u * 2,
-              marginHorizontal: u * 5,
-              marginTop: u * 1,
-              paddingVertical: u * 2.6,
-              paddingHorizontal: u * 3.4,
-              borderRadius: u * 3,
-              backgroundColor: 'rgba(0, 69, 245, 0.06)',
-            }}
+      {rows.map((row, i) => (
+        <View key={row.label} style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Text
+            style={[
+              styles.text,
+              shadow,
+              line(rowBaselines[i] + raise, labelSize, type.label),
+              { left: u * 8.4, letterSpacing: u * labelSize * type.label.tracking },
+            ]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={1}
           >
-            <Text
-              style={[styles.tag, { fontSize: u * 2.6, letterSpacing: u * 0.4 }]}
-              maxFontSizeMultiplier={1}
-            >
-              TOP LIFT
-            </Text>
-            <Text
-              style={[styles.topLift, { fontSize: u * 3.1 }]}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1}
-            >
-              {stats.topLift}
-            </Text>
-          </View>
-        )}
+            {row.label}
+          </Text>
+          <Text
+            style={[
+              styles.text,
+              shadow,
+              line(rowBaselines[i] + raise, valueSize, type.value),
+              { left: u * type.valueLeft, right: u * 4, letterSpacing: u * valueSize * 0.031 },
+            ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            maxFontSizeMultiplier={1}
+          >
+            {row.value}
+          </Text>
+        </View>
+      ))}
 
+      {stats.party && (
         <Text
           style={[
-            styles.ticketMuted,
-            {
-              fontSize: u * 2.9,
-              textAlign: 'center',
-              marginTop: u * 4,
-              marginBottom: u * 5,
-              paddingHorizontal: u * 6,
-            },
+            styles.text,
+            shadow,
+            line(98.9 + raise, valueSize, type.value),
+            { left: u * 8.7, right: u * 6, letterSpacing: u * valueSize * 0.042 },
           ]}
-          numberOfLines={2}
+          numberOfLines={1}
+          adjustsFontSizeToFit
           maxFontSizeMultiplier={1}
         >
-          {stats.date}
-          {stats.party ? ` · with ${stats.party}` : ''}
+          with {stats.party}
         </Text>
-      </View>
+      )}
+
+      {profile.photo ? (
+        <Image source={profile.photo} resizeMode="cover" style={avatarStyle} />
+      ) : (
+        <View style={[avatarStyle, styles.initials]}>
+          <Text
+            style={[
+              styles.text,
+              {
+                fontFamily: type.value.family,
+                fontSize: (u * 4.1) / type.value.cap,
+                color: look.pillText,
+              },
+            ]}
+            maxFontSizeMultiplier={1}
+          >
+            {initialsOf(profile.name)}
+          </Text>
+        </View>
+      )}
+      <Text
+        style={[
+          styles.text,
+          shadow,
+          line(111.69 + shift, handleSize, type.value),
+          { left: u * 25.6, right: u * 6 },
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={1}
+      >
+        {handle}
+      </Text>
+
+      <Image
+        source={LOGO}
+        resizeMode="contain"
+        style={{
+          position: 'absolute',
+          left: u * 8.8,
+          top: u * (120.33 + shift),
+          width: u * 24.65,
+          height: (u * 24.65) / LOGO_RATIO,
+        }}
+      />
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  fade: { position: 'absolute', left: 0, right: 0 },
-  eyebrow: { fontFamily: fonts.semiBold, color: 'rgba(255, 255, 255, 0.85)' },
-  display: { fontFamily: fonts.display, color: '#FFFFFF' },
-  statValue: { fontFamily: fonts.semiBold, color: '#FFFFFF' },
-  statLabel: { fontFamily: fonts.semiBold, color: 'rgba(255, 255, 255, 0.78)', marginTop: 2 },
-  footer: { fontFamily: fonts.medium, color: 'rgba(255, 255, 255, 0.85)' },
-
-  ticketTitle: { fontFamily: fonts.semiBold, color: INK, textAlign: 'center', letterSpacing: -0.4 },
-  ticketMuted: { fontFamily: fonts.medium, color: INK_MUTED },
-  blockLabel: { fontFamily: fonts.semiBold, color: 'rgba(255, 255, 255, 0.82)' },
-  cellValue: { fontFamily: fonts.semiBold, color: BLUE },
-  tag: { fontFamily: fonts.semiBold, color: BLUE },
-  topLift: { flex: 1, fontFamily: fonts.semiBold, color: INK },
+  text: { color: '#FFFFFF' },
+  pill: { position: 'absolute', alignSelf: 'flex-start' },
+  initials: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
 });

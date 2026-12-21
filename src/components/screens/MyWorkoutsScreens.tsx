@@ -186,31 +186,41 @@ function TopBar({
   );
 }
 
-/** The numbers a share card shows, from a saved workout. */
+/** What the share card shows: each exercise's sets and volume, and the workout's length. */
 function shareStatsOf(workout: PastWorkout): ShareStats {
-  const totals = workoutTotals(workout);
-  let top: { exercise: PastExercise; set: PastExercise['sets'][number] } | null = null;
-  for (const exercise of workout.exercises) {
-    if (exercise.timed || exercise.sets.length === 0) continue;
-    const set = bestSet(exercise);
-    if (
-      !top ||
-      set.weight > top.set.weight ||
-      (set.weight === top.set.weight && set.reps > top.set.reps)
-    ) {
-      top = { exercise, set };
-    }
-  }
+  const minutes = Math.round(workout.durationSec / 60);
   return {
     routine: workout.routine,
-    session: workout.session,
-    duration: formatClock(workout.durationSec),
-    sets: totals.sets,
-    volume: totals.volume > 0 ? formatVolume(totals.volume) : 'BW',
-    exercises: totals.exercises,
-    prs: totals.prs,
-    date: `${dayLabel(workout)} · ${timeLabel(workout)}`,
-    topLift: top ? `${top.exercise.name} · ${formatSet(top.exercise, top.set)}` : null,
+    // "1:15" for an hour and a quarter, like the card's design; "42 min" under an hour.
+    duration:
+      minutes >= 60
+        ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`
+        : `${minutes} min`,
+    lifts: workout.exercises
+      .filter((exercise) => exercise.sets.length > 0)
+      .map((exercise) => {
+        // In the unit the sets were logged in when they agree, otherwise in kg.
+        const unit = exercise.sets.every((set) => set.weightUnit === 'lb') ? 'lb' : 'kg';
+        const volume = exercise.sets.reduce(
+          (sum, set) =>
+            sum +
+            set.weight *
+              set.reps *
+              (set.weightUnit === unit ? 1 : set.weightUnit === 'lb' ? 0.45359237 : 2.20462262),
+          0,
+        );
+        const longest = `${Math.max(...exercise.sets.map((set) => set.reps))}s`;
+        return {
+          name: exercise.name,
+          sets: exercise.sets.length,
+          // The weight lifted each rep: the record set's, otherwise the heaviest set's.
+          weight: exercise.timed
+            ? longest
+            : formatWeight(exercise.sets.find((set) => set.pr) ?? bestSet(exercise)),
+          volume: exercise.timed ? longest : volume > 0 ? `${formatNumber(volume)} ${unit}` : 'BW',
+          pr: exercise.sets.some((set) => set.pr),
+        };
+      }),
     party: workout.party?.length ? listNames(workout.party) : null,
   };
 }

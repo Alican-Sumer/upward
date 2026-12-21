@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Asset, requestPermissionsAsync } from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,6 +11,7 @@ import {
   Easing,
   Image,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,65 +19,132 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, Pattern, Rect } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 
+import { getFirebaseServices } from '../../backend/firebase';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable, successHaptic } from '../common/HapticPressable';
 import {
   CheckIcon,
+  ChevronRightIcon,
   CloseIcon,
   CopyIcon,
   DownloadIcon,
   ImageIcon,
   ShareIcon,
 } from '../common/icons';
-import { fonts } from '../../theme';
+import { useAuth } from '../providers/AuthProvider';
+import { brandGradient, fonts, partyGradient } from '../../theme';
 import {
   CARD_ASPECT,
   type CardRef,
-  type ShareDesign,
+  type CardTheme,
+  type ShareLift,
+  type ShareProfile,
   type ShareStats,
-  StatsCard,
-  TicketCard,
+  useCardFonts,
+  type VolumeMode,
+  WorkoutCard,
 } from './ShareCards';
 
 // Exported at Instagram Story size.
 const EXPORT_WIDTH = 1080;
 const EXPORT_HEIGHT = 1920;
-const GAP = 14;
 const SIDE = 20;
 const TOAST_MS = 1600;
+const SWATCH = 34;
+const SWATCH_GAP = 10;
 
-const DESIGNS: { id: ShareDesign; label: string }[] = [
-  { id: 'stats', label: 'Stats' },
-  { id: 'ticket', label: 'Ticket' },
+const THEMES: { id: CardTheme; label: string; gradient: readonly [string, string, ...string[]] }[] =
+  [
+    { id: 'blue', label: 'Blue', gradient: brandGradient },
+    { id: 'pink', label: 'Pink', gradient: partyGradient },
+  ];
+
+const VOLUME_MODES: { id: VolumeMode; label: string }[] = [
+  { id: 'rep', label: 'Per rep' },
+  { id: 'total', label: 'Total' },
 ];
 
 type Action = 'save' | 'copy' | 'share';
 
 /**
- * Turns a finished workout into a story-sized card: pick one of two designs, optionally put a
- * photo behind it, then save it, copy it, or hand it to any app through the share sheet.
- * Without a photo the card is exported with a transparent background, like a sticker.
+ * The sharer's username and picture from their public profile, falling back to their name
+ * (and initials on the card) until they've set them.
+ */
+export function useShareProfile(): ShareProfile {
+  const { user, profile } = useAuth();
+  const uid = user?.uid;
+  const [card, setCard] = useState<{ uid: string; handle: string | null; photo: string | null }>();
+
+  useEffect(() => {
+    if (!uid) return;
+    try {
+      return onSnapshot(
+        doc(getFirebaseServices().db, 'profiles', uid),
+        (snapshot) => {
+          const data = snapshot.data();
+          setCard({
+            uid,
+            handle: typeof data?.handle === 'string' && data.handle ? data.handle : null,
+            photo:
+              typeof data?.photo === 'string' && data.photo.startsWith('data:image/')
+                ? data.photo
+                : null,
+          });
+        },
+        (error) => console.warn('Could not load the profile for the share card', error),
+      );
+    } catch (error) {
+      console.warn('Could not load the profile for the share card', error);
+    }
+  }, [uid]);
+
+  // Only what belongs to whoever is signed in now.
+  const mine = card?.uid === uid ? card : undefined;
+  const name: string = profile?.displayName || user?.displayName || 'Upward';
+  const photo = mine?.photo ?? user?.photoURL ?? null;
+  return { handle: mine?.handle ?? null, name, photo: photo ? { uri: photo } : null };
+}
+
+/**
+ * Turns a finished workout into a story-sized card: blue or pink, headlined by the exercise
+ * you choose (a new PR by default), optionally over your own photo, then saved, copied or
+ * handed to any app through the share sheet.
  */
 export function ShareSheet({
   visible,
   stats,
   onClose,
+  profile: profileOverride,
 }: {
   visible: boolean;
   stats: ShareStats;
   onClose: () => void;
+  /** Who the card is for; the signed-in account when left out. */
+  profile?: ShareProfile;
 }) {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
-  const cardWidth = Math.min(220, (Math.min(screenWidth, 520) - SIDE * 2 - GAP) / 2);
+  const cardWidth = Math.min(300, Math.min(screenWidth, 520) - SIDE * 2 - 70);
+  const fontsReady = useCardFonts();
+  const account = useShareProfile();
+  const profile = profileOverride ?? account;
 
-  const [design, setDesign] = useState<ShareDesign>('stats');
+  const [theme, setTheme] = useState<CardTheme>(stats.party ? 'pink' : 'blue');
+  // A new PR headlines the card by default; otherwise the workout's first exercise.
+  const [liftIndex, setLiftIndex] = useState(() =>
+    Math.max(
+      0,
+      stats.lifts.findIndex((lift) => lift.pr),
+    ),
+  );
+  const lift = stats.lifts[liftIndex] ?? null;
+  const [volumeMode, setVolumeMode] = useState<VolumeMode>('rep');
   const [media, setMedia] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState<Action | null>(null);
-  const cards = useRef<Record<ShareDesign, CardRef | null>>({ stats: null, ticket: null });
+  const card = useRef<CardRef | null>(null);
 
   // A short confirmation pill at the bottom ("Saved to Photos").
   const [toast, setToast] = useState<string | null>(null);
@@ -120,9 +189,8 @@ export function ShareSheet({
   };
 
   const capture = (result: 'tmpfile' | 'base64') => {
-    const card = cards.current[design];
-    if (!card) throw new Error('The card is not on screen');
-    return captureRef(card, {
+    if (!card.current) throw new Error('The card is not on screen');
+    return captureRef(card.current, {
       format: 'png',
       result,
       width: EXPORT_WIDTH,
@@ -178,7 +246,7 @@ export function ShareSheet({
       transparent
       animationType="slide"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={() => (picking ? setPicking(false) : onClose())}
     >
       <View style={styles.screen}>
         <LinearGradient
@@ -207,97 +275,74 @@ export function ShareSheet({
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.cards}>
-            {DESIGNS.map(({ id, label }) => {
-              const selected = design === id;
-              const Card = id === 'stats' ? StatsCard : TicketCard;
-              return (
-                <View key={id} style={styles.cardColumn}>
-                  <HapticPressable
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={`${label} card`}
-                    onPress={() => setDesign(id)}
-                    style={({ pressed }) => [
-                      styles.cardFrame,
-                      selected && styles.cardFrameOn,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.cardClip,
-                        { width: cardWidth, height: cardWidth * CARD_ASPECT },
-                      ]}
-                    >
-                      {/* Shows where the card is see-through. Not part of the exported image. */}
-                      {!media && <Checker id={`shareChecker-${id}`} />}
-                      <Card
-                        ref={(node) => {
-                          cards.current[id] = node;
-                        }}
-                        stats={stats}
-                        width={cardWidth}
-                        media={media}
-                      />
-                    </View>
-                    {selected && (
-                      <View style={styles.check}>
-                        <BrandFill style={StyleSheet.absoluteFill} />
-                        <CheckIcon color="#FFFFFF" size={13} />
-                      </View>
-                    )}
-                  </HapticPressable>
-                  <Text
-                    style={[styles.cardLabel, selected && styles.cardLabelOn]}
-                    maxFontSizeMultiplier={1.2}
-                  >
-                    {label}
-                  </Text>
-                </View>
-              );
-            })}
+          <View style={[styles.cardClip, { width: cardWidth, height: cardWidth * CARD_ASPECT }]}>
+            {fontsReady ? (
+              <WorkoutCard
+                ref={card}
+                stats={stats}
+                lift={lift}
+                profile={profile}
+                theme={theme}
+                volumeMode={volumeMode}
+                width={cardWidth}
+                media={media}
+              />
+            ) : (
+              <ActivityIndicator color="#FFFFFF" style={StyleSheet.absoluteFill} />
+            )}
+            {/* Over the preview only: the captured card is the view underneath. */}
+            <ColorPicker theme={theme} onChange={setTheme} />
           </View>
 
-          {media ? (
-            <View style={styles.mediaRow}>
-              <HapticPressable
-                accessibilityRole="button"
-                onPress={pickMedia}
-                style={({ pressed }) => [
-                  styles.mediaButton,
-                  styles.grow,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Image source={{ uri: media }} style={styles.thumb} />
-                <Text style={styles.mediaText} maxFontSizeMultiplier={1.2}>
-                  Change Photo
-                </Text>
-              </HapticPressable>
-              <HapticPressable
-                accessibilityRole="button"
-                accessibilityLabel="Remove photo"
-                hitSlop={6}
-                onPress={() => setMedia(null)}
-                style={({ pressed }) => [styles.round, pressed && styles.roundPressed]}
-              >
-                <CloseIcon color="#FFFFFF" />
-              </HapticPressable>
-            </View>
-          ) : (
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityHint="Puts a photo behind your workout card"
+          <View style={styles.panel}>
+            {lift && (
+              <>
+                <Row
+                  label="Highlight"
+                  onPress={() => setPicking(true)}
+                  accessibilityHint="Choose the exercise shown on the card"
+                >
+                  {lift.pr && <PrTag />}
+                  <Text style={styles.rowValue} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                    {lift.name}
+                  </Text>
+                  <ChevronRightIcon color="rgba(255, 255, 255, 0.4)" />
+                </Row>
+                <View style={styles.divider} />
+                <Row label="Weight">
+                  <Segment value={volumeMode} onChange={setVolumeMode} />
+                </Row>
+                <View style={styles.divider} />
+              </>
+            )}
+            <Row
+              label="Background"
               onPress={pickMedia}
-              style={({ pressed }) => [styles.mediaButton, pressed && styles.pressed]}
+              accessibilityHint="Puts one of your photos behind the card"
             >
-              <ImageIcon color="#FFFFFF" />
-              <Text style={styles.mediaText} maxFontSizeMultiplier={1.2}>
-                Add Photo
-              </Text>
-            </HapticPressable>
-          )}
+              {media ? (
+                <>
+                  <Image source={{ uri: media }} style={styles.thumb} />
+                  <HapticPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove photo"
+                    hitSlop={10}
+                    onPress={() => setMedia(null)}
+                    style={({ pressed }) => [styles.clear, pressed && styles.roundPressed]}
+                  >
+                    <CloseIcon color="#FFFFFF" size={12} />
+                  </HapticPressable>
+                </>
+              ) : (
+                <>
+                  <ImageIcon color="rgba(255, 255, 255, 0.55)" size={18} />
+                  <Text style={styles.rowValueMuted} maxFontSizeMultiplier={1.2}>
+                    Add photo
+                  </Text>
+                </>
+              )}
+            </Row>
+          </View>
 
           <View style={styles.actions}>
             <ActionButton
@@ -331,6 +376,19 @@ export function ShareSheet({
           </Text>
         </ScrollView>
 
+        <LiftPicker
+          open={picking}
+          lifts={stats.lifts}
+          selected={liftIndex}
+          volumeMode={volumeMode}
+          bottomInset={insets.bottom}
+          onSelect={(index) => {
+            setLiftIndex(index);
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+
         {toast && (
           <Animated.View
             pointerEvents="none"
@@ -358,6 +416,293 @@ export function ShareSheet({
         )}
       </View>
     </Modal>
+  );
+}
+
+/**
+ * A dot of the card's color in its bottom-right corner. Tapping it fans the other colors out
+ * above it; picking one closes it again.
+ */
+function ColorPicker({
+  theme,
+  onChange,
+}: {
+  theme: CardTheme;
+  onChange: (theme: CardTheme) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [shown] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    Animated.spring(shown, {
+      toValue: open ? 1 : 0,
+      speed: 22,
+      bounciness: 7,
+      useNativeDriver: true,
+    }).start();
+  }, [open, shown]);
+
+  const current = THEMES.find(({ id }) => id === theme) ?? THEMES[0];
+  const others = THEMES.filter(({ id }) => id !== theme);
+
+  return (
+    <View style={styles.picker} pointerEvents="box-none">
+      {others.map((option, i) => (
+        <Animated.View
+          key={option.id}
+          pointerEvents={open ? 'auto' : 'none'}
+          style={[
+            styles.pickerOption,
+            {
+              opacity: shown,
+              transform: [
+                {
+                  translateY: shown.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -(SWATCH + SWATCH_GAP) * (i + 1)],
+                  }),
+                },
+                { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+              ],
+            },
+          ]}
+        >
+          <Swatch
+            gradient={option.gradient}
+            label={`${option.label} card`}
+            onPress={() => {
+              onChange(option.id);
+              setOpen(false);
+            }}
+          />
+        </Animated.View>
+      ))}
+      <Swatch
+        gradient={current.gradient}
+        label={`Card color: ${current.label}`}
+        hint={open ? 'Closes the colors' : 'Shows the other colors'}
+        selected
+        onPress={() => setOpen((value) => !value)}
+      />
+    </View>
+  );
+}
+
+function Swatch({
+  gradient,
+  label,
+  hint,
+  selected = false,
+  onPress,
+}: {
+  gradient: readonly [string, string, ...string[]];
+  label: string;
+  hint?: string;
+  selected?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      hitSlop={6}
+      onPress={onPress}
+      style={({ pressed }) => [styles.swatch, pressed && styles.roundPressed]}
+    >
+      <LinearGradient
+        colors={gradient}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      {selected && (
+        <View>
+          <CheckIcon color="#FFFFFF" size={13} />
+        </View>
+      )}
+    </HapticPressable>
+  );
+}
+
+/** One line of the options panel: its name on the left, its value or control on the right. */
+function Row({
+  label,
+  onPress,
+  accessibilityHint,
+  children,
+}: {
+  label: string;
+  onPress?: () => void;
+  accessibilityHint?: string;
+  children: ReactNode;
+}) {
+  const content = (
+    <>
+      <Text style={styles.rowLabel} maxFontSizeMultiplier={1.2}>
+        {label}
+      </Text>
+      <View style={styles.rowRight}>{children}</View>
+    </>
+  );
+  if (!onPress) return <View style={styles.row}>{content}</View>;
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+    >
+      {content}
+    </HapticPressable>
+  );
+}
+
+/** Per rep or the exercise's total, as a small two-part switch. */
+function Segment({ value, onChange }: { value: VolumeMode; onChange: (mode: VolumeMode) => void }) {
+  return (
+    <View style={styles.segment} accessibilityRole="radiogroup">
+      {VOLUME_MODES.map(({ id, label }) => {
+        const selected = value === id;
+        return (
+          <HapticPressable
+            key={id}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={id === 'rep' ? 'Weight per rep' : 'Total volume'}
+            hitSlop={4}
+            onPress={() => onChange(id)}
+            style={[styles.segmentOption, selected && styles.segmentOptionOn]}
+          >
+            <Text
+              style={[styles.segmentText, selected && styles.segmentTextOn]}
+              maxFontSizeMultiplier={1.2}
+            >
+              {label}
+            </Text>
+          </HapticPressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function PrTag() {
+  return (
+    <View style={styles.prTag}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      <Text style={styles.prTagText} maxFontSizeMultiplier={1}>
+        PR
+      </Text>
+    </View>
+  );
+}
+
+/** A sheet listing the workout's exercises, rising over the share screen. */
+function LiftPicker({
+  open,
+  lifts,
+  selected,
+  volumeMode,
+  bottomInset,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  lifts: ShareLift[];
+  selected: number;
+  volumeMode: VolumeMode;
+  bottomInset: number;
+  onSelect: (index: number) => void;
+  onClose: () => void;
+}) {
+  const { height } = useWindowDimensions();
+  const [shown] = useState(() => new Animated.Value(0));
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  useEffect(() => {
+    const animation = Animated.timing(shown, {
+      toValue: open ? 1 : 0,
+      duration: open ? 280 : 200,
+      easing: open ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished && !open) setMounted(false);
+    });
+    return () => animation.stop();
+  }, [open, shown]);
+
+  if (!mounted) return null;
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents={open ? 'auto' : 'none'}>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, { opacity: shown }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+        />
+      </Animated.View>
+      <Animated.View
+        style={[
+          styles.sheet,
+          {
+            maxHeight: height * 0.7,
+            paddingBottom: bottomInset + 16,
+            transform: [
+              { translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) },
+            ],
+          },
+        ]}
+      >
+        <View style={styles.grabber} />
+        <Text accessibilityRole="header" style={styles.sheetTitle} maxFontSizeMultiplier={1.2}>
+          Highlight
+        </Text>
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {lifts.map((item, i) => {
+            const on = i === selected;
+            return (
+              <HapticPressable
+                key={`${item.name}-${i}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${item.name}${item.pr ? ', new PR' : ''}`}
+                onPress={() => onSelect(i)}
+                style={({ pressed }) => [
+                  styles.option,
+                  on && styles.optionOn,
+                  pressed && styles.rowPressed,
+                ]}
+              >
+                <View style={styles.optionText}>
+                  <View style={styles.optionTitleRow}>
+                    <Text style={styles.optionName} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                      {item.name}
+                    </Text>
+                    {item.pr && <PrTag />}
+                  </View>
+                  <Text style={styles.optionDetail} maxFontSizeMultiplier={1.2}>
+                    {item.sets} {item.sets === 1 ? 'set' : 'sets'} ·{' '}
+                    {volumeMode === 'rep' ? item.weight : item.volume}
+                  </Text>
+                </View>
+                {on && (
+                  <View style={styles.optionCheck}>
+                    <BrandFill style={StyleSheet.absoluteFill} />
+                    <View>
+                      <CheckIcon color="#FFFFFF" size={12} />
+                    </View>
+                  </View>
+                )}
+              </HapticPressable>
+            );
+          })}
+        </ScrollView>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -391,7 +736,8 @@ function ActionButton({
         ]}
       >
         {brand && <BrandFill style={StyleSheet.absoluteFill} />}
-        {busy ? <ActivityIndicator color="#FFFFFF" /> : children}
+        {/* In a view, so the icon draws over the gradient on web too. */}
+        <View>{busy ? <ActivityIndicator color="#FFFFFF" /> : children}</View>
       </HapticPressable>
       <Text style={styles.actionLabel} maxFontSizeMultiplier={1.2}>
         {label}
@@ -400,24 +746,9 @@ function ActionButton({
   );
 }
 
-/** The classic see-through checkerboard, in two quiet greys. */
-function Checker({ id }: { id: string }) {
-  return (
-    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Defs>
-        <Pattern id={id} patternUnits="userSpaceOnUse" width={20} height={20}>
-          <Rect x={0} y={0} width={20} height={20} fill="#2A2F38" />
-          <Rect x={0} y={0} width={10} height={10} fill="#363C47" />
-          <Rect x={10} y={10} width={10} height={10} fill="#363C47" />
-        </Pattern>
-      </Defs>
-      <Rect width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
-  );
-}
-
 const GLASS = 'rgba(255, 255, 255, 0.1)';
 const GLASS_BORDER = 'rgba(255, 255, 255, 0.16)';
+const HAIRLINE = 'rgba(255, 255, 255, 0.09)';
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#05070D' },
@@ -441,61 +772,160 @@ const styles = StyleSheet.create({
   },
   roundSpacer: { width: 44 },
   roundPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
-  pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
 
   content: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: SIDE },
-  cards: { flexDirection: 'row', justifyContent: 'center', gap: GAP, marginTop: 8 },
-  cardColumn: { alignItems: 'center' },
-  // The ring sits just outside the card, so selecting one never shifts the layout.
-  cardFrame: {
-    padding: 3,
-    borderRadius: 25,
+  cardClip: {
+    alignSelf: 'center',
+    marginTop: 8,
+    overflow: 'hidden',
+    borderRadius: 20,
     borderCurve: 'continuous',
-    borderWidth: 2,
-    borderColor: 'transparent',
+    backgroundColor: '#111827',
+    boxShadow: '0 18px 40px rgba(0, 0, 0, 0.45)',
   },
-  cardFrameOn: { borderColor: '#FFFFFF' },
-  cardClip: { overflow: 'hidden', borderRadius: 20, borderCurve: 'continuous' },
-  check: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+
+  // The color dot, and the others fanned out above it.
+  picker: { position: 'absolute', right: 14, bottom: 14, width: SWATCH, height: SWATCH },
+  pickerOption: { position: 'absolute', left: 0, bottom: 0 },
+  swatch: {
+    width: SWATCH,
+    height: SWATCH,
+    borderRadius: SWATCH / 2,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: 2.5,
     borderColor: '#FFFFFF',
+    boxShadow: '0 6px 16px rgba(0, 0, 0, 0.35)',
   },
-  cardLabel: {
-    marginTop: 8,
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.55)',
-  },
-  cardLabelOn: { color: '#FFFFFF' },
 
-  mediaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 22 },
-  grow: { flex: 1, marginTop: 0 },
-  mediaButton: {
-    height: 54,
+  panel: {
     marginTop: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    borderRadius: 27,
+    borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: GLASS_BORDER,
-    backgroundColor: GLASS,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    overflow: 'hidden',
   },
-  thumb: { width: 30, height: 30, borderRadius: 8 },
-  mediaText: { fontFamily: fonts.semiBold, fontSize: 16, color: '#FFFFFF' },
+  row: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  rowPressed: { backgroundColor: 'rgba(255, 255, 255, 0.06)' },
+  rowLabel: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
+  rowRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  rowValue: {
+    flexShrink: 1,
+    fontFamily: fonts.medium,
+    fontSize: 15,
+    color: 'rgba(255, 255, 255, 0.7)',
+  },
+  rowValueMuted: { fontFamily: fonts.medium, fontSize: 15, color: 'rgba(255, 255, 255, 0.55)' },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: HAIRLINE },
+  thumb: { width: 28, height: 38, borderRadius: 6 },
+  clear: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
 
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: 28, marginTop: 28 },
+  segment: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  segmentOption: {
+    height: 30,
+    minWidth: 64,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentOptionOn: { backgroundColor: '#FFFFFF' },
+  segmentText: { fontFamily: fonts.semiBold, fontSize: 13, color: 'rgba(255, 255, 255, 0.65)' },
+  segmentTextOn: { color: '#15181D' },
+
+  prTag: {
+    height: 18,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  prTagText: { fontFamily: fonts.semiBold, fontSize: 10.5, letterSpacing: 0.3, color: '#FFFFFF' },
+
+  scrim: { backgroundColor: 'rgba(0, 0, 0, 0.5)' },
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 10,
+    paddingHorizontal: 12,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderCurve: 'continuous',
+    backgroundColor: '#11151F',
+    borderTopWidth: 1,
+    borderColor: GLASS_BORDER,
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: 38,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  sheetTitle: {
+    marginTop: 14,
+    marginBottom: 8,
+    marginHorizontal: 8,
+    fontFamily: fonts.semiBold,
+    fontSize: 17,
+    color: '#FFFFFF',
+  },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 60,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+  },
+  optionOn: { backgroundColor: 'rgba(255, 255, 255, 0.07)' },
+  optionText: { flex: 1, gap: 3 },
+  optionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  optionName: { flexShrink: 1, fontFamily: fonts.semiBold, fontSize: 15.5, color: '#FFFFFF' },
+  optionDetail: { fontFamily: fonts.medium, fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' },
+  optionCheck: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  actions: { flexDirection: 'row', justifyContent: 'center', gap: 28, marginTop: 26 },
   action: { alignItems: 'center', gap: 8 },
   actionCircle: {
     width: 62,
