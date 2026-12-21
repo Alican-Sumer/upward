@@ -3,6 +3,7 @@ import { TopTabs } from 'expo-router/js-top-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navigation/TabBar';
+import { useSocialEnabled } from '../../backend/useSocial';
 import { useAuth } from '../../components/providers/AuthProvider';
 import { WorkoutOverlays, useWorkoutOverlays } from '../../components/workout/WorkoutOverlays';
 
@@ -28,6 +29,7 @@ function TabLayoutContent() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { isWorkoutFlowActive } = useWorkoutOverlays();
+  const socialEnabled = useSocialEnabled();
   const active: TabName = pathname.startsWith('/discover')
     ? 'Discover'
     : pathname.startsWith('/rankings')
@@ -63,6 +65,8 @@ function TabLayoutContent() {
         <TabBar
           bottom={tabBarBottomOffset(insets.bottom)}
           active={active}
+          // These screens are a full brand gradient; glass over it would turn the bar cyan.
+          solid={active === 'Rankings' || (active === 'Discover' && socialEnabled === false)}
           onChange={(tab) => router.navigate(TAB_HREFS[tab])}
         />
       )}

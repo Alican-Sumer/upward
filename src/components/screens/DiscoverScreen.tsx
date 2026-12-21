@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { BrandFill } from '../common/BrandFill';
+import { GradientBackdrop } from '../common/GradientBackdrop';
 import { FlameIcon } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
@@ -134,10 +135,13 @@ function SocialOff() {
 
   return (
     <View style={styles.screen}>
-      {/* The gradient stops above the tab bar, so the bar sits on white like every other tab. */}
-      <View style={[styles.offSheet, { bottom: tabBarBottom + TAB_BAR_HEIGHT + 18 }]}>
-        <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
-      <View style={[styles.offContent, { paddingTop: insets.top + 14 }]}>
+      <GradientBackdrop mirror />
+      <View
+        style={[
+          styles.offContent,
+          { paddingTop: insets.top + 14, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT },
+        ]}
+      >
         <Text accessibilityRole="header" style={styles.screenTitle} maxFontSizeMultiplier={1}>
           Discover
         </Text>
@@ -179,7 +183,6 @@ function SocialOff() {
             </Text>
           </HapticPressable>
         </View>
-      </View>
       </View>
     </View>
   );
@@ -1083,17 +1086,6 @@ function createStyles(colors: ThemeColors) {
     },
 
     loading: { marginTop: 40 },
-    offSheet: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      overflow: 'hidden',
-      borderBottomLeftRadius: 36,
-      borderBottomRightRadius: 36,
-      borderCurve: 'continuous',
-      boxShadow: shadows.brand,
-    },
     offContent: { flex: 1, paddingHorizontal: 24 },
     offCenter: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', paddingBottom: 44 },
     offTitle: {

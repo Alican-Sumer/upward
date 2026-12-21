@@ -55,14 +55,16 @@ type Props = {
   bottom: number;
   active: TabName;
   onChange: (tab: TabName) => void;
+  /** A plain white bar, for screens with a full gradient behind it (glass would tint cyan). */
+  solid?: boolean;
 };
 
-export function TabBar({ bottom, active, onChange }: Props) {
+export function TabBar({ bottom, active, onChange, solid = false }: Props) {
   const { colors, isDark } = useTheme();
   const styles = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
   const reducedTransparency = useReducedTransparency();
-  const glass = GLASS_SUPPORTED && !reducedTransparency;
+  const glass = GLASS_SUPPORTED && !reducedTransparency && !solid;
 
   // One bubble slides between tabs instead of each tab lighting up on its own.
   const [tabWidth, setTabWidth] = useState(0);
