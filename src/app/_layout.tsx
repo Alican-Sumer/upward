@@ -72,6 +72,8 @@ function AppNavigator() {
         <Stack.Screen name="index" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="settings" />
+        {/* The start flow has its own back button; a swipe shouldn't skip out of it. */}
+        <Stack.Screen name="start" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="my-workouts/index" />
         <Stack.Screen name="my-workouts/[id]" />
       </Stack>
