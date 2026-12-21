@@ -22,6 +22,7 @@ import {
   signInWithEmail,
   signInWithGoogle,
 } from '../backend/auth';
+import { SPARK_PREVIEW } from '../backend/firebase';
 import { GoogleSignInControl } from '../components/account/GoogleSignInControl';
 import { LegalLinks } from '../components/account/LegalLinks';
 import { useTheme } from '../components/providers/ThemeProvider';
@@ -40,7 +41,7 @@ export default function SignInRoute() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (Platform.OS !== 'ios') return;
+    if (SPARK_PREVIEW || Platform.OS !== 'ios') return;
     AppleAuthentication.isAvailableAsync()
       .then(setAppleAvailable)
       .catch((error) => {
@@ -122,7 +123,7 @@ export default function SignInRoute() {
           {isCreatingAccount ? 'Create your account' : 'Welcome back'}
         </Text>
         <Text style={styles.subtitle}>
-          Create an account to start your training and free trial.
+          {SPARK_PREVIEW ? 'Use a test account to check Upward Dev sign-in.' : 'Create an account to start your training and free trial.'}
         </Text>
 
         <View style={styles.form}>
@@ -176,30 +177,33 @@ export default function SignInRoute() {
         )}
         {notice && <Text accessibilityLiveRegion="polite" style={styles.subtitle}>{notice}</Text>}
 
-        <View style={styles.divider}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>or continue with</Text>
-          <View style={styles.dividerLine} />
-        </View>
+        {!SPARK_PREVIEW && (<>
+          <View style={styles.divider}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>or continue with</Text>
+            <View style={styles.dividerLine} />
+          </View>
 
-        {appleAvailable && (
-          <AppleAuthentication.AppleAuthenticationButton
-            buttonStyle={
-              colors.background === '#FFFFFF'
-                ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
-                : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
-            }
-            buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-            cornerRadius={16}
-            onPress={() => void submitApple()}
-            style={styles.appleButton}
+          {appleAvailable && (
+            <AppleAuthentication.AppleAuthenticationButton
+              buttonStyle={
+                colors.background === '#FFFFFF'
+                  ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                  : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
+              }
+              buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+              cornerRadius={16}
+              onPress={() => void submitApple()}
+              style={styles.appleButton}
+            />
+          )}
+          <GoogleSignInControl
+            busy={busy}
+            onPress={() => void submitGoogle()}
+            styles={styles}
           />
-        )}
-        <GoogleSignInControl
-          busy={busy}
-          onPress={() => void submitGoogle()}
-          styles={styles}
-        />
+
+        </>)}
 
         {errorMessage && (
           <Text accessibilityRole="alert" style={styles.error}>

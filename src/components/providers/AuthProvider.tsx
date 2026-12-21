@@ -18,7 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { getFirebaseServices, type FirebaseServices } from '../../backend/firebase';
+import { getFirebaseServices, SPARK_PREVIEW, type FirebaseServices } from '../../backend/firebase';
 import { syncWorkoutData } from '../../backend/workoutSync';
 import { clearSavedRoutines, refreshSavedRoutines } from '../../savedRoutines';
 import {
@@ -226,7 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasProfile = profile !== null;
   useEffect(() => {
-    if (!user || !hasProfile || !servicesRef.current) {
+    if (SPARK_PREVIEW || !user || !hasProfile || !servicesRef.current) {
       syncRunRef.current = null;
       setWorkoutSyncing(false);
       return;

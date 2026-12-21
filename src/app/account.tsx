@@ -16,7 +16,7 @@ import {
   requestAppleCredential,
   signOutAccount,
 } from '../backend/auth';
-import { getFirebaseServices } from '../backend/firebase';
+import { getFirebaseServices, SPARK_PREVIEW } from '../backend/firebase';
 import { manageSubscriptionForAccount } from '../backend/revenuecat';
 import { GoogleSignInControl } from '../components/account/GoogleSignInControl';
 import { LegalLinks } from '../components/account/LegalLinks';
@@ -84,7 +84,7 @@ export default function AccountRoute() {
   if (!user) return null;
 
   const appleAvailable = Platform.OS === 'ios' || (deleting && Platform.OS === 'web');
-  const canManage = Platform.OS !== 'web' && profile?.onboarding?.status === 'complete';
+  const canManage = !SPARK_PREVIEW && Platform.OS !== 'web' && profile?.onboarding?.status === 'complete';
   return (
     <ScrollView keyboardShouldPersistTaps="handled" style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + 18, paddingBottom: insets.bottom + 24 }]}>
@@ -156,8 +156,8 @@ export default function AccountRoute() {
             await manageSubscriptionForAccount(user.uid);
           })} />}
           <Action title="Sign out" styles={styles} disabled={busy} onPress={() => void perform(signOutAccount)} />
-          <Action title="Delete account" styles={styles} disabled={busy}
-            onPress={() => { setDeleting(true); setPassword(''); setError(''); }} />
+          {!SPARK_PREVIEW && <Action title="Delete account" styles={styles} disabled={busy}
+            onPress={() => { setDeleting(true); setPassword(''); setError(''); }} />}
         </>
       )}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}

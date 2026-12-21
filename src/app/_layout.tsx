@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { SPARK_PREVIEW } from '../backend/firebase';
 import { AuthProvider, useAuth } from '../components/providers/AuthProvider';
 import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
 import { loadThemePreference } from '../workoutHistory';
@@ -68,7 +69,7 @@ function AppNavigator() {
   const { colors, isDark } = useTheme();
   const { user, profile, hasPremium, loading, profileLoading, initializationError, profileError } = useAuth();
   const ready = !loading && !profileLoading && !initializationError && !profileError;
-  const onboarded = ready && !!user && profile?.onboarding?.status === 'complete';
+  const onboarded = !SPARK_PREVIEW && ready && !!user && profile?.onboarding?.status === 'complete';
   const [startedNavigator, setStartedNavigator] = useState(false);
   const startupSettled = !loading && !profileLoading;
   if (startupSettled && !startedNavigator) setStartedNavigator(true);
@@ -89,10 +90,10 @@ function AppNavigator() {
         <Stack.Protected guard={ready && !user} redirectTo="index">
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
-        <Stack.Protected guard={ready && !!user} redirectTo="index">
+        <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user} redirectTo="index">
           <Stack.Screen name="account" />
         </Stack.Protected>
-        <Stack.Protected guard={ready && !!user && !onboarded} redirectTo="index">
+        <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user && !onboarded} redirectTo="index">
           <Stack.Screen name="onboarding" />
         </Stack.Protected>
         <Stack.Protected guard={onboarded} redirectTo="index">

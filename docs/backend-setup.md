@@ -1,5 +1,7 @@
 # Upward MVP backend handoff
 
+For the billing-free setup that is already live and the local emulator commands, see [Upward MVP development status](mvp-dev-status.md). The remaining sections cover a later hosted deployment and store setup.
+
 Use the existing [backend PR #13](https://github.com/Alican-Sumer/upward/pull/13) for review and deployment. The backend serves account onboarding, private workout and routine sync, history/export, account deletion, and subscription access. Discover, Rankings, HealthKit/Health Connect imports, and Party Queue are outside this deployment.
 
 The iOS and Android app IDs, app-store products, legal URLs, and service credentials belong to the Upward account owners. The code reads their values from build configuration. Keep SuraLink's project IDs, accounts, store records, and keys out of Upward.

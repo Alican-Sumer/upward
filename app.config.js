@@ -6,6 +6,9 @@ const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim();
 const owner = process.env.UPWARD_EXPO_OWNER?.trim();
 
 function requireProductionConfiguration() {
+  if (process.env.EXPO_PUBLIC_UPWARD_SPARK_PREVIEW === 'true') {
+    throw new Error('Spark preview is for development builds only.');
+  }
   const firebaseProject = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
   if (!firebaseProject || firebaseProject.startsWith('demo-') ||
       process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATORS !== 'false') {
