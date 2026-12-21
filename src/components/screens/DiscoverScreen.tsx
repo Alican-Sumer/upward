@@ -117,19 +117,7 @@ function SocialOff() {
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reduced = useReducedMotion();
-  const [float] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (reduced) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(float, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(float, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [float, reduced]);
+  const tabBarBottom = tabBarBottomOffset(insets.bottom);
 
   const turnOn = async () => {
     if (!user || busy) return;
@@ -146,23 +134,14 @@ function SocialOff() {
 
   return (
     <View style={styles.screen}>
-      <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+      {/* The gradient stops above the tab bar, so the bar sits on white like every other tab. */}
+      <View style={[styles.offSheet, { bottom: tabBarBottom + TAB_BAR_HEIGHT + 18 }]}>
+        <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
       <View style={[styles.offContent, { paddingTop: insets.top + 14 }]}>
         <Text accessibilityRole="header" style={styles.screenTitle} maxFontSizeMultiplier={1}>
           Discover
         </Text>
         <View style={styles.offCenter}>
-          <Animated.View
-            style={[
-              styles.offBadge,
-              { transform: [{ translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, -8] }) }] },
-            ]}
-          >
-            <View style={styles.offBadgeInner}>
-              <PeopleIcon size={40} />
-            </View>
-            <View style={styles.offSlash} />
-          </Animated.View>
           <Text style={styles.offTitle} maxFontSizeMultiplier={1.1}>
             Social is turned off
           </Text>
@@ -200,6 +179,7 @@ function SocialOff() {
             </Text>
           </HapticPressable>
         </View>
+      </View>
       </View>
     </View>
   );
@@ -1103,34 +1083,23 @@ function createStyles(colors: ThemeColors) {
     },
 
     loading: { marginTop: 40 },
-    offContent: { flex: 1, paddingHorizontal: 20 },
-    offCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 120 },
-    offBadge: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center' },
-    offBadgeInner: {
-      width: 112,
-      height: 112,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 56,
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.35)',
-      backgroundColor: 'rgba(255, 255, 255, 0.16)',
-      boxShadow: '0 0 40px rgba(255, 255, 255, 0.25)',
-    },
-    offSlash: {
+    offSheet: {
       position: 'absolute',
-      width: 82,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: '#FFFFFF',
-      transform: [{ rotate: '-45deg' }],
+      top: 0,
+      left: 0,
+      right: 0,
+      overflow: 'hidden',
+      borderBottomLeftRadius: 36,
+      borderBottomRightRadius: 36,
+      borderCurve: 'continuous',
+      boxShadow: shadows.brand,
     },
+    offContent: { flex: 1, paddingHorizontal: 24 },
+    offCenter: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', paddingBottom: 44 },
     offTitle: {
-      marginTop: 28,
       fontFamily: fonts.display,
       fontSize: 30,
       letterSpacing: -0.8,
-      paddingRight: 4,
       color: colors.onPrimary,
       textAlign: 'center',
     },

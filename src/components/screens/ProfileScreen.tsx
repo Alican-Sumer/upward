@@ -20,8 +20,7 @@ import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
-import { COMPETITORS } from '../../leaderboardData';
-// Level, XP, points, records and badges are still mock until the backend tracks them.
+// Level, XP, records and badges are still mock until the backend tracks them.
 import { BADGES, type Badge, PERSONAL_RECORDS, PROFILE } from '../../profileData';
 import { localDayKey, workoutStreak } from '../../workoutDays';
 import { fonts, shadows, type ThemeColors } from '../../theme';
@@ -65,8 +64,6 @@ export function ProfileScreen() {
   const tabBarBottom = tabBarBottomOffset(insets.bottom);
   const { refreshControl, contentStyle } = useBrandRefresh();
 
-  const rank = COMPETITORS.findIndex((competitor) => competitor.isYou) + 1;
-  const points = COMPETITORS.find((competitor) => competitor.isYou)?.points ?? 0;
   const xpShare = Math.min(1, PROFILE.xp / PROFILE.xpToNext);
 
   // Who they are and how they've trained, from their account and workout history.
@@ -149,10 +146,6 @@ export function ProfileScreen() {
               <Stat label="Workouts" value={String(workouts)} />
               <View style={styles.statDivider} />
               <Stat label="Day streak" value={String(streak)} flame />
-              <View style={styles.statDivider} />
-              <Stat label="Points" value={formatNumber(points)} />
-              <View style={styles.statDivider} />
-              <Stat label="Rank" value={`#${rank}`} />
             </View>
           </View>
         </View>
@@ -277,7 +270,7 @@ function Stat({ label, value, flame }: { label: string; value: string; flame?: b
   return (
     <View style={styles.stat} accessible accessibilityLabel={`${label} ${value}`}>
       <View style={styles.statValueRow}>
-        {flame && <FlameIcon size={13} />}
+        {flame && <FlameIcon size={17} />}
         <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1}>
           {value}
         </Text>
@@ -289,75 +282,47 @@ function Stat({ label, value, flame }: { label: string; value: string; flame?: b
   );
 }
 
-/** A chunky dumbbell in the brand gradient, drawn free-standing (no tile behind it). */
+/** The app's line dumbbell, scaled up and stroked in the brand gradient (no tile behind it). */
 function GradientDumbbell({ size }: { size: number }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 48 48">
+    <Svg width={size} height={size} viewBox="0 0 22 22">
       <Defs>
-        <SvgGradient id="dumbbellFill" x1="0" y1="0" x2="1" y2="1">
+        <SvgGradient id="dumbbellStroke" x1="0" y1="0" x2="1" y2="1">
           <Stop offset="0" stopColor="#0045F5" />
           <Stop offset="0.55" stopColor="#007BF5" />
           <Stop offset="1" stopColor="#12B5F5" />
         </SvgGradient>
       </Defs>
-      <Rect x="4" y="16" width="5" height="16" rx="2.5" fill="url(#dumbbellFill)" opacity={0.7} />
-      <Rect x="9" y="9" width="8" height="30" rx="3.5" fill="url(#dumbbellFill)" />
-      <Rect x="17" y="21" width="14" height="6" rx="3" fill="url(#dumbbellFill)" opacity={0.85} />
-      <Rect x="31" y="9" width="8" height="30" rx="3.5" fill="url(#dumbbellFill)" />
-      <Rect x="39" y="16" width="5" height="16" rx="2.5" fill="url(#dumbbellFill)" opacity={0.7} />
-      <Path d="M12 13V20" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={2} strokeLinecap="round" />
-      <Path d="M34 13V20" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={2} strokeLinecap="round" />
+      <Rect x={3.9} y={3.4} width={4.1} height={15.2} rx={1.8} stroke="url(#dumbbellStroke)" strokeWidth={1.4} fill="none" />
+      <Rect x={14} y={3.4} width={4.1} height={15.2} rx={1.8} stroke="url(#dumbbellStroke)" strokeWidth={1.4} fill="none" />
+      <Path
+        d="M8 11H14M0.9 8.2V13.8M21.1 8.2V13.8"
+        stroke="url(#dumbbellStroke)"
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        fill="none"
+      />
     </Svg>
   );
 }
 
 /**
- * The way into My Workouts: a big gradient dumbbell that does a little lift when pressed,
- * the session count, and a glowing arrow orb peeking in from the edge.
+ * The way into My Workouts: a large gradient line dumbbell set at an angle,
+ * the session count, and a round gradient arrow.
  */
 function MyWorkoutsCard({ workouts }: { workouts: number }) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const reduced = useReducedMotion();
-  const [lift] = useState(() => new Animated.Value(0));
-  const press = (down: boolean) => {
-    if (reduced) return;
-    Animated.spring(lift, {
-      toValue: down ? 1 : 0,
-      friction: down ? 6 : 4,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  };
   return (
     <HapticPressable
       accessibilityRole="button"
       accessibilityLabel={`My Workouts, ${workouts} ${workouts === 1 ? 'session' : 'sessions'}`}
       onPress={() => router.push('/my-workouts')}
-      onPressIn={() => press(true)}
-      onPressOut={() => press(false)}
       style={({ pressed }) => [styles.workoutsCard, pressed && styles.workoutsCardPressed]}
     >
-      <View style={styles.workoutsOrb} pointerEvents="none">
-        <BrandFill style={StyleSheet.absoluteFill} />
+      <View style={styles.workoutsIcon}>
+        <GradientDumbbell size={50} />
       </View>
-      <View style={styles.workoutsOrbArrow} pointerEvents="none">
-        <ChevronRightIcon color={colors.onPrimary} />
-      </View>
-      <Animated.View
-        style={[
-          styles.workoutsIcon,
-          {
-            transform: [
-              { translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -6] }) },
-              { rotate: lift.interpolate({ inputRange: [0, 1], outputRange: ['-28deg', '-8deg'] }) },
-              { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) },
-            ],
-          },
-        ]}
-      >
-        <GradientDumbbell size={58} />
-      </Animated.View>
       <View style={styles.workoutsCopy}>
         <Text style={styles.workoutsEyebrow} maxFontSizeMultiplier={1}>
           YOUR TRAINING LOG
@@ -370,6 +335,10 @@ function MyWorkoutsCard({ workouts }: { workouts: number }) {
             ? 'Your first session lands here'
             : `${workouts} ${workouts === 1 ? 'session' : 'sessions'} logged`}
         </Text>
+      </View>
+      <View style={styles.workoutsArrow} pointerEvents="none">
+        <BrandFill style={StyleSheet.absoluteFill} />
+        <ChevronRightIcon color={colors.onPrimary} />
       </View>
     </HapticPressable>
   );
@@ -575,7 +544,7 @@ function createStyles(colors: ThemeColors) {
       marginTop: 18,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 12,
+      paddingVertical: 14,
       borderRadius: 22,
       borderCurve: 'continuous',
       borderWidth: 1,
@@ -586,13 +555,13 @@ function createStyles(colors: ThemeColors) {
     statValueRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     statValue: {
       fontFamily: fonts.semiBold,
-      fontSize: 18,
-      letterSpacing: -0.3,
+      fontSize: 24,
+      letterSpacing: -0.5,
       color: colors.onPrimary,
       fontVariant: ['tabular-nums'],
     },
-    statLabel: { fontFamily: fonts.medium, fontSize: 12, color: colors.onPrimaryMuted },
-    statDivider: { width: 1, height: 28, backgroundColor: 'rgba(255, 255, 255, 0.24)' },
+    statLabel: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },
+    statDivider: { width: 1, height: 36, backgroundColor: 'rgba(255, 255, 255, 0.24)' },
 
     body: {
       alignSelf: 'center',
@@ -617,8 +586,9 @@ function createStyles(colors: ThemeColors) {
 
     weekCard: {
       overflow: 'hidden',
-      padding: 18,
-      paddingBottom: 16,
+      paddingHorizontal: 18,
+      paddingTop: 14,
+      paddingBottom: 20,
       borderRadius: 28,
       borderCurve: 'continuous',
       boxShadow: shadows.brand,
@@ -636,7 +606,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: 'rgba(255, 255, 255, 0.16)',
     },
     streakPillText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
-    week: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between' },
+    week: { marginTop: 18, flexDirection: 'row', justifyContent: 'space-between' },
     day: { flex: 1, alignItems: 'center', gap: 2 },
     dayLabel: { fontFamily: fonts.medium, fontSize: 12.5, color: 'rgba(255, 255, 255, 0.72)' },
     dayLabelToday: { fontFamily: fonts.semiBold, color: colors.onPrimary },
@@ -666,7 +636,7 @@ function createStyles(colors: ThemeColors) {
       fontVariant: ['tabular-nums'],
     },
     dayNumberToday: { color: '#0045F5' },
-    weekHint: { marginTop: 6, fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
+    weekHint: { marginTop: 12, fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
 
     prGrid: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     prTile: {
@@ -741,7 +711,7 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: 14,
       paddingLeft: 16,
-      paddingRight: 70,
+      paddingRight: 18,
       overflow: 'hidden',
       borderRadius: 28,
       borderCurve: 'continuous',
@@ -751,24 +721,22 @@ function createStyles(colors: ThemeColors) {
       boxShadow: shadows.card,
     },
     workoutsCardPressed: { transform: [{ scale: 0.98 }] },
-    workoutsOrb: {
-      position: 'absolute',
-      right: -46,
-      top: -14,
-      width: 132,
-      height: 132,
-      overflow: 'hidden',
-      borderRadius: 66,
-      opacity: 0.95,
-    },
-    workoutsOrbArrow: {
-      position: 'absolute',
-      right: 18,
-      top: 0,
-      bottom: 0,
+    workoutsArrow: {
+      width: 40,
+      height: 40,
+      alignItems: 'center',
       justifyContent: 'center',
+      overflow: 'hidden',
+      borderRadius: 20,
+      boxShadow: shadows.brand,
     },
-    workoutsIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center' },
+    workoutsIcon: {
+      width: 58,
+      height: 58,
+      alignItems: 'center',
+      justifyContent: 'center',
+      transform: [{ rotate: '-35deg' }],
+    },
     workoutsCopy: { flex: 1, gap: 1 },
     workoutsEyebrow: {
       fontFamily: fonts.semiBold,
