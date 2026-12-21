@@ -42,6 +42,16 @@ Add `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false` and run `npm run dev:spark -- --w
 | Local Firebase emulators | Browser signup and onboarding callable, simulated premium claim refresh, workout set upload in lb, offline logging and reconnect, expired-user history/export, and recent-auth account deletion through a callable passed. |
 | Repository | TypeScript, lint, Functions compilation, both web exports, ten unit tests and five Firestore rules tests passed. |
 
+## Try RevenueCat before the store accounts are ready
+
+Create an Upward RevenueCat project with **Test Store** products for monthly and annual subscriptions. Attach both to entitlement `premium` and to the current offering. Use a native Expo development build and run:
+
+```sh
+EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY=<test-store-public-key> npm run dev:emulator
+```
+
+Keep Auth, Firestore and Functions on `demo-upward`. The SDK uses the emulator user's Firebase UID as the RevenueCat App User ID. Check that the offering loads, the test checkout succeeds and CustomerInfo shows the entitlement. The app may show a pending-access message because the local Firebase claim is still set separately for emulator testing. Verify the live purchase-to-Firebase claim and native store restore in a separate signed sandbox run. This workflow keeps Upward Dev on Spark. [RevenueCat Test Store](https://www.revenuecat.com/docs/test-and-launch/sandbox/test-store) · [Expo setup](https://www.revenuecat.com/docs/getting-started/installation/expo)
+
 ## What remains and when it matters
 
 1. **Before a shared cloud MVP pilot** — Decide when to enable Blaze and deploy only the two core Functions for onboarding and account deletion. Run the device-to-cloud smoke test against the deployed functions. Email/password Auth and Firestore can stay on Spark until that step. [Firebase pricing plans](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)
