@@ -196,11 +196,12 @@ export function subscribeProfile(
  * Has the server recount the signed-in user's follower and following counts. The counts keep
  * themselves up to date after that; this only fills them in on profiles that predate them.
  */
-export async function recountFollows() {
+/** Recounts your own counts, or fills in another member's that were never counted. */
+export async function recountFollows(uid?: string) {
   const result = await httpsCallable<unknown, { followerCount: number; followingCount: number }>(
     getFirebaseServices().functions,
     'recountFollows',
-  )({});
+  )(uid ? { uid } : {});
   return result.data;
 }
 

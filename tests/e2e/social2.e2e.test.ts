@@ -97,6 +97,27 @@ async function adminExists(path: string) {
   return response.status === 200;
 }
 
+/** Writes fields past the rules, straight to the emulator: test setup only. */
+async function adminPatch(path: string, fields: Record<string, unknown>) {
+  const mask = Object.keys(fields)
+    .map((field) => `updateMask.fieldPaths=${field}`)
+    .join('&');
+  const response = await fetch(
+    `http://${HOST}:8180/v1/projects/${PROJECT}/databases/(default)/documents/${path}?${mask}`,
+    { method: 'PATCH', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ fields }) },
+  );
+  expect(response.status).toBe(200);
+}
+
+/** Removes a profile's counts, as on profiles made before counts existed. */
+function stripCounts(uid: string) {
+  return fetch(
+    `http://${HOST}:8180/v1/projects/${PROJECT}/databases/(default)/documents/profiles/${uid}` +
+      '?updateMask.fieldPaths=followerCount&updateMask.fieldPaths=followingCount',
+    { method: 'PATCH', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ fields: {} }) },
+  ).then((response) => expect(response.status).toBe(200));
+}
+
 async function poll(test: () => Promise<boolean>, ms = 15000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -389,4 +410,35 @@ describe('Follower counts', () => {
     });
     await deleteApp(anon);
   }, 60_000);
+
+  it('recountFollows fills in someone else’s counts only while they have none', async () => {
+    const [jo, kit] = await Promise.all([makeUser(`Jo${run}`), makeUser(`Kit${run}`)]);
+    await mutual(jo, kit);
+    await mutual(kit, jo);
+    await counts(ana, jo, 1, 1);
+    // Like a profile from before counts existed, whose owner hasn't opened the app since.
+    await stripCounts(jo.uid);
+    as(ana);
+    expect((await social.loadProfile(jo.uid))?.hasCounts).toBe(false);
+
+    // Anyone looking at the profile can have them filled in.
+    expect(await social.recountFollows(jo.uid)).toEqual({ followerCount: 1, followingCount: 1 });
+    expect((await counts(ana, jo, 1, 1))?.hasCounts).toBe(true);
+
+    // Once kept, another member's call doesn't rewrite them: it only reports them.
+    await adminPatch(`profiles/${jo.uid}`, { followerCount: { integerValue: '7' } });
+    expect(await social.recountFollows(jo.uid)).toEqual({ followerCount: 7, followingCount: 1 });
+    await counts(ana, jo, 7, 1);
+    // Their own recount still fixes them.
+    as(jo);
+    expect(await social.recountFollows()).toEqual({ followerCount: 1, followingCount: 1 });
+
+    // A missing member, or a malformed id, changes nothing.
+    as(ana);
+    expect(await social.recountFollows(`nobody-${run}`)).toEqual({ followerCount: 0, followingCount: 0 });
+    expect(await adminExists(`profiles/nobody-${run}`)).toBe(false);
+    await expect(social.recountFollows('bad/id')).rejects.toMatchObject({
+      code: 'functions/invalid-argument',
+    });
+  }, 90_000);
 });

@@ -95,15 +95,34 @@ export const onFollowWritten = onDocumentWritten(
   },
 );
 
-/** Recounts the caller's follower and following counts from their accepted follows. */
+/**
+ * Recounts follower and following counts from accepted follows. By default the caller's own; with
+ * `{ uid }`, another member's, but only while that profile has no counts yet (profiles from before
+ * counts existed, whose owner hasn't been back), so viewing someone fills theirs in once and can't
+ * be used to rewrite counts that are already kept up to date.
+ */
 export const recountFollows = onCall({ region: REGION }, async (request) => {
-  const uid = request.auth?.uid;
-  if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  const caller = request.auth?.uid;
+  if (!caller) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  const asked = (request.data as { uid?: unknown } | null)?.uid;
+  if (asked !== undefined && (typeof asked !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(asked))) {
+    throw new HttpsError('invalid-argument', 'That member could not be found.');
+  }
+  const uid = asked ?? caller;
   try {
     return await db.runTransaction(async (tx) => {
       const profile = db.doc(`profiles/${uid}`);
-      const [snapshot, followers, following] = await Promise.all([
-        tx.get(profile),
+      const snapshot = await tx.get(profile);
+      const kept =
+        typeof snapshot.get('followerCount') === 'number' &&
+        typeof snapshot.get('followingCount') === 'number';
+      if (uid !== caller && (!snapshot.exists || kept)) {
+        return {
+          followerCount: snapshot.get('followerCount') ?? 0,
+          followingCount: snapshot.get('followingCount') ?? 0,
+        };
+      }
+      const [followers, following] = await Promise.all([
         tx.get(acceptedCount('followerCount', uid)),
         tx.get(acceptedCount('followingCount', uid)),
       ]);

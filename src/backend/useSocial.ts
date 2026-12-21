@@ -273,9 +273,9 @@ export function useProfileCounts(uid: string | null | undefined): ProfileCounts 
       uid,
       (profile) => {
         setState({ uid, profile });
-        if (profile && !profile.hasCounts && uid === myUid && recounted.current !== uid) {
+        if (profile && !profile.hasCounts && recounted.current !== uid) {
           recounted.current = uid;
-          recountFollows().catch((cause) => console.warn('Could not recount follows', cause));
+          recountFollows(uid === myUid ? undefined : uid).catch((cause) => console.warn('Could not recount follows', cause));
         }
       },
       (cause) => console.warn('Could not load profile counts', cause),
@@ -287,7 +287,7 @@ export function useProfileCounts(uid: string | null | undefined): ProfileCounts 
     followerCount: profile?.followerCount ?? 0,
     followingCount: profile?.followingCount ?? 0,
     // Counts never filled in (older profiles) aren't shown as zeros: they stay unloaded until the
-    // server recounts them, on that member's next follow change or own profile visit.
+    // server recounts them, which the first look at the profile asks for.
     loaded: !!state && state.uid === uid && !!profile?.hasCounts,
   };
 }
