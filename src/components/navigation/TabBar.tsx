@@ -5,7 +5,7 @@ import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, View } from 
 import { HapticPressable } from '../common/HapticPressable';
 import { CompassIcon, DumbbellIcon, ProfileIcon, TrophyIcon } from '../common/icons';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { shadows, type ThemeColors } from '../../theme';
+import { type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 export type TabName = 'Discover' | 'Workout' | 'Rankings' | 'Profile';
@@ -134,7 +134,9 @@ export function TabBar({ bottom, active, onChange, solid = false }: Props) {
           pointerEvents="none"
           style={[
             styles.bubble,
-            glass && (isDark ? styles.bubbleGlassDark : styles.bubbleGlass),
+            // In dark mode the solid bar wears the same frosted bubble as the glass one, so the
+            // bar looks the same on every tab.
+            (glass || isDark) && (isDark ? styles.bubbleGlassDark : styles.bubbleGlass),
             bubble,
           ]}
         />
@@ -171,7 +173,10 @@ export function TabBar({ bottom, active, onChange, solid = false }: Props) {
     );
   }
   return (
-    <View style={[styles.bar, styles.barSolid, { bottom }]} accessibilityRole="tablist">
+    <View
+      style={[styles.bar, styles.barSolid, isDark && styles.barSolidDark, { bottom }]}
+      accessibilityRole="tablist"
+    >
       {tabs}
     </View>
   );
@@ -226,12 +231,18 @@ function createStyles(colors: ThemeColors) {
       height: TAB_BAR_HEIGHT,
       padding: BAR_PADDING,
       borderRadius: TAB_BAR_HEIGHT / 2,
-      boxShadow: shadows.floating,
+      boxShadow: colors.floatingShadow,
     },
     barSolid: {
       borderWidth: BAR_BORDER,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
+    },
+    // Smoked navy glass: matches the dark Liquid Glass bar on the plain tabs and stays legible
+    // over the full brand gradient on Rankings, where real glass would tint cyan.
+    barSolidDark: {
+      borderColor: 'rgba(255, 255, 255, 0.14)',
+      backgroundColor: 'rgba(12, 20, 44, 0.86)',
     },
     barGlass: { overflow: 'hidden' },
     row: { flex: 1, flexDirection: 'row' },

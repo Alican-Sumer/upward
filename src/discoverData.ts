@@ -1,5 +1,6 @@
 // The shapes Discover's cards draw. Real posts come from src/backend/social.ts.
 
+import type { PostCard } from './backend/social';
 import type { MuscleGroup } from './exerciseLibrary';
 
 export type FeedExercise = {
@@ -13,6 +14,8 @@ export type FeedExercise = {
 export type WorkoutPost = {
   kind: 'workout';
   id: string;
+  /** The poster's uid, for their profile photo. Absent on sample posts. */
+  ownerUid?: string;
   name: string;
   /** Minutes since the workout was posted. */
   minutesAgo: number;
@@ -29,11 +32,14 @@ export type WorkoutPost = {
   comments: number;
   streak?: number;
   following: boolean;
+  /** Posted as its workout card: drawn in place of the stats. */
+  card?: PostCard;
 };
 
 export type MilestonePost = {
   kind: 'milestone';
   id: string;
+  ownerUid?: string;
   name: string;
   minutesAgo: number;
   headline: string;

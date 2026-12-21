@@ -30,12 +30,31 @@ service cloud.firestore {
         && data.id == id && data.deletedAt is timestamp && data.updatedAt == data.deletedAt;
     }
 
+    // A Party Queue friend on a workout: { uid, name }; uid is null for workouts saved before
+    // uids were kept.
+    function validPartyMember(member) {
+      return member is map && member.keys().hasOnly(['uid', 'name']) && member.keys().hasAll(['name'])
+        && (member.get('uid', null) == null || (text(member.uid, 128) && member.uid.size() > 0))
+        && text(member.name, 80) && member.name.size() > 0;
+    }
+
+    // Optional: at most four friends (the party cap). Rules have no loops, so each slot is checked.
+    function validWorkoutParty(data) {
+      return !('party' in data)
+        || (data.party is list && data.party.size() <= 4
+          && (data.party.size() < 1 || validPartyMember(data.party[0]))
+          && (data.party.size() < 2 || validPartyMember(data.party[1]))
+          && (data.party.size() < 3 || validPartyMember(data.party[2]))
+          && (data.party.size() < 4 || validPartyMember(data.party[3])));
+    }
+
     function validWorkout(data, uid, id) {
       return data.keys().hasOnly([
         'id', 'ownerUid', 'routineId', 'routineNameSnapshot', 'sessionNameSnapshot', 'status',
         'startedAt', 'endedAt', 'durationMs', 'timezoneAtCompletion', 'localDayKey',
-        'exercisePlanSnapshot', 'createdAt', 'updatedAt'
+        'exercisePlanSnapshot', 'createdAt', 'updatedAt', 'party'
       ])
+        && validWorkoutParty(data)
         && data.id == id && data.ownerUid == uid
         && text(data.routineId, 200) && text(data.routineNameSnapshot, 200)
         && text(data.sessionNameSnapshot, 200)
@@ -104,6 +123,15 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/profiles/$(uid)).data.get('socialEnabled', true) != false;
     }
 
+    function blockDoc(blocker, blocked) {
+      return /databases/$(database)/documents/blocks/$(blocker + '_' + blocked);
+    }
+
+    // Neither has blocked the other.
+    function notBlocked(a, b) {
+      return !exists(blockDoc(a, b)) && !exists(blockDoc(b, a));
+    }
+
     function canSee(post) {
       return post.ownerUid == request.auth.uid || post.visibility == 'public' || follows(post.ownerUid);
     }
@@ -116,12 +144,41 @@ service cloud.firestore {
       return !(field in data) || text(data[field], max);
     }
 
+    // The share card a workout was posted as: what the card draws (the routine's name, its
+    // length, who it was done with and the highlighted lift) and how it was styled. Only the
+    // highlighted lift is stored, so a card always validates well inside the rules' budget.
+    // A regex checks a string's type and length in one read; a missing field fails.
+    function validCardLift(lift) {
+      return lift == null
+        || (lift.keys().hasOnly(['name', 'sets', 'weight', 'volume', 'pr'])
+          && lift.name.matches('(?s).{1,80}')
+          && lift.weight.matches('(?s).{0,40}')
+          && lift.volume.matches('(?s).{0,40}')
+          && lift.sets is int && lift.sets >= 0 && lift.sets <= 1000
+          && lift.pr is bool);
+    }
+
+    function validCard(card) {
+      return card.keys().hasOnly([
+        'routine', 'duration', 'party', 'lift', 'theme', 'volumeMode', 'scene', 'handle'
+      ])
+        && card.keys().hasAll(['routine', 'duration', 'party', 'lift', 'theme', 'volumeMode', 'handle'])
+        && text(card.routine, 120) && text(card.duration, 20)
+        && nullableText(card.party, 200)
+        && validCardLift(card.lift)
+        && card.theme in ['blue', 'pink']
+        && card.volumeMode in ['rep', 'total']
+        && (!('scene' in card) || card.scene in ['shards', 'dap', 'side'])
+        && nullableText(card.handle, 40);
+    }
+
     function validPost(data) {
       return data.keys().hasOnly([
         'ownerUid', 'ownerName', 'kind', 'visibility', 'title', 'caption', 'place',
         'durationMin', 'volumeKg', 'sets', 'split', 'exercises', 'streak', 'headline',
-        'detail', 'workoutId', 'kudosCount', 'commentCount', 'lastCommentId', 'createdAt'
+        'detail', 'workoutId', 'card', 'kudosCount', 'commentCount', 'lastCommentId', 'createdAt'
       ])
+        && (!('card' in data) || (data.kind == 'workout' && data.card is map && validCard(data.card)))
         && text(data.ownerName, 80) && data.ownerName.size() > 0
         && data.kind in ['workout', 'milestone']
         && data.visibility in ['followers', 'public']
@@ -149,6 +206,12 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
+    // Usernames: handles/{handle} = { uid, createdAt }, claimed and released only by the
+    // updateProfile and deleteAccount Cloud Functions. Members read them to check availability.
+    match /handles/{handle} {
+      allow read: if member();
+    }
+
     // `{follower}_{followee}`. A follow starts pending; the followee accepts it or deletes it.
     match /follows/{followId} {
       allow read: if signedIn()
@@ -164,7 +227,8 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time
         && exists(/databases/$(database)/documents/profiles/$(request.resource.data.followeeUid))
         && socialOn(request.auth.uid)
-        && socialOn(request.resource.data.followeeUid);
+        && socialOn(request.resource.data.followeeUid)
+        && notBlocked(request.auth.uid, request.resource.data.followeeUid);
       allow update: if member()
         && resource.data.followeeUid == request.auth.uid
         && resource.data.status == 'pending'
@@ -176,7 +240,12 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow read: if member() && canSee(resource.data);
+      // A workout's own post id can be read before it exists, so its page can watch for it.
+      // Only ids starting with the reader's uid, so it says nothing about anyone else's posts.
+      allow get: if member()
+        && ((resource == null && postId.matches(request.auth.uid + '_.+'))
+          || (resource != null && canSee(resource.data)));
+      allow list: if member() && canSee(resource.data);
       allow create: if member()
         && socialOn(request.auth.uid)
         && validPost(request.resource.data)
@@ -230,6 +299,7 @@ service cloud.firestore {
           && request.resource.data.authorUid == request.auth.uid
           && text(request.resource.data.authorName, 80)
           && text(request.resource.data.text, 500) && request.resource.data.text.size() > 0
+          && notBlocked(request.auth.uid, get(postDoc(postId)).data.ownerUid)
           && request.resource.data.createdAt == request.time
           && getAfter(postDoc(postId)).data.commentCount == get(postDoc(postId)).data.commentCount + 1
           && getAfter(postDoc(postId)).data.lastCommentId == commentId;
@@ -238,6 +308,41 @@ service cloud.firestore {
           && getAfter(postDoc(postId)).data.commentCount == get(postDoc(postId)).data.commentCount - 1
           && getAfter(postDoc(postId)).data.lastCommentId == commentId;
       }
+    }
+
+    // `{blocker}_{blocked}`. Only the blocker reads or removes it. Blocking ends follows both
+    // ways in the same write, and while it stands neither can follow the other again.
+    match /blocks/{blockId} {
+      allow read: if signedIn() && resource.data.blockerUid == request.auth.uid;
+      allow create: if member()
+        && request.resource.data.keys().hasOnly(['blockerUid', 'blockedUid', 'createdAt'])
+        && request.resource.data.blockerUid == request.auth.uid
+        && request.resource.data.blockedUid is string
+        && request.resource.data.blockedUid != request.auth.uid
+        && blockId == request.auth.uid + '_' + request.resource.data.blockedUid
+        && request.resource.data.createdAt == request.time
+        && !existsAfter(followDoc(request.auth.uid, request.resource.data.blockedUid))
+        && !existsAfter(followDoc(request.resource.data.blockedUid, request.auth.uid));
+      allow delete: if signedIn() && resource.data.blockerUid == request.auth.uid;
+    }
+
+    // Reports of a member, post or comment, for review. Write-only for clients.
+    match /reports/{reportId} {
+      allow create: if member()
+        && request.resource.data.keys().hasOnly([
+          'reporterUid', 'targetUid', 'kind', 'targetId', 'postId', 'reason', 'detail', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll(['reporterUid', 'targetUid', 'kind', 'targetId', 'reason', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && text(request.resource.data.targetUid, 128) && request.resource.data.targetUid.size() > 0
+        && request.resource.data.targetUid != request.auth.uid
+        && request.resource.data.kind in ['user', 'post', 'comment']
+        && text(request.resource.data.targetId, 300) && request.resource.data.targetId.size() > 0
+        && (request.resource.data.kind != 'comment' || 'postId' in request.resource.data)
+        && optionalText(request.resource.data, 'postId', 300)
+        && request.resource.data.reason in ['spam', 'harassment', 'inappropriate', 'other']
+        && optionalText(request.resource.data, 'detail', 500)
+        && request.resource.data.createdAt == request.time;
     }
 
     // "Training now": set when a workout starts, cleared when it ends. Followers can see it.
@@ -262,14 +367,42 @@ service cloud.firestore {
     function invitable(uids) {
       return uids.size() >= 2 && uids.size() <= 5
         && uids.toSet().size() == uids.size()
-        && follows(uids[1])
-        && (uids.size() < 3 || follows(uids[2]))
-        && (uids.size() < 4 || follows(uids[3]))
-        && (uids.size() < 5 || follows(uids[4]));
+        // No follow exists while either has blocked the other (see /blocks), so this also
+        // keeps blocked people out. A per-invitee block check would overrun the rules'
+        // ten-document limit for a full party. leads() reads each follow once, for the same reason.
+        && leads(uids[1])
+        && (uids.size() < 3 || leads(uids[2]))
+        && (uids.size() < 4 || leads(uids[3]))
+        && (uids.size() < 5 || leads(uids[4]));
+    }
+
+    // follows(), in one read instead of exists() + get(): a missing follow doc fails the get,
+    // which denies, so only use it where false and an error both mean no.
+    function leads(uid) {
+      return get(followDoc(request.auth.uid, uid)).data.status == 'accepted';
     }
 
     function partyDoc(partyId) {
       return /databases/$(database)/documents/parties/$(partyId);
+    }
+
+    // The leader adding a friend from the lobby, one per write (each check reads the follow
+    // and both block docs, so more at once would run past the rules' read limit): the old
+    // list stays as it was, in order, and the one appended is someone the leader follows and
+    // neither has blocked. Still no repeats and five at most.
+    function invitesOneMore(before, after) {
+      return after.size() == before.size() + 1 && after.size() <= 5
+        && after[0:before.size()] == before
+        && !(after[before.size()] in before)
+        && invitee(after[before.size()]);
+    }
+
+    function invitee(uid) {
+      return leads(uid) && notBlocked(request.auth.uid, uid);
+    }
+
+    function partyMemberDoc(partyId, uid) {
+      return /databases/$(database)/documents/parties/$(partyId)/members/$(uid);
     }
 
     match /parties/{partyId} {
@@ -300,6 +433,34 @@ service cloud.firestore {
         && request.resource.data.routineVersion >= resource.data.routineVersion
         && (request.resource.data.routine == null || request.resource.data.routine is map)
         && request.resource.data.updatedAt == request.time;
+      // The leader invites more friends while the party is still in the lobby. Only additions,
+      // each with a name; the new members' docs are created in the same batch.
+      allow update: if signedIn() && resource.data.leaderUid == request.auth.uid
+        && resource.data.status == 'lobby'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['memberUids', 'names', 'updatedAt'])
+        && request.resource.data.memberUids is list
+        && invitesOneMore(resource.data.memberUids, request.resource.data.memberUids)
+        && request.resource.data.names is map
+        && request.resource.data.names.diff(resource.data.names).changedKeys().size() == 0
+        && request.resource.data.names.diff(resource.data.names).removedKeys().size() == 0
+        && request.resource.data.names.size() == request.resource.data.memberUids.size()
+        && request.resource.data.names.keys().hasAll(request.resource.data.memberUids)
+        && request.resource.data.updatedAt == request.time;
+      // The leader hands the party to someone else who has joined, before leaving the lobby.
+      allow update: if signedIn() && resource.data.leaderUid == request.auth.uid
+        && resource.data.status == 'lobby'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['leaderUid', 'updatedAt'])
+        && request.resource.data.leaderUid != request.auth.uid
+        && request.resource.data.leaderUid in resource.data.memberUids
+        && get(partyMemberDoc(partyId, request.resource.data.leaderUid)).data.state == 'joined'
+        && request.resource.data.updatedAt == request.time;
+      // Whoever finishes last closes a live party, so it doesn't stay live forever.
+      allow update: if signedIn() && request.auth.uid in resource.data.memberUids
+        && resource.data.status == 'live'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status == 'ended'
+        && request.resource.data.updatedAt == request.time;
       allow delete: if signedIn() && resource.data.leaderUid == request.auth.uid;
 
       match /members/{uid} {
@@ -316,8 +477,10 @@ service cloud.firestore {
           && request.resource.data.setsDone == 0
           && request.resource.data.finished == false
           && request.resource.data.updatedAt == request.time;
-        // Each member answers, readies up and reports progress for themselves.
+        // Each member answers, readies up and reports progress for themselves. Someone the
+        // leader removed stays removed.
         allow update: if signedIn() && uid == request.auth.uid
+          && resource.data.state != 'removed'
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['state', 'readyFor', 'setsDone', 'finished', 'updatedAt'])
           && request.resource.data.state in ['invited', 'joined', 'declined', 'left']
@@ -326,7 +489,47 @@ service cloud.firestore {
           && request.resource.data.setsDone >= 0 && request.resource.data.setsDone <= 1000
           && request.resource.data.finished is bool
           && request.resource.data.updatedAt == request.time;
+        // The leader can remove someone else from the lobby, and do nothing else to them.
+        allow update: if signedIn() && uid != request.auth.uid
+          && get(partyDoc(partyId)).data.leaderUid == request.auth.uid
+          && get(partyDoc(partyId)).data.status == 'lobby'
+          && resource.data.state in ['invited', 'joined']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'updatedAt'])
+          && request.resource.data.state == 'removed'
+          && request.resource.data.updatedAt == request.time;
       }
+    }
+
+    // --- Push notifications: this account's device tokens and which alerts it wants ---------
+    // Only the owner reads or writes it; Cloud Functions read it to send. (pushLog, the
+    // emulator's record of would-be sends, has no client access at all.)
+    match /pushSettings/{uid} {
+      function pushToken(tokens, i) {
+        return tokens.size() <= i
+          || (tokens[i] is string && tokens[i].matches('^Expo(nent)?PushToken\\[[^\\]]{1,200}\\]$'));
+      }
+      function validTokens(tokens) {
+        return tokens is list && tokens.size() <= 10 && tokens.toSet().size() == tokens.size()
+          && pushToken(tokens, 0) && pushToken(tokens, 1) && pushToken(tokens, 2)
+          && pushToken(tokens, 3) && pushToken(tokens, 4) && pushToken(tokens, 5)
+          && pushToken(tokens, 6) && pushToken(tokens, 7) && pushToken(tokens, 8)
+          && pushToken(tokens, 9);
+      }
+      function validPrefs(prefs) {
+        return prefs is map
+          && prefs.keys().hasOnly([
+            'enabled', 'followRequests', 'newFollowers', 'comments', 'kudos',
+            'partyInvites', 'partyUpdates', 'workoutReminders'
+          ])
+          && prefs.values().hasOnly([true, false]);
+      }
+
+      allow read, delete: if owns(uid);
+      allow create, update: if owns(uid)
+        && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt'])
+        && (!('tokens' in request.resource.data) || validTokens(request.resource.data.tokens))
+        && (!('prefs' in request.resource.data) || validPrefs(request.resource.data.prefs))
+        && request.resource.data.updatedAt == request.time;
     }
 
     match /users/{uid} {
@@ -342,7 +545,11 @@ service cloud.firestore {
 
       match /workouts/{workoutId} {
         allow read: if owns(uid);
-        allow create, update: if canSync(uid) && validWorkout(request.resource.data, uid, workoutId);
+        // A deleted workout leaves a tombstone, which an older offline edit can't bring back.
+        allow create, update: if canSync(uid)
+          && (tombstone(request.resource.data, workoutId)
+            || (validWorkout(request.resource.data, uid, workoutId)
+              && (resource == null || !('deletedAt' in resource.data))));
 
         match /sets/{setId} {
           allow read: if owns(uid);

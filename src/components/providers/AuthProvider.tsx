@@ -312,7 +312,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const reloadProfile = useCallback(async () => {
     const services = servicesRef.current;
     if (!services || !user) return;
-    setProfileLoading(true);
+    // With a profile already loaded this is a quiet refresh (after saving a profile edit or a
+    // setting). Flagging it as loading would flip every navigation guard off for a moment and
+    // throw the user back to the start of the app.
+    const quiet = hasProfile;
+    if (!quiet) setProfileLoading(true);
     setProfileError(null);
     try {
       await claimWorkoutDataForUser(user.uid);
@@ -324,11 +328,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (loadError) {
       if (activeUidRef.current !== user.uid) return;
       console.error('Could not reload the signed-in user profile', loadError);
-      setProfileError('Your account profile could not be loaded. Check your connection and try again.');
+      // A failed quiet refresh keeps the profile already on screen.
+      if (!quiet) {
+        setProfileError('Your account profile could not be loaded. Check your connection and try again.');
+      }
     } finally {
       if (activeUidRef.current === user.uid) setProfileLoading(false);
     }
-  }, [user]);
+  }, [hasProfile, user]);
 
   // Remember a testing skip per account, so it survives a relaunch.
   const uid = user?.uid ?? null;

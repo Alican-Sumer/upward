@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   BackHandler,
   Easing,
@@ -21,7 +22,9 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle } from 'react-native-svg';
 
+import { CrossfadeBackdrop, ScreenBackdrop } from '../common/ScreenBackdrop';
 import { BrandFill } from '../common/BrandFill';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ExerciseDemo } from './ExerciseDemo';
@@ -29,6 +32,7 @@ import { HapticPressable, successHaptic } from '../common/HapticPressable';
 import { CloseIcon, PlayIcon, PlusIcon } from '../common/icons';
 import { EQUIPMENT } from '../../equipment';
 import type { LibraryExercise } from '../../exerciseLibrary';
+import type { PartyMember } from '../../myWorkoutsData';
 import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from '../../routines';
 import { saveRoutine } from '../../savedRoutines';
@@ -42,7 +46,8 @@ import {
   startPresence,
 } from '../../backend/social';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
+import { useReducedMotion } from '../../useReducedMotion';
 import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
 import {
   deleteSets,
@@ -50,10 +55,28 @@ import {
   historyIdOf,
   lastSetOf,
   logSet,
+  loadPreference,
   LOCAL_USER_ID,
+  savePreference,
   startWorkout,
   type LoggedSet,
 } from '../../workoutHistory';
+import {
+  adjustRest,
+  formatRest,
+  isRestOver,
+  REST_DONE_SHOWN_MS,
+  REST_STEP_SECONDS,
+  REST_TIMER_PREFERENCE,
+  restAccessibilityLabel,
+  restEndsAt,
+  restProgress,
+  restRemainingMs,
+  restSecondsFor,
+  type RestState,
+  restTotalSeconds,
+  startRest,
+} from '../../restTimer';
 
 const MAX_FONT_SCALE = 1.15;
 // A rough planning figure per remaining set, including rest.
@@ -136,8 +159,8 @@ type Props = {
    * (it couldn't be saved) the screen has already faded itself out.
    */
   onFinish: (historyId?: string) => void;
-  /** The friends in a Party Queue workout, saved with it. */
-  partyWith?: string[];
+  /** The friends in a Party Queue workout, saved with it as `{ uid, name }` pairs. */
+  partyWith?: PartyMember[];
   /** Shown under the stats in a Party Queue workout: how the rest of the party is doing. */
   party?: ReactNode;
   /** Confetti colors, e.g. pink for a party workout. */
@@ -274,6 +297,63 @@ export function ActiveWorkoutScreen({
   const [cheer, setCheer] = useState<CheerMessage | null>(null);
   const [confetti, setConfetti] = useState(0);
 
+  // Rest between sets: a countdown worked out from timestamps, so it stays right in the
+  // background. Adjusting it remembers that exercise's rest for the rest of the session.
+  const [rest, setRest] = useState<RestState | null>(null);
+  const [restOn, setRestOn] = useState(true);
+  const restOverrides = useRef(new Map<string, number>());
+  useEffect(() => {
+    let active = true;
+    loadPreference(REST_TIMER_PREFERENCE)
+      .then((value) => {
+        if (active && value === 'off') setRestOn(false);
+      })
+      .catch((error) => console.warn('Could not read the rest timer setting', error));
+    return () => {
+      active = false;
+    };
+  }, []);
+  const restOver = rest !== null && isRestOver(rest, now);
+  // "Go!" stays up for a few seconds after the rest ends, then the panel goes.
+  const restShown = rest !== null && now < restEndsAt(rest) + REST_DONE_SHOWN_MS;
+  const restEndedAt = rest ? restEndsAt(rest) : 0;
+  const [restPulse] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!restOver) return;
+    // Only buzz for a rest that just ran out, not one that ended long ago in the background.
+    if (Date.now() - restEndedAt < 5000) {
+      successHaptic();
+      AccessibilityInfo.announceForAccessibility('Rest over. Time for your next set.');
+    }
+    restPulse.setValue(0);
+    Animated.sequence([
+      Animated.timing(restPulse, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(restPulse, { toValue: 0, duration: 260, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.timing(restPulse, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(restPulse, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    ]).start();
+  }, [restOver, restEndedAt, restPulse]);
+  const changeRest = (seconds: number) => {
+    const at = Date.now();
+    // From the latest rest, so quick taps in a row all count.
+    setRest((current) => {
+      if (!current || isRestOver(current, at)) return current;
+      const next = adjustRest(current, seconds, at);
+      // Remember the new length for this exercise, unless they just cut this rest short.
+      if (!isRestOver(next, at)) restOverrides.current.set(current.exercise, restTotalSeconds(next));
+      return next;
+    });
+    // Redraw the clock now rather than on the next tick.
+    setNow(at);
+  };
+  const setRestTimer = (on: boolean) => {
+    setRestOn(on);
+    if (!on) setRest(null);
+    savePreference(REST_TIMER_PREFERENCE, on ? 'on' : 'off').catch((error) =>
+      console.warn('Could not save the rest timer setting', error),
+    );
+  };
+
   const completeSet = () => {
     if (!current) return;
     if (isLastSet) {
@@ -313,6 +393,12 @@ export function ActiveWorkoutScreen({
     });
     setLastSetMs(finishedAt - setStartedAt);
     setSetStartedAt(finishedAt);
+    // Completing a set during rest ends it; a new one starts unless that was the last set.
+    setRest(
+      restOn && !isLastSet
+        ? startRest(current.name, restSecondsFor(current, restOverrides.current), finishedAt)
+        : null,
+    );
     if (freestyle || setIndex + 1 < current.sets) {
       setSetIndex(setIndex + 1);
     } else {
@@ -432,6 +518,8 @@ export function ActiveWorkoutScreen({
     Promise.all([workoutId.current, endSaved.current])
       .then(([id]) => {
         if (id === null || id === undefined) throw new Error('The workout was not saved');
+        // Nothing logged, so there's no page worth opening: just fade away.
+        if (setsDone === 0) throw new Error('No sets were logged');
         return historyIdOf(id, userId);
       })
       .then((pageId) => onFinish(pageId))
@@ -524,7 +612,12 @@ export function ActiveWorkoutScreen({
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { opacity: exit }]}>
       <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
-        <BrandFill style={StyleSheet.absoluteFill} />
+        {party ? (
+          // Opens on the lobby's picture, which the countdown was just showing.
+          <CrossfadeBackdrop from="partyLobby" to="partyWorkout" />
+        ) : (
+          <ScreenBackdrop kind="workout" />
+        )}
 
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -688,6 +781,32 @@ export function ActiveWorkoutScreen({
                     value={lastSetMs === null ? '–' : formatClock(lastSetMs)}
                   />
                 </View>
+
+                {restOn && rest && restShown ? (
+                  <RestPanel
+                    rest={rest}
+                    now={now}
+                    pulse={restPulse}
+                    onAdd={() => changeRest(REST_STEP_SECONDS)}
+                    onSubtract={() => changeRest(-REST_STEP_SECONDS)}
+                    onSkip={() => setRest(null)}
+                    onTurnOff={() => setRestTimer(false)}
+                  />
+                ) : (
+                  !restOn && (
+                    <HapticPressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Turn on rest timer"
+                      hitSlop={6}
+                      onPress={() => setRestTimer(true)}
+                      style={({ pressed }) => [styles.restOff, pressed && styles.restOffPressed]}
+                    >
+                      <Text style={styles.restOffText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        Rest timer off · Turn on
+                      </Text>
+                    </HapticPressable>
+                  )
+                )}
 
                 <HapticPressable
                   accessibilityRole="button"
@@ -1125,6 +1244,156 @@ function SetSegment({
   );
 }
 
+const REST_RING = 58;
+const REST_STROKE = 5;
+/** How long the ring takes to glide to its new place after the rest is changed. */
+const REST_RING_EASE_MS = 260;
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+/**
+ * The ring's fill, 0 → 1, running smoothly to the end of the rest. When the rest changes
+ * (time added or taken away) it glides to the new position first, then carries on.
+ */
+function useRestRing(rest: RestState, reducedMotion: boolean) {
+  const [ring] = useState(() => new Animated.Value(restProgress(rest, Date.now())));
+  useEffect(() => {
+    const now = Date.now();
+    const ease = reducedMotion ? 0 : Math.min(REST_RING_EASE_MS, restRemainingMs(rest, now));
+    const run = Animated.sequence([
+      Animated.timing(ring, {
+        toValue: restProgress(rest, now + ease),
+        duration: ease,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(ring, {
+        toValue: 1,
+        duration: Math.max(0, restRemainingMs(rest, now + ease)),
+        easing: Easing.linear,
+        useNativeDriver: false,
+      }),
+    ]);
+    run.start();
+    return () => run.stop();
+  }, [rest, ring, reducedMotion]);
+  return ring;
+}
+
+/** The countdown between sets: a ring that fills as rest runs out, and ways to change it. */
+function RestPanel({
+  rest,
+  now,
+  pulse,
+  onAdd,
+  onSubtract,
+  onSkip,
+  onTurnOff,
+}: {
+  rest: RestState;
+  now: number;
+  pulse: Animated.Value;
+  onAdd: () => void;
+  onSubtract: () => void;
+  onSkip: () => void;
+  onTurnOff: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const remaining = restRemainingMs(rest, now);
+  const over = remaining === 0;
+  const radius = (REST_RING - REST_STROKE) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const ring = useRestRing(rest, useReducedMotion());
+  return (
+    <Animated.View
+      style={[
+        styles.rest,
+        over && styles.restOver,
+        {
+          transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.03] }) }],
+        },
+      ]}
+    >
+      {over && <BrandFill style={StyleSheet.absoluteFill} />}
+      <View
+        style={styles.restMain}
+        accessible
+        accessibilityRole="timer"
+        accessibilityLabel={restAccessibilityLabel(remaining)}
+      >
+        <Svg width={REST_RING} height={REST_RING}>
+          <Circle
+            cx={REST_RING / 2}
+            cy={REST_RING / 2}
+            r={radius}
+            stroke={over ? 'rgba(255, 255, 255, 0.35)' : colors.surface}
+            strokeWidth={REST_STROKE}
+            fill="none"
+          />
+          <AnimatedCircle
+            cx={REST_RING / 2}
+            cy={REST_RING / 2}
+            r={radius}
+            stroke={over ? colors.onPrimary : colors.brandAccent}
+            strokeWidth={REST_STROKE}
+            strokeLinecap="round"
+            fill="none"
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={ring.interpolate({
+              inputRange: [0, 1],
+              outputRange: [circumference, 0],
+            })}
+            transform={`rotate(-90 ${REST_RING / 2} ${REST_RING / 2})`}
+          />
+        </Svg>
+        <View style={styles.restCopy}>
+          <Text style={[styles.restLabel, over && styles.restLabelOver]} maxFontSizeMultiplier={1}>
+            {over ? 'GO!' : 'REST'}
+          </Text>
+          <Text style={[styles.restTime, over && styles.restTimeOver]} maxFontSizeMultiplier={1}>
+            {over ? 'Next set' : formatRest(remaining)}
+          </Text>
+        </View>
+      </View>
+      {!over && (
+        <View style={styles.restButtons}>
+          <RestButton label="Subtract 15 seconds" text="−15s" onPress={onSubtract} />
+          <RestButton label="Add 15 seconds" text="+15s" onPress={onAdd} />
+          <RestButton label="Skip rest" text="Skip" onPress={onSkip} />
+        </View>
+      )}
+      {!over && (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel="Turn off rest timer"
+          hitSlop={8}
+          onPress={onTurnOff}
+          style={({ pressed }) => [styles.restTurnOff, pressed && styles.restOffPressed]}
+        >
+          <CloseIcon color={colors.iconFaint} />
+        </HapticPressable>
+      )}
+    </Animated.View>
+  );
+}
+
+function RestButton({ label, text, onPress }: { label: string; text: string; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      onPress={onPress}
+      style={({ pressed }) => [styles.restButton, pressed && styles.restButtonPressed]}
+    >
+      <Text style={styles.restButtonText} maxFontSizeMultiplier={1.1}>
+        {text}
+      </Text>
+    </HapticPressable>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   const styles = useStyles();
   return (
@@ -1242,7 +1511,7 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   cancelPressed: { transform: [{ scale: 0.94 }] },
 
@@ -1346,7 +1615,7 @@ function createStyles(colors: ThemeColors) {
     borderRadius: 30,
     borderCurve: 'continuous',
     backgroundColor: colors.surface,
-    boxShadow: shadows.card,
+    boxShadow: colors.cardShadow,
   },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTopRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -1418,6 +1687,69 @@ function createStyles(colors: ThemeColors) {
     color: colors.text,
     fontVariant: ['tabular-nums'],
   },
+  rest: {
+    marginTop: 8,
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    overflow: 'hidden',
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: colors.brandBorder,
+    backgroundColor: colors.tile,
+  },
+  restOver: { borderColor: 'transparent', boxShadow: colors.brandShadow },
+  restMain: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 28 },
+  restCopy: { gap: 1, minWidth: 72 },
+  restLabel: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11.5,
+    letterSpacing: 1.2,
+    color: colors.icon,
+  },
+  restLabelOver: { color: colors.onPrimaryMuted },
+  restTime: {
+    fontFamily: fonts.semiBold,
+    fontSize: 24,
+    letterSpacing: -0.5,
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  restTimeOver: { color: colors.onPrimary },
+  restButtons: { flexDirection: 'row', gap: 8 },
+  restButton: {
+    flex: 1,
+    height: 36,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    boxShadow: colors.floatingShadow,
+  },
+  restButtonPressed: { transform: [{ scale: 0.94 }], backgroundColor: colors.tilePressed },
+  restButtonText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.brandAccent,
+    fontVariant: ['tabular-nums'],
+  },
+  restTurnOff: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restOff: { alignSelf: 'center', marginTop: 10, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 12 },
+  restOffPressed: { backgroundColor: colors.tile },
+  restOffText: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
   complete: {
     marginTop: 16,
     height: 56,

@@ -1,16 +1,20 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ScreenBackdrop } from '../common/ScreenBackdrop';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronLeftIcon, ChevronRightIcon, ShareIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
 import type { ShareStats } from '../share/ShareCards';
 import { ShareSheet } from '../share/ShareSheet';
+import { PostWorkoutSection } from '../social/PostWorkout';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import {
+  type PartyMember,
   type PastExercise,
   type PastWorkout,
   type PastSet,
@@ -18,8 +22,11 @@ import {
   workoutTotals,
 } from '../../myWorkoutsData';
 import { exportWorkoutHistoryFile } from '../../backend/workoutExport';
-import { loadWorkoutHistory } from '../../workoutHistory';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { deleteWorkout, loadWorkoutHistory } from '../../workoutHistory';
+import { dayKeyDate, workoutsOnDay } from '../../workoutDayLinks';
+import { deleteWorkoutPost } from '../../backend/social';
+import { useMemberPhoto } from '../../backend/profile';
+import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 // Same cap as the live workout screen.
@@ -79,7 +86,8 @@ function dayLabel(workout: PastWorkout) {
 }
 
 function timeLabel(workout: PastWorkout) {
-  return workoutDate(workout).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  // The real start time: workoutDate() is pinned to noon of the training day.
+  return new Date(workout.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 /** The top set: heaviest weight, then most reps. */
@@ -259,7 +267,6 @@ function StatStrip({ stats }: { stats: { label: string; value: string }[] }) {
 /** Every saved workout, newest first, grouped by month. */
 export function MyWorkoutsScreen() {
   const styles = useStyles();
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const rise = useRise();
   const { workouts, loading, error, userId } = useWorkoutHistory();
@@ -386,64 +393,149 @@ export function MyWorkoutsScreen() {
               >
                 {group.month}
               </Text>
-              {group.workouts.map((workout) => {
-                const totals = workoutTotals(workout);
-                return (
-                  <HapticPressable
-                    key={workout.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${workout.session}, ${dayLabel(workout)}${
-                      workout.party?.length ? `, with ${listNames(workout.party)}` : ''
-                    }`}
-                    accessibilityHint="Opens this workout's stats"
-                    onPress={() =>
-                      router.push({ pathname: '/my-workouts/[id]', params: { id: workout.id } })
-                    }
-                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-                  >
-                    <View style={styles.dateBadge}>
-                      <Text style={styles.dateDay} maxFontSizeMultiplier={1}>
-                        {workoutDate(workout).getDate()}
-                      </Text>
-                      <Text style={styles.dateWeekday} maxFontSizeMultiplier={1}>
-                        {workoutDate(workout)
-                          .toLocaleDateString(undefined, { weekday: 'short' })
-                          .toUpperCase()}
-                      </Text>
-                    </View>
-                    <View style={styles.rowCopy}>
-                      <View style={styles.rowTitleLine}>
-                        <Text
-                          style={styles.rowTitle}
-                          numberOfLines={1}
-                          maxFontSizeMultiplier={MAX_FONT_SCALE}
-                        >
-                          {workout.session}
-                        </Text>
-                        {totals.prs > 0 && (
-                          <View style={styles.prPill}>
-                            <Text style={styles.prPillText} maxFontSizeMultiplier={1}>
-                              {totals.prs === 1 ? 'PR' : `${totals.prs} PRs`}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text
-                        style={styles.rowDetail}
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={MAX_FONT_SCALE}
-                      >
-                        {formatMinutes(workout.durationSec)} · {totals.sets} sets
-                        {totals.volume > 0 ? ` · ${formatVolume(totals.volume)}` : ''}
-                      </Text>
-                    </View>
-                    {workout.party?.length ? <FriendStack names={workout.party} /> : null}
-                    <ChevronRightIcon color={colors.onPrimary} />
-                  </HapticPressable>
-                );
-              })}
+              {group.workouts.map((workout) => (
+                <WorkoutRow key={workout.id} workout={workout} />
+              ))}
             </View>
           ))}
+        </Animated.View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/** One workout in a list: its date, name, length and sets. Opens the workout's page. */
+function WorkoutRow({ workout }: { workout: PastWorkout }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const totals = workoutTotals(workout);
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${workout.session}, ${dayLabel(workout)}${
+        workout.party?.length ? `, with ${listNames(workout.party)}` : ''
+      }`}
+      accessibilityHint="Opens this workout's stats"
+      onPress={() =>
+        router.push({ pathname: '/my-workouts/[id]', params: { id: workout.id } })
+      }
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+    >
+      <View style={styles.dateBadge}>
+        <Text style={styles.dateDay} maxFontSizeMultiplier={1}>
+          {workoutDate(workout).getDate()}
+        </Text>
+        <Text style={styles.dateWeekday} maxFontSizeMultiplier={1}>
+          {workoutDate(workout)
+            .toLocaleDateString(undefined, { weekday: 'short' })
+            .toUpperCase()}
+        </Text>
+      </View>
+      <View style={styles.rowCopy}>
+        <View style={styles.rowTitleLine}>
+          <Text
+            style={styles.rowTitle}
+            numberOfLines={1}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
+          >
+            {workout.session}
+          </Text>
+          {totals.prs > 0 && (
+            <View style={styles.prPill}>
+              <Text style={styles.prPillText} maxFontSizeMultiplier={1}>
+                {totals.prs === 1 ? 'PR' : `${totals.prs} PRs`}
+              </Text>
+            </View>
+          )}
+        </View>
+        <Text
+          style={styles.rowDetail}
+          numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
+        >
+          {formatMinutes(workout.durationSec)} · {totals.sets} {totals.sets === 1 ? 'set' : 'sets'}
+          {totals.volume > 0 ? ` · ${formatVolume(totals.volume)}` : ''}
+        </Text>
+      </View>
+      {workout.party?.length ? (
+        <FriendStack
+          members={workout.partyMembers ?? workout.party.map((name) => ({ uid: null, name }))}
+        />
+      ) : null}
+      <ChevronRightIcon color={colors.onPrimary} />
+    </HapticPressable>
+  );
+}
+
+/** The workouts done on one local day ('YYYY-MM-DD'), opened from a calendar date. */
+export function WorkoutDayScreen({ dayKey }: { dayKey: string }) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const rise = useRise();
+  const { workouts, loading, error } = useWorkoutHistory();
+  const { workoutSyncing } = useAuth();
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(dayKey ?? '');
+  const day = valid ? workoutsOnDay(workouts, dayKey) : [];
+  const title = valid
+    ? dayKeyDate(dayKey).toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      })
+    : 'Workouts';
+  const seconds = day.reduce((sum, workout) => sum + workout.durationSec, 0);
+  const sets = day.reduce((sum, workout) => sum + workoutTotals(workout).sets, 0);
+  const volume = day.reduce((sum, workout) => sum + workoutTotals(workout).volume, 0);
+
+  return (
+    <View style={styles.screen}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 32 },
+        ]}
+      >
+        <Animated.View style={rise}>
+          <TopBar eyebrow="My Workouts" title={title} />
+
+          {day.length > 0 && (
+            <StatStrip
+              stats={[
+                { label: day.length === 1 ? 'Workout' : 'Workouts', value: String(day.length) },
+                { label: 'Time', value: formatMinutes(seconds) },
+                { label: volume > 0 ? 'Volume' : 'Sets', value: volume > 0 ? formatVolume(volume) : String(sets) },
+              ]}
+            />
+          )}
+
+          {error && (
+            <View style={styles.syncNotice}>
+              <Text style={styles.syncNoticeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                {error}
+              </Text>
+            </View>
+          )}
+
+          {!loading && !workoutSyncing && day.length === 0 && !error && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                No workouts this day
+              </Text>
+              <Text style={styles.emptyDetail} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Workouts you finish on {valid ? title : 'this day'} will appear here.
+              </Text>
+            </View>
+          )}
+
+          {day.length > 0 && (
+            <View style={styles.section}>
+              {day.map((workout) => (
+                <WorkoutRow key={workout.id} workout={workout} />
+              ))}
+            </View>
+          )}
         </Animated.View>
       </ScrollView>
     </View>
@@ -463,25 +555,43 @@ function friendInitials(name: string) {
     .toUpperCase();
 }
 
-function FriendStack({ names }: { names: string[] }) {
+/** One friend's bubble: their profile photo when their uid is known and they have one, else tinted initials. */
+function FriendBubble({ member, index }: { member: PartyMember; index: number }) {
   const styles = useStyles();
-  const shown = names.slice(0, names.length > STACK_MAX ? STACK_MAX - 1 : STACK_MAX);
-  const extra = names.length - shown.length;
+  const photo = useMemberPhoto(member.uid);
+  return (
+    <View
+      style={[
+        styles.friendAvatar,
+        index > 0 && styles.friendAvatarOverlap,
+        { backgroundColor: FRIEND_TINTS[index % FRIEND_TINTS.length], zIndex: STACK_MAX - index },
+      ]}
+    >
+      {photo ? (
+        <Image
+          source={{ uri: photo }}
+          style={styles.friendAvatarPhoto}
+          contentFit="cover"
+          transition={120}
+          accessible={false}
+        />
+      ) : (
+        <Text style={styles.friendAvatarText} maxFontSizeMultiplier={1}>
+          {friendInitials(member.name)}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function FriendStack({ members }: { members: PartyMember[] }) {
+  const styles = useStyles();
+  const shown = members.slice(0, members.length > STACK_MAX ? STACK_MAX - 1 : STACK_MAX);
+  const extra = members.length - shown.length;
   return (
     <View style={styles.friendStack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {shown.map((name, i) => (
-        <View
-          key={`${name}-${i}`}
-          style={[
-            styles.friendAvatar,
-            i > 0 && styles.friendAvatarOverlap,
-            { backgroundColor: FRIEND_TINTS[i % FRIEND_TINTS.length], zIndex: STACK_MAX - i },
-          ]}
-        >
-          <Text style={styles.friendAvatarText} maxFontSizeMultiplier={1}>
-            {friendInitials(name)}
-          </Text>
-        </View>
+      {shown.map((member, i) => (
+        <FriendBubble key={`${member.uid ?? member.name}-${i}`} member={member} index={i} />
       ))}
       {extra > 0 && (
         <View style={[styles.friendAvatar, styles.friendAvatarOverlap, styles.friendAvatarMore]}>
@@ -509,7 +619,7 @@ function DetailBackground() {
   const styles = useStyles();
   return (
     <View style={styles.screen}>
-      <BrandFill style={StyleSheet.absoluteFill} />
+      <ScreenBackdrop kind="summary" />
     </View>
   );
 }
@@ -519,12 +629,31 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const rise = useRise();
+  const { user } = useAuth();
   const [sharing, setSharing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function remove(id: string) {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteWorkout(id);
+      if (user) await deleteWorkoutPost(user.uid, id);
+      if (router.canGoBack()) router.back();
+      else router.replace('/my-workouts');
+    } catch (cause) {
+      console.warn('Could not delete the workout', cause);
+      setDeleteError('Couldn’t delete this workout. Please try again.');
+      setDeleting(false);
+    }
+  }
 
   if (!workout) {
     return (
       <View style={styles.screen}>
-        <BrandFill style={StyleSheet.absoluteFill} />
+        <ScreenBackdrop kind="summary" />
         <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
           <TopBar eyebrow="My Workouts" title="Not found" />
           <View style={styles.empty}>
@@ -544,7 +673,7 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
 
   return (
     <View style={styles.screen}>
-      <BrandFill style={StyleSheet.absoluteFill} />
+      <ScreenBackdrop kind="summary" />
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
@@ -596,9 +725,63 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
             ]}
           />
 
+          <PostWorkoutSection workout={workout} stats={shareStatsOf(workout)} />
+
           {workout.exercises.map((exercise, i) => (
             <ExerciseCard key={`${exercise.name}-${i}`} exercise={exercise} index={i} />
           ))}
+
+          {confirmDelete ? (
+            <View style={styles.deleteConfirm}>
+              <Text style={styles.deleteTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Delete this workout?
+              </Text>
+              <Text style={styles.deleteBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                It’s removed from your history, streak and any post you shared. This can’t be
+                undone.
+              </Text>
+              {deleteError && (
+                <Text accessibilityRole="alert" style={styles.deleteError}>
+                  {deleteError}
+                </Text>
+              )}
+              <View style={styles.deleteButtons}>
+                <HapticPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Keep workout"
+                  disabled={deleting}
+                  onPress={() => setConfirmDelete(false)}
+                  style={({ pressed }) => [styles.deleteCancel, pressed && styles.backPressed]}
+                >
+                  <Text style={styles.deleteCancelText} maxFontSizeMultiplier={1.1}>
+                    Cancel
+                  </Text>
+                </HapticPressable>
+                <HapticPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm delete workout"
+                  disabled={deleting}
+                  onPress={() => void remove(workout.id)}
+                  style={({ pressed }) => [styles.deleteGo, pressed && styles.backPressed]}
+                >
+                  <Text style={styles.deleteGoText} maxFontSizeMultiplier={1.1}>
+                    {deleting ? 'Deleting…' : 'Delete'}
+                  </Text>
+                </HapticPressable>
+              </View>
+            </View>
+          ) : (
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel="Delete workout"
+              onPress={() => setConfirmDelete(true)}
+              style={({ pressed }) => [styles.deleteLink, pressed && styles.backPressed]}
+            >
+              <Text style={styles.deleteLinkText} maxFontSizeMultiplier={1.1}>
+                Delete workout
+              </Text>
+            </HapticPressable>
+          )}
         </Animated.View>
       </ScrollView>
 
@@ -614,14 +797,17 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
 function ExerciseCard({ exercise, index }: { exercise: PastExercise; index: number }) {
   const styles = useStyles();
   const best = bestSet(exercise);
+  // In kg, like the workout's total, whatever unit each set was logged in.
   const volume = exercise.timed
     ? 0
-    : exercise.sets.reduce((sum, set) => sum + set.weight * set.reps, 0);
+    : exercise.sets.reduce(
+        (sum, set) => sum + set.weight * set.reps * (set.weightUnit === 'lb' ? 0.45359237 : 1),
+        0,
+      );
+  const count = `${exercise.sets.length} ${exercise.sets.length === 1 ? 'set' : 'sets'}`;
   const summary = exercise.timed
-    ? `${exercise.sets.length} sets · longest ${Math.max(...exercise.sets.map((set) => set.reps))}s`
-    : `${exercise.sets.length} sets · top ${formatSet(exercise, best)}${
-        volume > 0 ? ` · ${formatNumber(volume)} ${WEIGHT_UNIT}` : ''
-      }`;
+    ? `${count} · longest ${Math.max(...exercise.sets.map((set) => set.reps))}s`
+    : `${count} · top ${formatSet(exercise, best)}${volume > 0 ? ` · ${formatVolume(volume)}` : ''}`;
 
   return (
     <View style={styles.card}>
@@ -693,6 +879,49 @@ function createStyles(colors: ThemeColors) {
       borderColor: 'rgba(255, 255, 255, 0.28)',
       backgroundColor: 'rgba(255, 255, 255, 0.16)',
     },
+    deleteLink: {
+      marginTop: 22,
+      height: 46,
+      alignSelf: 'center',
+      paddingHorizontal: 22,
+      justifyContent: 'center',
+      borderRadius: 23,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.35)',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    },
+    deleteLinkText: { fontFamily: fonts.semiBold, fontSize: 14.5, color: '#FFFFFF' },
+    deleteConfirm: {
+      marginTop: 22,
+      padding: 18,
+      gap: 8,
+      borderRadius: 24,
+      backgroundColor: colors.surface,
+      boxShadow: colors.cardShadow,
+    },
+    deleteTitle: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.text },
+    deleteBody: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, color: colors.icon },
+    deleteError: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.danger },
+    deleteButtons: { marginTop: 6, flexDirection: 'row', gap: 10 },
+    deleteCancel: {
+      flex: 1,
+      height: 46,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 23,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+    },
+    deleteCancelText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.text },
+    deleteGo: {
+      flex: 1,
+      height: 46,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 23,
+      backgroundColor: colors.danger,
+    },
+    deleteGoText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
     backPressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
     titles: { flex: 1, gap: 1 },
     eyebrow: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },
@@ -813,20 +1042,21 @@ function createStyles(colors: ThemeColors) {
       justifyContent: 'center',
       borderRadius: 16,
       borderCurve: 'continuous',
-      backgroundColor: colors.surface,
+      // A white tile on the brand background in both themes, like the other on-brand chips.
+      backgroundColor: '#FFFFFF',
     },
     dateDay: {
       fontFamily: fonts.display,
       fontSize: 20,
       lineHeight: 23,
       paddingHorizontal: 3,
-      color: colors.brandAccent,
+      color: colors.brandDeep,
     },
     dateWeekday: {
       fontFamily: fonts.semiBold,
       fontSize: 10,
       letterSpacing: 0.8,
-      color: colors.icon,
+      color: '#7C838E',
     },
     rowCopy: { flex: 1, gap: 3 },
     friendStack: { flexDirection: 'row', alignItems: 'center', marginRight: -2 },
@@ -840,6 +1070,7 @@ function createStyles(colors: ThemeColors) {
       borderColor: '#FFFFFF',
     },
     friendAvatarOverlap: { marginLeft: -7 },
+    friendAvatarPhoto: { width: 28, height: 28, borderRadius: 14 },
     friendAvatarText: { fontFamily: fonts.semiBold, fontSize: 10, color: '#0045F5' },
     friendAvatarMore: { backgroundColor: 'rgba(255, 255, 255, 0.24)' },
     friendAvatarMoreText: { fontFamily: fonts.semiBold, fontSize: 10.5, color: colors.onPrimary },
@@ -866,7 +1097,7 @@ function createStyles(colors: ThemeColors) {
       borderRadius: 30,
       borderCurve: 'continuous',
       backgroundColor: colors.surface,
-      boxShadow: shadows.card,
+      boxShadow: colors.cardShadow,
     },
     cardLabel: {
       fontFamily: fonts.semiBold,

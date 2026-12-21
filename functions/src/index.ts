@@ -7,6 +7,13 @@ import {
   isRecord,
   validateOnboardingAnswers,
 } from '../../shared/contracts';
+import { handleCandidates } from '../../shared/autoHandle';
+import { defaultAvatarFor } from '../../shared/defaultAvatars';
+import { parseHandle } from '../../shared/profile';
+
+export * from './social';
+export * from './notifications';
+export * from './profile';
 
 const FUNCTIONS_REGION = 'us-east4';
 const MIN_RECENT_AUTH_SECONDS = 5 * 60;
@@ -73,12 +80,28 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
   const profileRef = db.doc(`profiles/${uid}`);
   const now = FieldValue.serverTimestamp();
 
+  // Every member gets a username made from their name; the first free one is claimed below.
+  const candidates = handleCandidates(answers.displayName, uid).filter((handle) => parseHandle(handle) === handle);
+  const taken = await db.getAll(...candidates.map((handle) => db.doc(`handles/${handle}`)));
+  const autoHandle = candidates.find((_, i) => !taken[i].exists) ?? null;
+  const handleRef = autoHandle ? db.doc(`handles/${autoHandle}`) : null;
+
   await db.runTransaction(async (transaction) => {
-    const [userSnapshot, deletion] = await transaction.getAll(userRef, deletionRef);
+    const [userSnapshot, deletion, profileSnapshot, handleSnapshot] = await transaction.getAll(
+      userRef,
+      deletionRef,
+      profileRef,
+      ...(handleRef ? [handleRef] : []),
+    );
     if (deletion.exists) throw new HttpsError('failed-precondition', 'This account is being deleted.');
     const existing = userSnapshot.data();
     const onboarding = isRecord(existing?.onboarding) ? existing.onboarding : {};
     if (onboarding.status === 'complete') return;
+    // Only when they have none yet, and only if nobody claimed it since it was picked.
+    const existingHandle = profileSnapshot.get('handle') ?? existing?.handle;
+    const handle =
+      !existingHandle && autoHandle && handleRef && handleSnapshot && !handleSnapshot.exists ? autoHandle : null;
+    if (handle && handleRef) transaction.create(handleRef, { uid, createdAt: now });
 
     transaction.set(
       userRef,
@@ -101,6 +124,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
           ...(answers.equipmentIds ? { equipmentIds: answers.equipmentIds } : {}),
         },
         ...(answers.referralSource ? { referralSource: answers.referralSource } : {}),
+        ...(handle ? { handle } : {}),
         onboarding: {
           ...onboarding,
           schemaVersion: 1,
@@ -123,6 +147,9 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
         displayName: answers.displayName,
         nameLower: answers.displayName.toLowerCase(),
         socialEnabled: true,
+        // Everyone starts with one of the two default avatars; they can switch or replace it.
+        ...(typeof profileSnapshot.get('photo') === 'string' ? {} : { photo: defaultAvatarFor(uid).photo }),
+        ...(handle ? { handle } : {}),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       },
@@ -183,6 +210,9 @@ async function deleteSocialData(uid: string) {
     if (post) writer.update(post, { commentCount: FieldValue.increment(-1) }).catch(() => {});
   }
   for (const follow of [...following.docs, ...followers.docs]) void writer.delete(follow.ref);
+  // Their username goes back to the pool.
+  const handles = await db.collection('handles').where('uid', '==', uid).get();
+  for (const handle of handles.docs) void writer.delete(handle.ref);
   void writer.delete(db.doc(`profiles/${uid}`));
   void writer.delete(db.doc(`presence/${uid}`));
   await writer.close();

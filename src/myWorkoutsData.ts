@@ -12,6 +12,9 @@ export type PastExercise = {
   sets: PastSet[];
 };
 
+/** A friend a Party Queue workout was done with. Workouts saved before uids were kept have `uid: null`. */
+export type PartyMember = { uid: string | null; name: string };
+
 export type PastWorkout = {
   id: string;
   routine: string;
@@ -20,8 +23,10 @@ export type PastWorkout = {
   localDayKey?: string;
   durationSec: number;
   exercises: PastExercise[];
-  /** Friends it was done with, for a Party Queue workout. */
+  /** Friends it was done with, for a Party Queue workout: their names. */
   party?: string[];
+  /** The same friends with their uids (when known), for looking up their profile photos. */
+  partyMembers?: PartyMember[];
 };
 
 export function workoutDate(workout: PastWorkout) {

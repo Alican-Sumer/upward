@@ -19,7 +19,7 @@ import { PlayIcon } from '../common/icons';
 import { PartyQueueButton } from '../common/PartyQueueButton';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 // The layout is tightly sized, so limit how far system font scaling can stretch it.
 const MAX_FONT_SCALE = 1.15;
@@ -160,7 +160,7 @@ function createStyles(colors: ThemeColors) {
       maxWidth: 480,
       marginTop: 26,
       borderRadius: 30,
-      boxShadow: shadows.brand,
+      boxShadow: colors.brandShadow,
     },
     startPressed: { transform: [{ scale: 0.98 }] },
     startFill: {

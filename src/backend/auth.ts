@@ -23,6 +23,7 @@ import {
 
 import { getFirebaseServices } from './firebase';
 import { getNativeGoogleCredential } from './googleCredential';
+import { unregisterPush } from './push';
 import { signOutRevenueCat } from './revenuecat';
 
 export async function createEmailAccount(email: string, password: string) {
@@ -139,6 +140,8 @@ export async function reauthenticateAndRevokeApple(user: User) {
 
 export async function signOutAccount() {
   const { auth } = getFirebaseServices();
+  // Stop this device getting the account's notifications. Must run while still signed in.
+  await unregisterPush();
   await signOut(auth);
   await signOutRevenueCat().catch(() => {});
 }

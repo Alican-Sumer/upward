@@ -23,6 +23,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import Svg, { Path } from 'react-native-svg';
+
+import { ScreenBackdrop } from '../common/ScreenBackdrop';
 import { BrandFill } from '../common/BrandFill';
 import { buttonHaptic, deleteHaptic, HapticPressable } from '../common/HapticPressable';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -36,8 +39,9 @@ import {
   routinesIn,
 } from '../../routines';
 import { deleteRoutine, useSavedRoutines } from '../../savedRoutines';
+import { CreateRoutineScreen } from './CreateRoutineScreen';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 // The wash circle starts this small (as a fraction of its full size) at the button's center.
 const WASH_START_SCALE = 0.02;
@@ -96,6 +100,10 @@ export function StartWorkoutMenu({
   const [deleteName, setDeleteName] = useState('');
   // The routine whose card is popping away; it leaves the store once the gap has closed.
   const [removingId, setRemovingId] = useState<string | null>(null);
+  // Edit opens the routine builder over the menu; the routine is kept while it fades out.
+  const [editing, setEditing] = useState(false);
+  const [editTarget, setEditTarget] = useState<Routine | null>(null);
+  const [editKey, setEditKey] = useState(0);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
@@ -130,6 +138,8 @@ export function StartWorkoutMenu({
   useEffect(() => {
     if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // The routine editor on top handles its own back gesture.
+      if (editing) return false;
       back();
       return true;
     });
@@ -138,14 +148,17 @@ export function StartWorkoutMenu({
 
   // Picking a workout floods the screen with brand blue, growing out from the button's center.
   const [wash, setWash] = useState<Point | null>(null);
+  // A workout opens on its background picture; the wash shows the same one so it hands over cleanly.
+  const [washPicture, setWashPicture] = useState(false);
   const [washScale] = useState(() => new Animated.Value(WASH_START_SCALE));
   // Counter-scales the gradient inside the circle so it stays pinned to the screen.
   const [washInverse] = useState(() => Animated.divide(1, washScale));
 
   // Floods the screen from `center`, then hands over to whatever opens next.
-  const washInto = (center: Point, then: () => void) => {
+  const washInto = (center: Point, then: () => void, picture = false) => {
     if (wash) return;
     setWash(center);
+    setWashPicture(picture);
     washScale.setValue(WASH_START_SCALE);
     Animated.timing(washScale, {
       toValue: 1,
@@ -165,7 +178,7 @@ export function StartWorkoutMenu({
     });
   };
   const start = (routine: Routine, center: Point) =>
-    washInto(center, () => onStartRoutine(routine));
+    washInto(center, () => onStartRoutine(routine), true);
 
   // Mount as soon as it's asked to show; unmount only after the fade-out finishes.
   if (visible && !mounted) {
@@ -252,6 +265,13 @@ export function StartWorkoutMenu({
           setDeleteName(routine.name);
           setPendingDelete(routine);
         }}
+        onEdit={(routine, center) =>
+          washInto(center, () => {
+            setEditTarget(routine);
+            setEditKey((key) => key + 1);
+            setEditing(true);
+          })
+        }
         removingId={removingId}
         onRemoved={(id) => {
           deleteRoutine(id);
@@ -304,6 +324,16 @@ export function StartWorkoutMenu({
           screenHeight={screenHeight}
           scale={washScale}
           inverse={washInverse}
+          picture={washPicture}
+        />
+      )}
+
+      {editTarget && (
+        <CreateRoutineScreen
+          key={`edit-${editKey}`}
+          visible={visible && editing}
+          routine={editTarget}
+          onClose={() => setEditing(false)}
         />
       )}
     </View>
@@ -397,6 +427,8 @@ type CarouselProps = {
   filters?: ReactNode;
   /** When given, each card gets a delete button in its top-right corner. */
   onDelete?: (routine: Routine) => void;
+  /** When given, each card gets an edit button beside the delete button. */
+  onEdit?: (routine: Routine, center: Point) => void;
   /** A routine to animate away: its card pops, then the next one slides into its place. */
   removingId?: string | null;
   /** Called once the removing card's animation has finished. */
@@ -416,6 +448,7 @@ function RoutineCarousel({
   footer,
   filters,
   onDelete,
+  onEdit,
   removingId = null,
   onRemoved,
   empty,
@@ -581,6 +614,7 @@ function RoutineCarousel({
                   width={cardWidth}
                   onStart={onStart}
                   onDelete={onDelete}
+                  onEdit={onEdit}
                 />
               </Animated.View>
             </Animated.View>
@@ -665,40 +699,57 @@ function RoutineCard({
   width,
   onStart,
   onDelete,
+  onEdit,
 }: {
   routine: Routine;
   width: number;
   onStart: (routine: Routine, center: Point) => void;
   onDelete?: (routine: Routine) => void;
+  onEdit?: (routine: Routine, center: Point) => void;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
   const preview = routine.exercises.slice(0, CARD_PREVIEW);
   const more = routine.exercises.length - preview.length;
+  const room = onEdit ? styles.cardRoomForActions : onDelete ? styles.cardRoomForDelete : null;
   return (
     <View style={[styles.card, { width }]}>
       <BrandFill style={StyleSheet.absoluteFill} />
-      {onDelete && (
-        <HapticPressable
-          accessibilityRole="button"
-          accessibilityLabel={`Delete ${routine.name}`}
-          hitSlop={8}
-          onPress={() => onDelete(routine)}
-          style={({ pressed }) => [styles.cardDelete, pressed && styles.cardDeletePressed]}
-        >
-          <TrashIcon color={colors.onPrimary} />
-        </HapticPressable>
+      {(onDelete || onEdit) && (
+        <View style={styles.cardActions}>
+          {onEdit && (
+            <CenterPressable
+              accessibilityLabel={`Edit ${routine.name}`}
+              onPress={(center) => onEdit(routine, center)}
+              style={styles.cardAction}
+              pressedStyle={styles.cardDeletePressed}
+            >
+              <PencilIcon color={colors.onPrimary} />
+            </CenterPressable>
+          )}
+          {onDelete && (
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${routine.name}`}
+              hitSlop={8}
+              onPress={() => onDelete(routine)}
+              style={({ pressed }) => [styles.cardAction, pressed && styles.cardDeletePressed]}
+            >
+              <TrashIcon color={colors.onPrimary} />
+            </HapticPressable>
+          )}
+        </View>
       )}
       {/* One line each, so a long name can't make this card taller than the others. */}
       <Text
-        style={[styles.cardSession, onDelete && styles.cardRoomForDelete]}
+        style={[styles.cardSession, room]}
         numberOfLines={1}
         maxFontSizeMultiplier={1.2}
       >
         {routine.session}
       </Text>
       <Text
-        style={[styles.cardTitle, onDelete && styles.cardRoomForDelete]}
+        style={[styles.cardTitle, room]}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.75}
@@ -767,10 +818,12 @@ type WashProps = {
   screenHeight: number;
   scale: Animated.Value;
   inverse: Animated.AnimatedDivision;
+  /** Fill with the workout's background picture instead of the plain gradient. */
+  picture: boolean;
 };
 
 /** A circle centered on the button that grows until it covers the farthest screen corner. */
-function Wash({ origin: { x, y }, screenWidth, screenHeight, scale, inverse }: WashProps) {
+function Wash({ origin: { x, y }, screenWidth, screenHeight, scale, inverse, picture }: WashProps) {
   const styles = useStyles();
   const radius = Math.hypot(Math.max(x, screenWidth - x), Math.max(y, screenHeight - y));
   const size = radius * 2;
@@ -789,15 +842,28 @@ function Wash({ origin: { x, y }, screenWidth, screenHeight, scale, inverse }: W
       ]}
     >
       <Animated.View style={{ width: size, height: size, transform: [{ scale: inverse }] }}>
-        <BrandFill
-          style={{
-            position: 'absolute',
-            left: radius - x,
-            top: radius - y,
-            width: screenWidth,
-            height: screenHeight,
-          }}
-        />
+        {picture ? (
+          <ScreenBackdrop
+            kind="workout"
+            style={{
+              position: 'absolute',
+              left: radius - x,
+              top: radius - y,
+              width: screenWidth,
+              height: screenHeight,
+            }}
+          />
+        ) : (
+          <BrandFill
+            style={{
+              position: 'absolute',
+              left: radius - x,
+              top: radius - y,
+              width: screenWidth,
+              height: screenHeight,
+            }}
+          />
+        )}
       </Animated.View>
     </Animated.View>
   );
@@ -933,7 +999,7 @@ function createStyles(colors: ThemeColors) {
     borderRadius: 24,
     borderCurve: 'continuous',
     overflow: 'hidden',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   optionPressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   shine: { position: 'absolute', top: -30, bottom: -30, left: 0, width: SHINE_WIDTH },
@@ -961,7 +1027,7 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   roundPressed: { transform: [{ scale: 0.94 }] },
 
@@ -989,13 +1055,17 @@ function createStyles(colors: ThemeColors) {
     overflow: 'hidden',
     borderRadius: 30,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
-  cardDelete: {
+  cardActions: {
     position: 'absolute',
     top: 16,
     right: 16,
     zIndex: 1,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  cardAction: {
     width: 38,
     height: 38,
     borderRadius: 19,
@@ -1007,6 +1077,7 @@ function createStyles(colors: ThemeColors) {
   },
   cardDeletePressed: { transform: [{ scale: 0.92 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
   cardRoomForDelete: { paddingRight: 44 },
+  cardRoomForActions: { paddingRight: 90 },
   emptyText: {
     maxWidth: 320,
     marginVertical: 30,
@@ -1052,14 +1123,15 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 26,
-    backgroundColor: colors.surface,
+    // The card is brand-filled in both themes, so its button stays white on it in dark mode too.
+    backgroundColor: '#FFFFFF',
   },
   cardStartPressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
-  cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandAccent },
+  cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
 
   dots: { flexDirection: 'row', gap: 6, marginTop: 16, marginBottom: 6 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.iconFaint },
-  dotActive: { width: 18, backgroundColor: colors.brandDeep },
+  dotActive: { width: 18, backgroundColor: colors.brandAccent },
 
   wash: { position: 'absolute', overflow: 'hidden' },
 
@@ -1083,10 +1155,25 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   chipActive: { borderColor: colors.brandDeep, backgroundColor: colors.brandDeep },
   chipText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
   chipTextActive: { color: colors.onPrimary },
   });
+}
+
+/** A pencil, for editing a routine. */
+function PencilIcon({ color, size = 16 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <Path
+        d="M10.6 2.6L13.4 5.4M2.6 13.4L3.2 10.4L11.2 2.4C11.6 2 12.2 2 12.6 2.4L13.6 3.4C14 3.8 14 4.4 13.6 4.8L5.6 12.8L2.6 13.4Z"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
 }

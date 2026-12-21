@@ -1,7 +1,7 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
 
-import type { PastExercise, PastWorkout } from './myWorkoutsData';
+import type { PartyMember, PastExercise, PastWorkout } from './myWorkoutsData';
 import { type Exercise, MY_ROUTINES, type Routine } from './routines';
 import { EXERCISES } from './exerciseLibrary';
 import { localDayKey } from './workoutDays';
@@ -238,7 +238,7 @@ async function migrate(handle: SQLiteDatabase) {
   }
 
   if (version === 7) {
-    // Party Queue workouts remember who they were done with (a JSON list of names). The
+    // Party Queue workouts remember who they were done with (a JSON list; see parseStoredParty). The
     // Party Queue preview may already have added the column.
     const columns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workouts)');
     if (!columns.some((column) => column.name === 'party')) {
@@ -334,6 +334,53 @@ async function queueSyncWrite(
   );
 }
 
+/** The most friends one Party Queue workout keeps, matching the party cap and the rules. */
+const MAX_PARTY_MEMBERS = 4;
+
+/**
+ * Cleans a Party Queue friend list into `{ uid, name }` pairs that fit the synced bounds
+ * (4 friends, uids of at most 128 characters, names of at most 80). Accepts both the current
+ * pair format and the older bare names, which come back with `uid: null`; anything else is dropped.
+ */
+export function normalizeParty(value: unknown): PartyMember[] {
+  if (!Array.isArray(value)) return [];
+  const members: PartyMember[] = [];
+  for (const entry of value) {
+    const raw =
+      typeof entry === 'string'
+        ? { uid: null, name: entry }
+        : typeof entry === 'object' && entry !== null
+          ? (entry as { uid?: unknown; name?: unknown })
+          : null;
+    if (!raw || typeof raw.name !== 'string') continue;
+    const name = raw.name.trim().slice(0, 80);
+    if (!name) continue;
+    const uid =
+      typeof raw.uid === 'string' && raw.uid.length > 0 && raw.uid.length <= 128 ? raw.uid : null;
+    members.push({ uid, name });
+    if (members.length === MAX_PARTY_MEMBERS) break;
+  }
+  return members;
+}
+
+/** Reads the `workouts.party` column: a JSON list of `{ uid, name }` pairs, or of names in older rows. */
+function parseStoredParty(stored: string | null): PartyMember[] {
+  if (!stored) return [];
+  try {
+    return normalizeParty(JSON.parse(stored));
+  } catch {
+    return [];
+  }
+}
+
+/** A history entry's party: the names every consumer reads, plus the `{ uid, name }` pairs. */
+function partyFields(stored: string | null): Pick<PastWorkout, 'party' | 'partyMembers'> {
+  const partyMembers = parseStoredParty(stored);
+  return partyMembers.length
+    ? { party: partyMembers.map((member) => member.name), partyMembers }
+    : {};
+}
+
 function workoutPayload(row: {
   sync_id: string;
   user_id: string;
@@ -346,7 +393,9 @@ function workoutPayload(row: {
   timezone_at_completion: string | null;
   local_day_key: string | null;
   updated_at: number;
+  party?: string | null;
 }) {
+  const party = parseStoredParty(row.party ?? null);
   return {
     id: row.sync_id,
     ownerUid: row.user_id,
@@ -360,6 +409,7 @@ function workoutPayload(row: {
     timezoneAtCompletion: row.timezone_at_completion,
     localDayKey: row.local_day_key,
     exercisePlanSnapshot: JSON.parse(row.exercise_plan_snapshot) as unknown[],
+    ...(party.length ? { party } : {}),
     createdAt: row.started_at,
     updatedAt: row.updated_at,
   };
@@ -382,6 +432,7 @@ async function queueWorkout(
     timezone_at_completion: string | null;
     local_day_key: string | null;
     updated_at: number;
+    party: string | null;
   }>('SELECT * FROM workouts WHERE id = ? AND user_id = ?', workoutId, userId);
   if (!row?.sync_id) throw new Error(`Workout ${workoutId} has no sync identifier.`);
   await queueSyncWrite(
@@ -692,7 +743,11 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     });
   }
 
-  const history = workouts.map((workout) => ({
+  const history = workouts
+    // A workout ended before any set was logged isn't a session: it stays out of the list,
+    // the workout count and the streak.
+    .filter((workout) => (grouped.get(workout.id)?.size ?? 0) > 0)
+    .map((workout) => ({
     id: workout.sync_id,
     routine: workout.routine_name,
     session: workout.session,
@@ -702,7 +757,7 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     exercises: [...(grouped.get(workout.id)?.entries() ?? [])]
       .sort(([left], [right]) => left - right)
       .map(([, exercise]) => exercise),
-    ...(workout.party ? { party: JSON.parse(workout.party) as string[] } : {}),
+    ...partyFields(workout.party),
   }));
   markPersonalRecords(history);
   return history;
@@ -730,17 +785,20 @@ export async function applyRemoteWorkout(
     timezoneAtCompletion?: string | null;
     localDayKey?: string | null;
     updatedAt: number;
+    /** The Party Queue friends, when the synced workout has them. */
+    party?: PartyMember[];
   },
 ) {
   const handle = await db();
   await writeTransaction(handle, async () => {
     if (activeUserId !== userId || await hasPendingWorkoutWrite(handle, userId, 'workout', workout.id)) return;
     const endedAt = workout.endedAt ?? null;
+    const party = normalizeParty(workout.party);
     await handle.runAsync(
       `INSERT INTO workouts
         (user_id, routine_id, routine_name, session, started_at, ended_at, sync_id,
-         exercise_plan_snapshot, timezone_at_completion, local_day_key, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         exercise_plan_snapshot, timezone_at_completion, local_day_key, updated_at, party)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, sync_id) DO UPDATE SET
          user_id = excluded.user_id,
          routine_id = excluded.routine_id,
@@ -751,7 +809,8 @@ export async function applyRemoteWorkout(
          exercise_plan_snapshot = excluded.exercise_plan_snapshot,
          timezone_at_completion = excluded.timezone_at_completion,
          local_day_key = excluded.local_day_key,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         party = COALESCE(excluded.party, workouts.party)`,
       userId,
       workout.routineId ?? '',
       workout.routineNameSnapshot,
@@ -763,6 +822,7 @@ export async function applyRemoteWorkout(
       workout.timezoneAtCompletion ?? null,
       workout.localDayKey ?? null,
       workout.updatedAt,
+      party.length ? JSON.stringify(party) : null,
     );
   });
 }
@@ -926,8 +986,8 @@ export async function startWorkout(
   routine: { id: string; name: string; session: string; exercises?: Exercise[] },
   startedAt: number,
   userId = activeUserId ?? LOCAL_USER_ID,
-  /** The friends in a Party Queue workout. */
-  party?: string[],
+  /** The friends in a Party Queue workout: `{ uid, name }` pairs (bare names still work). */
+  party?: (PartyMember | string)[],
 ) {
   const handle = await db();
   const plan = (routine.exercises ?? []).map((exercise, order) => ({
@@ -942,6 +1002,7 @@ export async function startWorkout(
     targetSets: exercise.sets,
     targetReps: exercise.reps,
   }));
+  const partyMembers = normalizeParty(party);
   let workoutId = 0;
   await writeTransaction(handle, async () => {
     const now = Date.now();
@@ -966,7 +1027,7 @@ export async function startWorkout(
       syncId,
       JSON.stringify(plan),
       now,
-      party?.length ? JSON.stringify(party) : null,
+      partyMembers.length ? JSON.stringify(partyMembers) : null,
     );
     workoutId = result.lastInsertRowId;
     await queueWorkout(handle, workoutId, userId);
@@ -1114,6 +1175,40 @@ export async function persistRoutine(
   return rowId;
 }
 
+/**
+ * Rewrites a stored routine in place (Edit Routine): the same row and sync id, so the change
+ * goes up as one upsert of the same routine document. Past workouts keep their own snapshot
+ * of the plan, so they are untouched. Returns false if the routine no longer exists.
+ */
+export async function updateStoredRoutine(
+  rowId: number,
+  routine: { name: string; summary: string; session: string; exercises: Exercise[] },
+  userId = activeUserId ?? LOCAL_USER_ID,
+) {
+  const handle = await db();
+  let updated = false;
+  await writeTransaction(handle, async () => {
+    // Always moves forward, so the edit wins over the version it replaces.
+    const result = await handle.runAsync(
+      `UPDATE routines
+       SET name = ?, summary = ?, session = ?, exercises = ?, updated_at = MAX(updated_at + 1, ?)
+       WHERE id = ? AND user_id = ?`,
+      routine.name,
+      routine.summary,
+      routine.session,
+      JSON.stringify(routine.exercises),
+      Date.now(),
+      rowId,
+      userId,
+    );
+    if (result.changes === 0) return;
+    updated = true;
+    await queueRoutine(handle, rowId, userId);
+  });
+  if (updated) notifyWorkoutDataChanged();
+  return updated;
+}
+
 /** The user's stored routines, newest first, in the same shape as the built-in ones. */
 export async function loadSavedRoutines(userId = activeUserId ?? LOCAL_USER_ID): Promise<Routine[]> {
   const handle = await db();
@@ -1143,6 +1238,61 @@ export async function loadSavedRoutines(userId = activeUserId ?? LOCAL_USER_ID):
 }
 
 /** Removes a stored routine by its row id (the number in a loaded routine's `saved-<id>`). */
+/**
+ * Deletes a finished workout and its sets, by its history id. A tombstone goes up with the
+ * next sync so the workout disappears from the user's other devices too.
+ */
+export async function deleteWorkout(historyId: string, userId = activeUserId ?? LOCAL_USER_ID) {
+  const handle = await db();
+  await writeTransaction(handle, async () => {
+    const row = await handle.getFirstAsync<{ id: number }>(
+      'SELECT id FROM workouts WHERE sync_id = ? AND user_id = ?',
+      historyId,
+      userId,
+    );
+    if (!row) return;
+    // Its sets go with it: nothing left to upload for them.
+    await handle.runAsync(
+      `DELETE FROM sync_outbox WHERE user_id = ? AND entity_type = 'set' AND parent_document_id = ?`,
+      userId,
+      historyId,
+    );
+    const deletedAt = Date.now();
+    await queueSyncWrite(
+      handle,
+      userId,
+      'workout',
+      historyId,
+      null,
+      'delete',
+      { id: historyId, deletedAt },
+      deletedAt,
+    );
+    await handle.runAsync('DELETE FROM workout_sets WHERE workout_id = ? AND user_id = ?', row.id, userId);
+    await handle.runAsync('DELETE FROM workouts WHERE id = ? AND user_id = ?', row.id, userId);
+  });
+  notifyWorkoutDataChanged();
+}
+
+/** A workout deleted on another device: drop it here too, unless this device changed it since. */
+export async function applyRemoteWorkoutDeletion(userId: string, workoutDocumentId: string) {
+  const handle = await db();
+  let removed = false;
+  await writeTransaction(handle, async () => {
+    if (activeUserId !== userId || await hasPendingWorkoutWrite(handle, userId, 'workout', workoutDocumentId)) return;
+    const row = await handle.getFirstAsync<{ id: number }>(
+      'SELECT id FROM workouts WHERE sync_id = ? AND user_id = ?',
+      workoutDocumentId,
+      userId,
+    );
+    if (!row) return;
+    await handle.runAsync('DELETE FROM workout_sets WHERE workout_id = ? AND user_id = ?', row.id, userId);
+    await handle.runAsync('DELETE FROM workouts WHERE id = ? AND user_id = ?', row.id, userId);
+    removed = true;
+  });
+  if (removed) notifyWorkoutDataChanged();
+}
+
 export async function deleteStoredRoutine(rowId: number, userId = activeUserId ?? LOCAL_USER_ID) {
   const handle = await db();
   await writeTransaction(handle, async () => {

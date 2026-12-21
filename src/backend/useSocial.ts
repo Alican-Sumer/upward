@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAuth } from '../components/providers/AuthProvider';
 import {
@@ -6,11 +6,16 @@ import {
   loadMyKudos,
   type Post,
   type Presence,
+  type PublicProfile,
+  recountFollows,
   setKudos,
+  subscribeBlocks,
   subscribeFeed,
   subscribeFollows,
   subscribePresence,
+  subscribeProfile,
   subscribeSocialEnabled,
+  subscribeUserPosts,
 } from './social';
 
 const NO_FOLLOWS = { outgoing: [] as Follow[], incoming: [] as Follow[] };
@@ -94,12 +99,20 @@ export function useFeed(scope: 'following' | 'everyone', following: string[], re
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ready, refreshes]);
 
+  const { blocked } = useBlocks();
+  const posts = state?.key === key ? state.posts : NO_POSTS;
   return {
-    posts: state?.key === key ? state.posts : [],
+    posts: useMemo(() => withoutBlocked(posts, blocked), [posts, blocked]),
     loading: state?.key !== key && error?.key !== key,
     error: error?.key === key ? error.message : null,
     refresh: () => setRefreshes((count) => count + 1),
   };
+}
+
+const NO_POSTS: FeedItem[] = [];
+
+function withoutBlocked<T extends { ownerUid: string }>(posts: T[], blocked: Set<string>) {
+  return blocked.size === 0 ? posts : posts.filter((post) => !blocked.has(post.ownerUid));
 }
 
 /** Followed people mid-workout right now. */
@@ -116,8 +129,15 @@ export function usePresence(following: string[]) {
     );
   }, [key]);
 
-  return state.key === key ? state.people : [];
+  const { blocked } = useBlocks();
+  const people = state.key === key ? state.people : NO_PEOPLE;
+  return useMemo(
+    () => (blocked.size === 0 ? people : people.filter((person) => !blocked.has(person.uid))),
+    [people, blocked],
+  );
 }
+
+const NO_PEOPLE: Presence[] = [];
 
 /** Which posts the user gave kudos, with an optimistic toggle. */
 export function useKudos(postIds: string[]) {
@@ -176,4 +196,98 @@ export function useSocialEnabled() {
     );
   }, [uid]);
   return state?.uid === uid ? state.enabled : undefined;
+}
+
+/** One member's posts for their profile: all of them for followers, public ones otherwise. */
+export function useUserPosts(theirUid: string, canSeeAll: boolean, ready: boolean) {
+  const key = `${theirUid}|${canSeeAll}`;
+  const [state, setState] = useState<{ key: string; posts: FeedItem[] } | null>(null);
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!theirUid || !ready) return;
+    return subscribeUserPosts(
+      theirUid,
+      canSeeAll,
+      (posts) => {
+        const now = Date.now();
+        setState({
+          key,
+          posts: posts.map((post) => ({
+            ...post,
+            minutesAgo: Math.max(0, Math.round((now - post.createdAt.getTime()) / 60000)),
+          })),
+        });
+        setError(null);
+      },
+      (cause) => {
+        console.warn('Could not load their posts', cause);
+        setError({ key, message: 'Could not load their workouts.' });
+      },
+    );
+  }, [key, theirUid, canSeeAll, ready]);
+
+  return {
+    posts: state?.key === key ? state.posts : [],
+    loading: state?.key !== key && error?.key !== key,
+    error: error?.key === key ? error.message : null,
+  };
+}
+
+const NO_BLOCKS: string[] = [];
+
+/** The people the signed-in user has blocked, newest first, kept live. */
+export function useBlocks() {
+  const { user } = useAuth();
+  const uid = user?.uid ?? null;
+  const [state, setState] = useState<{ uid: string; list: string[] } | null>(null);
+  useEffect(() => {
+    if (!uid) return;
+    return subscribeBlocks(
+      uid,
+      (list) => setState({ uid, list }),
+      (cause) => console.warn('Could not load blocked people', cause),
+    );
+  }, [uid]);
+  const list = state?.uid === uid ? state.list : NO_BLOCKS;
+  const blocked = useMemo(() => new Set(list), [list]);
+  return { loaded: state?.uid === uid && uid !== null, list, blocked };
+}
+
+export type ProfileCounts = { followerCount: number; followingCount: number; loaded: boolean };
+
+/**
+ * A member's follower and following counts (accepted follows only), kept live from
+ * `profiles/{uid}`. For the signed-in user's own profile, counts that were never filled in are
+ * recounted once by the server.
+ */
+export function useProfileCounts(uid: string | null | undefined): ProfileCounts {
+  const { user } = useAuth();
+  const myUid = user?.uid ?? null;
+  const [state, setState] = useState<{ uid: string; profile: PublicProfile | null } | null>(null);
+  const recounted = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!uid || !myUid) return;
+    return subscribeProfile(
+      uid,
+      (profile) => {
+        setState({ uid, profile });
+        if (profile && !profile.hasCounts && uid === myUid && recounted.current !== uid) {
+          recounted.current = uid;
+          recountFollows().catch((cause) => console.warn('Could not recount follows', cause));
+        }
+      },
+      (cause) => console.warn('Could not load profile counts', cause),
+    );
+  }, [uid, myUid]);
+
+  const profile = state && state.uid === uid ? state.profile : null;
+  return {
+    followerCount: profile?.followerCount ?? 0,
+    followingCount: profile?.followingCount ?? 0,
+    // Counts never filled in (older profiles) aren't shown as zeros: they stay unloaded until the
+    // server recounts them, on that member's next follow change or own profile visit.
+    loaded: !!state && state.uid === uid && !!profile?.hasCounts,
+  };
 }

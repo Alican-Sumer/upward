@@ -100,6 +100,26 @@ describe('MVP Firestore rules', () => {
     await assertFails(getDoc(doc(db, 'revenuecatCustomers/owner')));
   });
 
+  it('accepts a Party Queue workout’s friends within bounds and rejects anything else', async () => {
+    const db = owner(true);
+    const ref = doc(db, 'users/owner/workouts/workout-1');
+    const friend = (n: number) => ({ uid: `friend-${n}`, name: `Friend ${n}` });
+    await assertSucceeds(setDoc(ref, { ...workout, party: [friend(1)] }));
+    await assertSucceeds(setDoc(ref, { ...workout, party: [1, 2, 3, 4].map(friend) }));
+    await assertSucceeds(setDoc(ref, { ...workout, party: [{ uid: null, name: 'Testpal' }, { name: 'Old' }] }));
+    await assertSucceeds(setDoc(ref, { ...workout, party: [{ uid: 'u'.repeat(128), name: 'n'.repeat(80) }] }));
+    await assertSucceeds(setDoc(ref, { ...workout, party: [] }));
+    await assertFails(setDoc(ref, { ...workout, party: [1, 2, 3, 4, 5].map(friend) }));
+    await assertFails(setDoc(ref, { ...workout, party: [{ uid: 'u'.repeat(129), name: 'Testpal' }] }));
+    await assertFails(setDoc(ref, { ...workout, party: [{ uid: 'friend', name: 'n'.repeat(81) }] }));
+    await assertFails(setDoc(ref, { ...workout, party: [{ uid: '', name: 'Testpal' }] }));
+    await assertFails(setDoc(ref, { ...workout, party: [{ uid: 'friend', name: '' }] }));
+    await assertFails(setDoc(ref, { ...workout, party: [{ uid: 'friend' }] }));
+    await assertFails(setDoc(ref, { ...workout, party: [friend(1), { ...friend(2), photo: 'x' }] }));
+    await assertFails(setDoc(ref, { ...workout, party: ['Testpal'] }));
+    await assertFails(setDoc(ref, { ...workout, party: { uid: 'friend', name: 'Testpal' } }));
+  });
+
   it('allows tombstones, blocks resurrection, and denies direct deletes', async () => {
     const db = owner(true);
     const workoutRef = doc(db, 'users/owner/workouts/workout-1');
@@ -109,6 +129,18 @@ describe('MVP Firestore rules', () => {
     await assertFails(deleteDoc(ref));
     await assertSucceeds(setDoc(ref, { id: set.id, deletedAt: now, updatedAt: now }));
     await assertFails(setDoc(ref, set));
+  });
+
+  it('deletes a workout with a tombstone that an old edit can’t bring back', async () => {
+    const db = owner(true);
+    const ref = doc(db, 'users/owner/workouts/workout-1');
+    await assertSucceeds(setDoc(ref, workout));
+    await assertFails(deleteDoc(ref));
+    await assertFails(setDoc(ref, { id: 'other', deletedAt: now, updatedAt: now }));
+    await assertSucceeds(setDoc(ref, { id: workout.id, deletedAt: now, updatedAt: now }));
+    await assertFails(setDoc(ref, workout));
+    // Free accounts don't sync at all, deletions included.
+    await assertFails(setDoc(doc(owner(false), 'users/owner/workouts/workout-2'), { id: 'workout-2', deletedAt: now, updatedAt: now }));
   });
 
   it('denies previously issued premium credentials after deletion begins', async () => {
@@ -355,6 +387,39 @@ describe('Party Queue rules', () => {
     await assertFails(updateDoc(doc(bob, 'parties/p1/members/bob'), { setsDone: -1, updatedAt: serverTimestamp() }));
     await assertFails(deleteDoc(doc(bob, 'parties/p1')));
     await assertSucceeds(updateDoc(doc(alice, 'parties/p1'), { status: 'ended', updatedAt: serverTimestamp() }));
+  });
+
+  it('lets any member close a live party, and nothing more', async () => {
+    await aliceFollowsBob();
+    await startParty(as('alice'), 'p1', 'alice', ['bob']);
+    const bob = as('bob');
+    // Not from the lobby: only the leader cancels a party that hasn't started.
+    await assertFails(updateDoc(doc(bob, 'parties/p1'), { status: 'ended', updatedAt: serverTimestamp() }));
+    await updateDoc(doc(as('alice'), 'parties/p1'), { status: 'live', updatedAt: serverTimestamp() });
+    await assertFails(updateDoc(doc(bob, 'parties/p1'), { status: 'lobby', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'parties/p1'), { status: 'ended', routineVersion: 5, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(as('carol'), 'parties/p1'), { status: 'ended', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(bob, 'parties/p1'), { status: 'ended', updatedAt: serverTimestamp() }));
+    // Once ended it stays ended for guests.
+    await assertFails(updateDoc(doc(bob, 'parties/p1'), { status: 'live', updatedAt: serverTimestamp() }));
+  });
+});
+
+describe('Member profiles', () => {
+  it('shows a profile’s public posts to anyone, and the rest only to followers', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'posts/a1'), post('alice', 'public'));
+      await setDoc(doc(context.firestore(), 'posts/a2'), post('alice', 'followers'));
+    });
+    const everything = (db: ReturnType<typeof as>) =>
+      getDocs(query(collection(db, 'posts'), where('ownerUid', '==', 'alice'), orderBy('createdAt', 'desc')));
+    const shared = (db: ReturnType<typeof as>) =>
+      getDocs(query(collection(db, 'posts'), where('ownerUid', '==', 'alice'), where('visibility', '==', 'public'), orderBy('createdAt', 'desc')));
+    await assertSucceeds(shared(as('bob')));
+    await assertFails(everything(as('bob')));
+    await bobFollowsAlice();
+    await assertSucceeds(everything(as('bob')));
+    await assertFails(shared(environment.authenticatedContext('newbie').firestore()));
   });
 });
 

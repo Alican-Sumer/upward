@@ -9,6 +9,8 @@ import { BrandFill } from '../common/BrandFill';
 import { GradientBackdrop } from '../common/GradientBackdrop';
 import { FlameIcon } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
+import { MemberAvatar } from '../common/MemberAvatar';
+import { useMemberPhoto } from '../../backend/profile';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import { setSocialEnabled } from '../../backend/social';
 import {
@@ -20,11 +22,13 @@ import {
   useSocialEnabled,
 } from '../../backend/useSocial';
 import { useAuth } from '../providers/AuthProvider';
+import { PostedCard } from '../social/PostedCard';
+import { PostOptionsSheet } from '../social/SocialSheets';
 import type { ActiveFriend, MilestonePost, WorkoutPost } from '../../discoverData';
 import type { MuscleGroup } from '../../exerciseLibrary';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 const MAX_FONT_SCALE = 1.15;
@@ -76,9 +80,10 @@ function formatDuration(minutes: number) {
   return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-function toCard(post: FeedItem): WorkoutPost | MilestonePost {
+export function toCard(post: FeedItem): WorkoutPost | MilestonePost {
   const shared = {
     id: post.id,
+    ownerUid: post.ownerUid,
     name: post.ownerName,
     minutesAgo: post.minutesAgo,
     kudos: post.kudosCount,
@@ -100,6 +105,7 @@ function toCard(post: FeedItem): WorkoutPost | MilestonePost {
     split: post.split,
     exercises: post.exercises,
     streak: post.streak,
+    ...(post.card ? { card: post.card } : {}),
   };
 }
 
@@ -196,6 +202,7 @@ function FeedScreen() {
   const [feed, setFeed] = useState<Feed>('following');
   // Bumped on refresh, so each card replays its entrance.
   const [refreshKey, setRefreshKey] = useState(0);
+  const { user } = useAuth();
   const follows = useFollows();
   const { posts: items, loading, error, refresh } = useFeed(feed, follows.following, follows.loaded);
   const training: ActiveFriend[] = usePresence(follows.following).map((person) => ({
@@ -204,6 +211,8 @@ function FeedScreen() {
     doing: person.doing,
   }));
   const kudos = useKudos(items.map((item) => item.id));
+  // The post whose "•••" menu is open.
+  const [menuPost, setMenuPost] = useState<FeedItem | null>(null);
   const { refreshControl, contentStyle } = useBrandRefresh(() => {
     setRefreshKey((key) => key + 1);
     refresh();
@@ -313,7 +322,9 @@ function FeedScreen() {
             const actions = {
               given: kudos.given.has(post.id),
               onKudos: () => kudos.toggle(post.id),
-              onComments: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
+              ...postLinks(items[index], user?.uid),
+              mine: items[index].ownerUid === user?.uid,
+              onMore: () => setMenuPost(items[index]),
             };
             return (
               <Appear key={`${post.id}-${feed}-${refreshKey}`} index={index}>
@@ -332,6 +343,7 @@ function FeedScreen() {
           )}
         </View>
       </ScrollView>
+      <PostOptionsSheet post={menuPost} myUid={user?.uid ?? ''} onClose={() => setMenuPost(null)} />
     </View>
   );
 }
@@ -387,10 +399,62 @@ function EmptyFeed({ scope, followsAnyone }: { scope: Feed; followsAnyone: boole
   );
 }
 
-type ActionProps = { given: boolean; onKudos: () => void; onComments: () => void };
+export type ActionProps = {
+  given: boolean;
+  onKudos: () => void;
+  onComments: () => void;
+  /** Opens the poster's profile from their name or avatar. */
+  onProfile?: () => void;
+  /** Opens the post itself from anywhere else on the card. */
+  onOpen?: () => void;
+  /** Opens the post's "•••" menu: edit and delete for your own, report for others'. */
+  onMore?: () => void;
+  /** The post is the signed-in user's own. */
+  mine?: boolean;
+};
+
+/** Where a post links to: the poster's profile (or your own) and the post's page. */
+export function postLinks(post: { id: string; ownerUid: string }, myUid: string | undefined) {
+  return {
+    onProfile: () =>
+      post.ownerUid === myUid
+        ? router.navigate('/profile')
+        : router.push({ pathname: '/user/[uid]', params: { uid: post.ownerUid } }),
+    onOpen: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
+    onComments: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
+  };
+}
+
+/** A card that opens its post when tapped, leaving its own buttons to work as they do. */
+function CardFrame({
+  onOpen,
+  label,
+  style,
+  children,
+}: {
+  onOpen?: () => void;
+  label: string;
+  style: object | object[];
+  children: React.ReactNode;
+}) {
+  if (!onOpen) return <View style={style}>{children}</View>;
+  return (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint="Opens the post"
+      // The card's own buttons stay reachable inside it.
+      accessible={false}
+      onPress={onOpen}
+      style={({ pressed }) => [style, pressed && { opacity: 0.94 }]}
+    >
+      {children}
+    </HapticPressable>
+  );
+}
 
 /** Cards rise in one after another the first time they show. */
-function Appear({ index, children }: { index: number; children: React.ReactNode }) {
+export function Appear({ index, children }: { index: number; children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const [shown] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -448,10 +512,12 @@ function LiveDot() {
   );
 }
 
-function Avatar({ name, size }: { name: string; size: number }) {
+export function Avatar({ name, size, uid }: { name: string; size: number; uid?: string }) {
   const styles = useStyles();
   const { isDark } = useTheme();
   const tints = isDark ? AVATAR_TINTS_DARK : AVATAR_TINTS;
+  const photo = useMemberPhoto(uid);
+  if (photo) return <MemberAvatar uid={uid} name={name} size={size} photo={photo} accessible={false} />;
   return (
     <View
       style={[
@@ -469,14 +535,16 @@ function Avatar({ name, size }: { name: string; size: number }) {
 function FriendBubble({ friend }: { friend: ActiveFriend }) {
   const styles = useStyles();
   return (
-    <View
-      style={styles.friend}
-      accessible
+    <HapticPressable
+      style={({ pressed }) => [styles.friend, pressed && styles.actionPressed]}
+      accessibilityRole="button"
       accessibilityLabel={`${friend.name}, training ${friend.doing} now`}
+      accessibilityHint="Opens their profile"
+      onPress={() => router.push({ pathname: '/user/[uid]', params: { uid: friend.id } })}
     >
       <View style={styles.friendRing}>
         <View style={styles.friendRingInner}>
-          <Avatar name={friend.name} size={50} />
+          <Avatar uid={friend.id} name={friend.name} size={50} />
         </View>
         <View style={styles.friendLive} />
       </View>
@@ -486,20 +554,51 @@ function FriendBubble({ friend }: { friend: ActiveFriend }) {
       <Text style={styles.friendDoing} numberOfLines={1} maxFontSizeMultiplier={1}>
         {friend.doing}
       </Text>
-    </View>
+    </HapticPressable>
   );
 }
 
-function PostHeader({ name, detail, onBrand }: { name: string; detail: string; onBrand?: boolean }) {
+function PostHeader({
+  uid,
+  name,
+  detail,
+  onBrand,
+  onProfile,
+  onMore,
+  mine,
+}: {
+  uid?: string;
+  name: string;
+  detail: string;
+  onBrand?: boolean;
+  onProfile?: () => void;
+  onMore?: () => void;
+  mine?: boolean;
+}) {
   const styles = useStyles();
+  const { colors } = useTheme();
   return (
     <View style={styles.postHeader}>
-      <Avatar name={name} size={42} />
+      {onProfile ? (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={`${name}'s profile`}
+          hitSlop={6}
+          onPress={onProfile}
+          style={({ pressed }) => pressed && styles.actionPressed}
+        >
+          <Avatar uid={uid} name={name} size={42} />
+        </HapticPressable>
+      ) : (
+        <Avatar uid={uid} name={name} size={42} />
+      )}
       <View style={styles.postWho}>
         <Text
           style={[styles.postName, onBrand && styles.onBrand]}
           numberOfLines={1}
           maxFontSizeMultiplier={MAX_FONT_SCALE}
+          onPress={onProfile}
+          suppressHighlighting
         >
           {name}
         </Text>
@@ -511,20 +610,72 @@ function PostHeader({ name, detail, onBrand }: { name: string; detail: string; o
           {detail}
         </Text>
       </View>
+      {onMore && (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={mine ? 'Options for your post' : `Options for ${name}'s post`}
+          hitSlop={10}
+          onPress={onMore}
+          style={({ pressed }) => [styles.more, pressed && styles.actionPressed]}
+        >
+          <MoreIcon color={onBrand ? colors.onPrimary : colors.icon} />
+        </HapticPressable>
+      )}
     </View>
   );
 }
 
-function WorkoutCard({ post, ...actions }: { post: WorkoutPost } & ActionProps) {
-  const styles = useStyles();
-  const prs = post.exercises.filter((exercise) => exercise.pr).length;
+/** Three dots, for a menu of more options. */
+export function MoreIcon({ color, size = 20 }: { color: string; size?: number }) {
   return (
-    <View style={styles.card}>
+    <Svg width={size} height={size} viewBox="0 0 20 20" fill={color}>
+      <Path d="M4.5 11.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Zm5.5 0a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Zm5.5 0a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Z" />
+    </Svg>
+  );
+}
+
+export function WorkoutCard({ post, ...actions }: { post: WorkoutPost } & ActionProps) {
+  const styles = useStyles();
+  return (
+    <CardFrame onOpen={actions.onOpen} label={`${post.name}: ${post.title}`} style={styles.card}>
       <PostHeader
+        uid={post.ownerUid}
         name={post.name}
+        onProfile={actions.onProfile}
+        onMore={actions.onMore}
+        mine={actions.mine}
         detail={post.place ? `${timeAgo(post.minutesAgo)} · ${post.place}` : timeAgo(post.minutesAgo)}
       />
 
+      {post.card && post.ownerUid ? (
+        <>
+          {/* The card carries the workout's name, so only the caption sits above it. */}
+          {post.caption && (
+            <Text style={[styles.caption, styles.cardCaption]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {post.caption}
+            </Text>
+          )}
+          <PostedCard
+            card={post.card}
+            ownerUid={post.ownerUid}
+            ownerName={post.name}
+            style={styles.postedCard}
+          />
+          <Actions kudos={post.kudos} comments={post.comments} name={post.name} {...actions} />
+        </>
+      ) : (
+        <WorkoutStats post={post} {...actions} />
+      )}
+    </CardFrame>
+  );
+}
+
+/** A workout post's title, caption and stats block: everything under the header. */
+function WorkoutStats({ post, ...actions }: { post: WorkoutPost } & ActionProps) {
+  const styles = useStyles();
+  const prs = post.exercises.filter((exercise) => exercise.pr).length;
+  return (
+    <>
       <View style={styles.titleRow}>
         <Text style={styles.postTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {post.title}
@@ -575,17 +726,29 @@ function WorkoutCard({ post, ...actions }: { post: WorkoutPost } & ActionProps) 
       </View>
 
       <Actions kudos={post.kudos} comments={post.comments} name={post.name} {...actions} />
-    </View>
+    </>
   );
 }
 
-function MilestoneCard({ post, ...actions }: { post: MilestonePost } & ActionProps) {
+export function MilestoneCard({ post, ...actions }: { post: MilestonePost } & ActionProps) {
   const styles = useStyles();
   return (
-    <View style={[styles.card, styles.milestone]}>
+    <CardFrame
+      onOpen={actions.onOpen}
+      label={`${post.name}: ${post.headline}`}
+      style={[styles.card, styles.milestone]}
+    >
       <BrandFill style={StyleSheet.absoluteFill} />
       <Sparkles />
-      <PostHeader name={post.name} detail={timeAgo(post.minutesAgo)} onBrand />
+      <PostHeader
+        uid={post.ownerUid}
+        name={post.name}
+        detail={timeAgo(post.minutesAgo)}
+        onBrand
+        onProfile={actions.onProfile}
+        onMore={actions.onMore}
+        mine={actions.mine}
+      />
       <Text style={styles.milestoneHeadline} maxFontSizeMultiplier={MAX_FONT_SCALE}>
         {post.headline}
       </Text>
@@ -593,7 +756,7 @@ function MilestoneCard({ post, ...actions }: { post: MilestonePost } & ActionPro
         {post.detail}
       </Text>
       <Actions kudos={post.kudos} comments={post.comments} name={post.name} onBrand {...actions} />
-    </View>
+    </CardFrame>
   );
 }
 
@@ -724,7 +887,7 @@ function Actions({
   };
 
   const idle = onBrand ? colors.onPrimary : colors.icon;
-  const lit = onBrand ? colors.onPrimary : colors.brandDeep;
+  const lit = onBrand ? colors.onPrimary : colors.brandAccent;
   // The post's count already includes the user's kudos once the write lands locally.
   const count = kudos;
 
@@ -809,7 +972,7 @@ function createStyles(colors: ThemeColors) {
       borderBottomLeftRadius: 32,
       borderBottomRightRadius: 32,
       borderCurve: 'continuous',
-      boxShadow: shadows.brand,
+      boxShadow: colors.brandShadow,
     },
     sheetContent: { paddingBottom: 18 },
     topRow: {
@@ -931,18 +1094,28 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.card,
+      boxShadow: colors.cardShadow,
     },
     postHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     avatar: { alignItems: 'center', justifyContent: 'center' },
     avatarText: { fontFamily: fonts.semiBold, color: colors.brandAccent },
     postWho: { flex: 1, gap: 1 },
+    more: {
+      width: 34,
+      height: 34,
+      marginRight: -6,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 17,
+    },
     postName: { fontFamily: fonts.semiBold, fontSize: 15.5, color: colors.text },
     postDetail: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
     onBrand: { color: colors.onPrimary },
     onBrandMuted: { color: colors.onPrimaryMuted },
 
     titleRow: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+    cardCaption: { marginTop: 12 },
+    postedCard: { marginTop: 14 },
     postTitle: {
       flexShrink: 1,
       fontFamily: fonts.display,
@@ -1067,7 +1240,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.brandAccent,
     },
 
-    milestone: { borderWidth: 0, boxShadow: shadows.brand },
+    milestone: { borderWidth: 0, boxShadow: colors.brandShadow },
     milestoneHeadline: {
       marginTop: 14,
       paddingRight: 6,

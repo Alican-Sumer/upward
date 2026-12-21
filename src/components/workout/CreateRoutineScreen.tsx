@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,16 +16,18 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandFill } from '../common/BrandFill';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { EQUIPMENT, type EquipmentId, SETUPS, type SetupId } from '../../equipment';
 import { lastSetup, rememberSetup } from '../../lastSetup';
-import type { LibraryExercise, MuscleGroup } from '../../exerciseLibrary';
+import { EXERCISES, type LibraryExercise, type MuscleGroup } from '../../exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from '../common/icons';
-import type { Routine } from '../../routines';
-import { saveRoutine } from '../../savedRoutines';
+import { type Exercise, moveItem, type Routine, savedRoutineRow } from '../../routines';
+import { refreshSavedRoutines, saveRoutine } from '../../savedRoutines';
+import { getWorkoutDataUser, updateStoredRoutine } from '../../workoutHistory';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 const MAX_FONT_SCALE = 1.2;
 const STEPS = 3;
@@ -56,12 +59,27 @@ type Entry = {
   sets: number;
   amount: number;
   unit: Unit;
+  /** Not in the library (e.g. a starter routine's own name): no muscle or equipment to show. */
+  custom?: boolean;
+  /**
+   * A target the steppers can't express, like "8–12" or "AMRAP", kept as written until the
+   * user changes the number.
+   */
+  rawReps?: string;
 };
+
+const UNITS: readonly string[] = ['reps', 's', 'min', 'm'];
+const LIBRARY_BY_ID = new Map(EXERCISES.map((item) => [item.id, item]));
+const LIBRARY_BY_NAME = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
+
+function newKey(id: string) {
+  return `${id}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function toEntry(exercise: LibraryExercise): Entry {
   const [value, unit] = exercise.reps.split(' ');
   return {
-    key: `${exercise.id}-${Math.random().toString(36).slice(2, 8)}`,
+    key: newKey(exercise.id),
     exercise,
     sets: exercise.sets,
     amount: Number(value) || 10,
@@ -69,12 +87,57 @@ function toEntry(exercise: LibraryExercise): Entry {
   };
 }
 
+/** A saved routine's exercise back as an editable entry, keeping its exact target. */
+function fromExercise(exercise: Exercise): Entry {
+  const library =
+    (exercise.id ? LIBRARY_BY_ID.get(exercise.id) : undefined) ??
+    LIBRARY_BY_NAME.get(exercise.name.toLowerCase());
+  const known: LibraryExercise = library
+    ? { ...library, name: exercise.name }
+    : {
+        id: exercise.id ?? exercise.name,
+        name: exercise.name,
+        equipment: 'bodyweight',
+        muscle: 'core',
+        target: '',
+        category: 'strength',
+        level: 'beginner',
+        sets: exercise.sets,
+        reps: exercise.reps,
+      };
+  const simple = /^(\d+)(?: (s|min|m))?$/.exec(exercise.reps.trim());
+  const leading = exercise.reps.match(/\d+/);
+  return {
+    key: newKey(known.id),
+    exercise: known,
+    sets: exercise.sets,
+    amount: simple ? Number(simple[1]) : leading ? Number(leading[0]) : 10,
+    unit: simple && simple[2] && UNITS.includes(simple[2]) ? (simple[2] as Unit) : 'reps',
+    custom: !library,
+    rawReps: simple ? undefined : exercise.reps,
+  };
+}
+
+function toExercise({ exercise, sets, amount, unit, custom, rawReps }: Entry): Exercise {
+  return {
+    ...(custom ? {} : { id: exercise.id }),
+    name: exercise.name,
+    sets,
+    reps: rawReps ?? (unit === 'reps' ? String(amount) : `${amount} ${unit}`),
+  };
+}
+
+/** The setup a routine was built for, from the end of its summary ("4 exercises · Home Gym"). */
+function setupOf(routine: Routine): SetupId | null {
+  return SETUPS.find((item) => routine.summary.endsWith(`· ${item.name}`))?.id ?? null;
+}
+
 /** The routine's focus, from the muscle groups it hits most, e.g. "Chest, Arms & Shoulders". */
 function focusOf(entries: Entry[]) {
   const counts = new Map<MuscleGroup, number>();
-  entries.forEach(({ exercise }) =>
-    counts.set(exercise.muscle, (counts.get(exercise.muscle) ?? 0) + 1),
-  );
+  entries.forEach(({ exercise, custom }) => {
+    if (!custom) counts.set(exercise.muscle, (counts.get(exercise.muscle) ?? 0) + 1);
+  });
   const top = [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
@@ -88,6 +151,11 @@ type Props = {
   onClose: () => void;
   /** Called after the routine is saved and the screen has slid away. */
   onSaved?: (routine: Routine) => void;
+  /**
+   * One of the user's own saved routines to edit. The screen opens filled in, and saving
+   * updates that same routine instead of adding a new one.
+   */
+  routine?: Routine;
 };
 
 // Each setup's equipment as a set, built once so the exercise picker gets a stable value.
@@ -97,7 +165,7 @@ const SETUP_EQUIPMENT = new Map<SetupId, ReadonlySet<EquipmentId>>(
 const NO_EQUIPMENT: ReadonlySet<EquipmentId> = new Set();
 
 /** Build a routine in three steps: name it, say what equipment you have, add exercises. */
-export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
+export function CreateRoutineScreen({ visible, onClose, onSaved, routine: editing }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -109,13 +177,27 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
   const [presence] = useState(() => new Animated.Value(1));
   const nameInput = useRef<ComponentRef<typeof TextInput>>(null);
 
+  // Editing starts from the routine as saved; a new one starts blank.
+  const [initial] = useState(() =>
+    editing
+      ? {
+          name: editing.name,
+          // A routine that doesn't say which setup it was built for can use anything.
+          setup: setupOf(editing) ?? ('commercial' as SetupId),
+          entries: editing.exercises.map(fromExercise),
+        }
+      : null,
+  );
   const [step, setStep] = useState(0);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initial?.name ?? '');
   // Starts on the setup used for the last routine built.
-  const [setup, setSetup] = useState<SetupId>(lastSetup);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [setup, setSetup] = useState<SetupId>(() => initial?.setup ?? lastSetup());
+  const [entries, setEntries] = useState<Entry[]>(initial?.entries ?? []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const savedRef = useRef<Routine | null>(null);
+  // Closing an edited routine with unsaved changes asks first.
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const screenBlur = useRef<ComponentRef<typeof View>>(null);
 
   // Step content slides sideways: out one way, in from the other.
   const [shift] = useState(() => new Animated.Value(0));
@@ -176,19 +258,34 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
       if (!finished) return;
       setMounted(false);
       setStep(0);
-      setName('');
-      setSetup(lastSetup());
-      setEntries([]);
+      setName(initial?.name ?? '');
+      setSetup(initial?.setup ?? lastSetup());
+      setEntries(initial?.entries ?? []);
+      setDiscardOpen(false);
       shift.setValue(0);
       if (savedRef.current) onSaved?.(savedRef.current);
       savedRef.current = null;
     });
-  }, [visible, cover, rise, presence, shift, onSaved]);
+  }, [visible, cover, rise, presence, shift, onSaved, initial]);
 
-  const back = () => {
-    if (pickerOpen) setPickerOpen(false);
-    else if (step > 0) goTo(step - 1);
+  const chosenSetup = SETUPS.find((s) => s.id === setup) ?? SETUPS[0];
+  const setupName = chosenSetup.name;
+  const draftExercises = entries.map(toExercise);
+  const dirty =
+    initial !== null &&
+    (name.trim() !== initial.name ||
+      setup !== initial.setup ||
+      JSON.stringify(draftExercises) !== JSON.stringify(initial.entries.map(toExercise)));
+
+  const close = () => {
+    if (dirty) setDiscardOpen(true);
     else onClose();
+  };
+  const back = () => {
+    if (discardOpen) setDiscardOpen(false);
+    else if (pickerOpen) setPickerOpen(false);
+    else if (step > 0) goTo(step - 1);
+    else close();
   };
 
   useEffect(() => {
@@ -200,8 +297,6 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
     return () => sub.remove();
   });
 
-  const chosenSetup = SETUPS.find((s) => s.id === setup) ?? SETUPS[0];
-  const setupName = chosenSetup.name;
   const equipment = SETUP_EQUIPMENT.get(chosenSetup.id) ?? NO_EQUIPMENT;
   const added = useMemo(() => new Set(entries.map((e) => e.exercise.id)), [entries]);
 
@@ -210,17 +305,38 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
     setEntries((current) => current.map((e) => (e.key === key ? { ...e, ...change } : e)));
 
   const save = () => {
+    const summary = `${entries.length} ${entries.length === 1 ? 'exercise' : 'exercises'} · ${setupName}`;
+    const row = editing ? savedRoutineRow(editing.id) : null;
+    if (editing && row !== null) {
+      // The same exercises in any order keep the focus they had; a new mix gets a new one.
+      const sameMix =
+        [...editing.exercises.map((e) => e.name)].sort().join('\n') ===
+        [...draftExercises.map((e) => e.name)].sort().join('\n');
+      const session = sameMix ? editing.session : focusOf(entries);
+      const updated: Routine = {
+        ...editing,
+        name: name.trim(),
+        summary,
+        session: session === 'Custom routine' ? editing.session : session,
+        exercises: draftExercises,
+      };
+      const userId = getWorkoutDataUser();
+      if (userId) {
+        void updateStoredRoutine(row, updated, userId)
+          .catch((error) => console.warn('Could not save the routine', error))
+          .finally(() => refreshSavedRoutines(userId));
+      }
+      rememberSetup(setup);
+      savedRef.current = updated;
+      onClose();
+      return;
+    }
     const routine: Routine = {
       id: `custom-${Date.now()}`,
       name: name.trim(),
-      summary: `${entries.length} ${entries.length === 1 ? 'exercise' : 'exercises'} · ${setupName}`,
+      summary,
       session: focusOf(entries),
-      exercises: entries.map(({ exercise, sets, amount, unit }) => ({
-        id: exercise.id,
-        name: exercise.name,
-        sets,
-        reps: unit === 'reps' ? String(amount) : `${amount} ${unit}`,
-      })),
+      exercises: draftExercises,
     };
     saveRoutine(routine);
     rememberSetup(setup);
@@ -232,7 +348,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
 
   const trimmed = name.trim();
   const canContinue = [trimmed.length > 0, equipment.size > 0, entries.length > 0][step];
-  const cta = ['Next', 'Next', 'Save Routine'][step];
+  const cta = ['Next', 'Next', editing ? 'Save Changes' : 'Save Routine'][step];
   const onCta = () => {
     if (!canContinue) return;
     if (step < STEPS - 1) goTo(step + 1);
@@ -278,7 +394,7 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
           accessibilityLabel="Routine name"
         />
         <LinearGradient
-          colors={trimmed ? colors.brandGradient : ['#DCE3EE', '#DCE3EE']}
+          colors={trimmed ? colors.brandGradient : [colors.inputRule, colors.inputRule]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={styles.nameRule}
@@ -345,8 +461,14 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
                 key={entry.key}
                 entry={entry}
                 index={index}
+                count={entries.length}
                 onChange={(change) => updateEntry(entry.key, change)}
                 onRemove={() => setEntries((current) => current.filter((e) => e.key !== entry.key))}
+                onMove={(direction) =>
+                  setEntries((current) =>
+                    moveItem(current, current.findIndex((e) => e.key === entry.key), direction),
+                  )
+                }
               />
             ))}
             <HapticPressable
@@ -367,92 +489,100 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
-      <Animated.View accessibilityViewIsModal style={[styles.screen, screen]}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <BlurTargetView ref={screenBlur} style={StyleSheet.absoluteFill}>
+        <Animated.View
+          // While the discard dialog is up it must be the modal view, or VoiceOver can't reach it.
+          accessibilityViewIsModal={!discardOpen}
+          accessibilityElementsHidden={discardOpen}
+          importantForAccessibility={discardOpen ? 'no-hide-descendants' : 'auto'}
+          style={[styles.screen, screen]}
         >
-          <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
-            <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
-            <Animated.View style={rising}>
-              <View style={styles.headerRow}>
-                <HapticPressable
-                  accessibilityRole="button"
-                  accessibilityLabel={step === 0 ? 'Close' : 'Back'}
-                  hitSlop={8}
-                  onPress={back}
-                  style={({ pressed }) => [styles.frosted, pressed && styles.pressedSmall]}
-                >
-                  {step === 0 ? (
-                    <CloseIcon color={colors.onPrimary} />
-                  ) : (
-                    <ChevronLeftIcon color={colors.onPrimary} />
-                  )}
-                </HapticPressable>
-                <Text style={styles.headerLabel} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  New Routine
-                </Text>
-                <Text style={styles.stepCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {step + 1} of {STEPS}
-                </Text>
-              </View>
-
-              <View style={styles.progress} accessibilityElementsHidden>
-                {Array.from({ length: STEPS }, (_, i) => (
-                  <View key={i} style={[styles.progressTrack, i <= step && styles.progressDone]} />
-                ))}
-              </View>
-
-              <Animated.View style={stepMotion}>
-                <Text
-                  accessibilityRole="header"
-                  style={styles.title}
-                  maxFontSizeMultiplier={MAX_FONT_SCALE}
-                >
-                  {step === 2 && trimmed ? trimmed : STEP_COPY[step].title}
-                </Text>
-                <Text style={styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {step === 2 && trimmed ? STEP_COPY[2].title : STEP_COPY[step].subtitle}
-                </Text>
-              </Animated.View>
-            </Animated.View>
-          </View>
-
-          <Animated.View style={[styles.flex, rising]}>
-            <Animated.View style={[styles.flex, stepMotion]}>{body}</Animated.View>
-          </Animated.View>
-
-          <Animated.View
-            style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) + 8 }, rising]}
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canContinue }}
-              disabled={!canContinue}
-              onPress={onCta}
-              style={({ pressed }) => [
-                styles.cta,
-                !canContinue && styles.ctaDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <BrandFill
-                style={[StyleSheet.absoluteFill, !canContinue && styles.ctaFillDisabled]}
-              />
-              <Text style={styles.ctaText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                {step === 2 && entries.length > 0
-                  ? `${cta} · ${entries.length} ${entries.length === 1 ? 'exercise' : 'exercises'}`
-                  : cta}
-              </Text>
-            </HapticPressable>
-          </Animated.View>
-        </KeyboardAvoidingView>
+            <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+              <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+              <Animated.View style={rising}>
+                <View style={styles.headerRow}>
+                  <HapticPressable
+                    accessibilityRole="button"
+                    accessibilityLabel={step === 0 ? (editing ? 'Close editor' : 'Close') : 'Back'}
+                    hitSlop={8}
+                    onPress={back}
+                    style={({ pressed }) => [styles.frosted, pressed && styles.pressedSmall]}
+                  >
+                    {step === 0 ? (
+                      <CloseIcon color={colors.onPrimary} />
+                    ) : (
+                      <ChevronLeftIcon color={colors.onPrimary} />
+                    )}
+                  </HapticPressable>
+                  <Text style={styles.headerLabel} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {editing ? 'Edit Routine' : 'New Routine'}
+                  </Text>
+                  <Text style={styles.stepCount} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {step + 1} of {STEPS}
+                  </Text>
+                </View>
 
-        {/* The wash's gradient, still covering the screen as it mounts, fading to reveal it. */}
-        <Animated.View pointerEvents="none" style={[styles.cover, { opacity: cover }]}>
-          <BrandFill style={StyleSheet.absoluteFill} />
+                <View style={styles.progress} accessibilityElementsHidden>
+                  {Array.from({ length: STEPS }, (_, i) => (
+                    <View key={i} style={[styles.progressTrack, i <= step && styles.progressDone]} />
+                  ))}
+                </View>
+
+                <Animated.View style={stepMotion}>
+                  <Text
+                    accessibilityRole="header"
+                    style={styles.title}
+                    maxFontSizeMultiplier={MAX_FONT_SCALE}
+                  >
+                    {step === 2 && trimmed ? trimmed : STEP_COPY[step].title}
+                  </Text>
+                  <Text style={styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {step === 2 && trimmed ? STEP_COPY[2].title : STEP_COPY[step].subtitle}
+                  </Text>
+                </Animated.View>
+              </Animated.View>
+            </View>
+
+            <Animated.View style={[styles.flex, rising]}>
+              <Animated.View style={[styles.flex, stepMotion]}>{body}</Animated.View>
+            </Animated.View>
+
+            <Animated.View
+              style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) + 8 }, rising]}
+            >
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canContinue }}
+                disabled={!canContinue}
+                onPress={onCta}
+                style={({ pressed }) => [
+                  styles.cta,
+                  !canContinue && styles.ctaDisabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <BrandFill
+                  style={[StyleSheet.absoluteFill, !canContinue && styles.ctaFillDisabled]}
+                />
+                <Text style={styles.ctaText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {step === 2 && entries.length > 0
+                    ? `${cta} · ${entries.length} ${entries.length === 1 ? 'exercise' : 'exercises'}`
+                    : cta}
+                </Text>
+              </HapticPressable>
+            </Animated.View>
+          </KeyboardAvoidingView>
+
+          {/* The wash's gradient, still covering the screen as it mounts, fading to reveal it. */}
+          <Animated.View pointerEvents="none" style={[styles.cover, { opacity: cover }]}>
+            <BrandFill style={StyleSheet.absoluteFill} />
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
+      </BlurTargetView>
 
       <ExercisePicker
         visible={visible && pickerOpen}
@@ -463,6 +593,19 @@ export function CreateRoutineScreen({ visible, onClose, onSaved }: Props) {
         onAdd={(picked) => {
           setEntries((current) => [...current, ...picked.map(toEntry)]);
           setPickerOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        visible={visible && discardOpen}
+        title="Discard changes?"
+        detail={`Your edits to “${initial?.name ?? ''}” won’t be saved.`}
+        confirmLabel="Discard Changes"
+        blurTarget={screenBlur}
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          onClose();
         }}
       />
     </View>
@@ -550,17 +693,21 @@ function SetupCard({
 function EntryCard({
   entry,
   index,
+  count,
   onChange,
   onRemove,
+  onMove,
 }: {
   entry: Entry;
   index: number;
+  count: number;
   onChange: (change: Partial<Entry>) => void;
   onRemove: () => void;
+  onMove: (direction: -1 | 1) => void;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const { exercise, sets, amount, unit } = entry;
+  const { exercise, sets, amount, unit, custom, rawReps } = entry;
   const step = UNIT_STEP[unit];
   return (
     <View style={styles.entry}>
@@ -576,10 +723,51 @@ function EntryCard({
             {exercise.name}
           </Text>
           <Text style={styles.entryMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {MUSCLE_NAMES[exercise.muscle]} ·{' '}
-            {EQUIPMENT.find((item) => item.id === exercise.equipment)?.name}
+            {custom
+              ? 'Your exercise'
+              : `${MUSCLE_NAMES[exercise.muscle]} · ${
+                  EQUIPMENT.find((item) => item.id === exercise.equipment)?.name ?? ''
+                }`}
           </Text>
         </View>
+        {count > 1 && (
+          <View style={styles.reorder}>
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel={`Move ${exercise.name} up`}
+              accessibilityState={{ disabled: index === 0 }}
+              disabled={index === 0}
+              hitSlop={4}
+              onPress={() => onMove(-1)}
+              style={({ pressed }) => [
+                styles.remove,
+                index === 0 && styles.miniButtonDisabled,
+                pressed && styles.pressedSmall,
+              ]}
+            >
+              <View style={styles.chevronUp}>
+                <ChevronLeftIcon color={colors.icon} />
+              </View>
+            </HapticPressable>
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel={`Move ${exercise.name} down`}
+              accessibilityState={{ disabled: index === count - 1 }}
+              disabled={index === count - 1}
+              hitSlop={4}
+              onPress={() => onMove(1)}
+              style={({ pressed }) => [
+                styles.remove,
+                index === count - 1 && styles.miniButtonDisabled,
+                pressed && styles.pressedSmall,
+              ]}
+            >
+              <View style={styles.chevronDown}>
+                <ChevronLeftIcon color={colors.icon} />
+              </View>
+            </HapticPressable>
+          </View>
+        )}
         <HapticPressable
           accessibilityRole="button"
           accessibilityLabel={`Remove ${exercise.name}`}
@@ -610,10 +798,11 @@ function EntryCard({
                   : 'Metres'
           }
           value={amount}
+          display={rawReps}
           min={step}
           max={unit === 's' ? 600 : 999}
           step={step}
-          onChange={(value) => onChange({ amount: value })}
+          onChange={(value) => onChange({ amount: value, rawReps: undefined })}
         />
       </View>
     </View>
@@ -623,6 +812,7 @@ function EntryCard({
 function MiniStepper({
   label,
   value,
+  display,
   min,
   max,
   step,
@@ -630,6 +820,8 @@ function MiniStepper({
 }: {
   label: string;
   value: number;
+  /** Shown instead of the number, e.g. a target range like "8–12". */
+  display?: string;
   min: number;
   max: number;
   step: number;
@@ -643,7 +835,7 @@ function MiniStepper({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={label}
-      accessibilityValue={{ text: String(value) }}
+      accessibilityValue={{ text: display ?? String(value) }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) =>
         onChange(
@@ -670,8 +862,13 @@ function MiniStepper({
         >
           <MinusIcon color={colors.brandAccent} />
         </HapticPressable>
-        <Text style={styles.miniValue} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {value}
+        <Text
+          style={[styles.miniValue, display !== undefined && styles.miniValueText]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
+        >
+          {display ?? value}
         </Text>
         <HapticPressable
           disabled={value >= max}
@@ -714,7 +911,7 @@ function createStyles(colors: ThemeColors) {
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   frosted: {
@@ -799,7 +996,7 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   chipActive: { borderColor: colors.brandDeep, backgroundColor: colors.brandDeep },
   chipText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
@@ -818,9 +1015,9 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
-  setupSelected: { borderColor: 'transparent', boxShadow: shadows.brand },
+  setupSelected: { borderColor: 'transparent', boxShadow: colors.brandShadow },
   setupText: { flex: 1, gap: 3 },
   setupName: { fontFamily: fonts.semiBold, fontSize: 17, letterSpacing: -0.3, color: colors.text },
   setupDescription: {
@@ -860,7 +1057,7 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   emptyTitle: {
     marginTop: 14,
@@ -879,7 +1076,7 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   entryTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   entryIndex: {
@@ -925,10 +1122,14 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   miniButtonDisabled: { opacity: 0.4 },
   miniValue: { fontFamily: fonts.semiBold, fontSize: 18, color: colors.text },
+  miniValueText: { flexShrink: 1, marginHorizontal: 6, fontSize: 15 },
+  reorder: { flexDirection: 'row', gap: 6 },
+  chevronUp: { transform: [{ rotate: '90deg' }] },
+  chevronDown: { transform: [{ rotate: '-90deg' }] },
 
   addMore: {
     height: 54,
@@ -952,7 +1153,7 @@ function createStyles(colors: ThemeColors) {
     overflow: 'hidden',
     borderRadius: 29,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   ctaDisabled: { boxShadow: 'none' },
   ctaFillDisabled: { opacity: 0.4 },

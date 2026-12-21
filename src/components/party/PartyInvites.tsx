@@ -1,9 +1,11 @@
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { declineParty, joinParty, type Party } from '../../backend/party';
+import { useMemberPhoto } from '../../backend/profile';
 import { usePartyInvites } from '../../backend/useParty';
 import { useSocialEnabled } from '../../backend/useSocial';
 import { firstName, initials } from '../../friends';
@@ -56,6 +58,7 @@ function InviteCard({ party, onAnswered }: { party: Party; onAnswered: (joined: 
 
   const leader = party.names[party.leaderUid] ?? 'A friend';
   const others = party.memberUids.length - 2;
+  const leaderPhoto = useMemberPhoto(party.leaderUid);
 
   const answer = async (join: boolean) => {
     if (!user || busy) return;
@@ -96,9 +99,19 @@ function InviteCard({ party, onAnswered }: { party: Party; onAnswered: (joined: 
         />
         <View style={styles.top}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
-              {initials(leader)}
-            </Text>
+            {leaderPhoto ? (
+              <Image
+                source={{ uri: leaderPhoto }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={120}
+                accessible={false}
+              />
+            ) : (
+              <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
+                {initials(leader)}
+              </Text>
+            )}
           </View>
           <View style={styles.copy}>
             <Text style={styles.eyebrow} maxFontSizeMultiplier={1}>
@@ -172,6 +185,7 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
     backgroundColor: '#FFFFFF',
   },
   avatarText: { fontFamily: fonts.semiBold, fontSize: 16, color: partyGradient[0] },

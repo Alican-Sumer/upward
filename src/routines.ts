@@ -296,3 +296,18 @@ export const FREESTYLE: Routine = {
   session: 'Freestyle',
   exercises: [],
 };
+
+/** The stored row behind one of the user's own routines (`saved-<row>`), or null for any other. */
+export function savedRoutineRow(id: string): number | null {
+  const match = /^saved-(\d+)$/.exec(id);
+  return match ? Number(match[1]) : null;
+}
+
+/** Moves the item at `from` one place up (-1) or down (+1), returning a new list. */
+export function moveItem<T>(list: readonly T[], from: number, direction: -1 | 1): T[] {
+  const to = from + direction;
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length) return [...list];
+  const next = [...list];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}

@@ -15,7 +15,7 @@ import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon, ChevronLeftIcon } from '../common/icons';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 export const MAX_FONT_SCALE = 1.2;
@@ -395,7 +395,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: '#FFFFFF',
       boxShadow: '0 12px 30px rgba(0, 30, 120, 0.3)',
     },
-    primaryBrand: { backgroundColor: 'transparent', boxShadow: shadows.brand },
+    primaryBrand: { backgroundColor: 'transparent', boxShadow: colors.brandShadow },
     primaryDisabled: { opacity: 0.45, boxShadow: 'none' },
     primaryPressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
     primaryText: { fontFamily: fonts.semiBold, fontSize: 17, color: '#0045F5' },

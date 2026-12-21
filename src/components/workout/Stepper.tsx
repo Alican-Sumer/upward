@@ -4,7 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { buttonHaptic, HapticPressable } from '../common/HapticPressable';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 // Holding a button repeats the step after this long, then this often.
 const HOLD_DELAY_MS = 380;
@@ -192,7 +192,7 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   buttonPressed: { transform: [{ scale: 0.92 }], backgroundColor: colors.tilePressed },
   buttonDisabled: { opacity: 0.35 },

@@ -10,7 +10,9 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SPARK_PREVIEW } from '../backend/firebase';
+import { BadgeWatcher } from '../components/badges/BadgeWatcher';
 import { AuthProvider, useAuth } from '../components/providers/AuthProvider';
+import { PushProvider } from '../components/providers/PushProvider';
 import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
 import { loadThemePreference } from '../workoutHistory';
 import type { ThemePreference } from '../theme';
@@ -57,7 +59,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider initialPreference={preference}>
         <AuthProvider>
-          <AppNavigator />
+          <PushProvider>
+            <AppNavigator />
+            <BadgeWatcher />
+          </PushProvider>
         </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
@@ -106,10 +111,14 @@ function AppNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={onboarded} redirectTo="index">
           <Stack.Screen name="settings" />
+          <Stack.Screen name="edit-profile" />
+          <Stack.Screen name="badges" />
           <Stack.Screen name="my-workouts/index" />
           <Stack.Screen name="my-workouts/[id]" />
+          <Stack.Screen name="my-workouts/day/[key]" />
           <Stack.Screen name="friends" />
           <Stack.Screen name="post/[id]" />
+          <Stack.Screen name="user/[uid]" />
         </Stack.Protected>
         {/*
           Both stay open once onboarded; the paywall and the tabs move the user between

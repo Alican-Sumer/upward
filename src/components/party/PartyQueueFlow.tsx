@@ -1,4 +1,5 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
+import { Image } from 'expo-image';
 import { type ComponentRef, type RefObject, useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -13,23 +14,31 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ScreenBackdrop } from '../common/ScreenBackdrop';
 import { BrandFill } from '../common/BrandFill';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { DiscoFloor } from '../common/DiscoFloor';
 import { buttonHaptic, HapticPressable, successHaptic } from '../common/HapticPressable';
-import { CheckIcon, CloseIcon } from '../common/icons';
+import { CheckIcon, CloseIcon, PlusIcon } from '../common/icons';
 import { PartyTheme, useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { Confetti } from '../workout/WorkoutCelebration';
 import {
   confirmRoutine,
   createParty,
+  endParty,
+  handOffAndLeave,
+  inviteMore,
+  invitesLeft,
   leaveParty,
   MAX_PARTY_FRIENDS,
   type PartyMember,
+  removeMember,
   reopenRoutine,
   setPartyStatus,
   setReady,
 } from '../../backend/party';
+import { PartyChoiceDialog } from './PartyChoiceDialog';
+import { useMemberPhoto } from '../../backend/profile';
 import { setSocialEnabled } from '../../backend/social';
 import { useParty, usePartyFriends } from '../../backend/useParty';
 import { useSocialEnabled } from '../../backend/useSocial';
@@ -37,7 +46,7 @@ import { type Friend, firstName, initials } from '../../friends';
 import { useAuth } from '../providers/AuthProvider';
 import { FREESTYLE, POPULAR_ROUTINES, type Routine } from '../../routines';
 import { useSavedRoutines } from '../../savedRoutines';
-import { fonts, partyConfetti, shadows, type ThemeColors } from '../../theme';
+import { fonts, lightColors, partyConfetti, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 type Point = { x: number; y: number };
@@ -48,6 +57,8 @@ const LAUNCH_DELAY_MS = 750;
 const BEATS = ['3', '2', '1', 'GO!'];
 const BEAT_MS = 720;
 const GO_MS = 980;
+// How long "The party ended" / "You were removed" shows before the lobby closes by itself.
+const RETURN_MS = 2600;
 
 type Props = {
   visible: boolean;
@@ -183,20 +194,30 @@ function InviteStep({
   onClose,
   onInvite,
   error,
+  exclude,
+  limit = MAX_PARTY_FRIENDS,
+  busy = false,
 }: {
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
   onClose: () => void;
   onInvite: (friends: Friend[], center: Point) => void;
   error: string | null;
+  /** From the lobby: people already on the party's list, who can't be invited again. */
+  exclude?: string[];
+  /** How many more can be picked. */
+  limit?: number;
+  busy?: boolean;
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const { friends: FRIENDS, loaded } = usePartyFriends();
+  const { friends: following, loaded } = usePartyFriends();
+  const FRIENDS = exclude ? following.filter((friend) => !exclude.includes(friend.id)) : following;
+  const more = exclude !== undefined;
   const social = useSocialEnabled();
   const { user } = useAuth();
   const [turningOn, setTurningOn] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const full = selected.length >= MAX_PARTY_FRIENDS;
+  const full = selected.length >= limit;
   const toggle = (id: string) =>
     setSelected((ids) =>
       ids.includes(id) ? ids.filter((other) => other !== id) : full ? ids : [...ids, id],
@@ -238,8 +259,9 @@ function InviteStep({
             Party Queue
           </Text>
           <Text style={styles.inviteDetail} maxFontSizeMultiplier={1.2}>
-            Invite friends to work out with you. Everyone does the same routine and tracks their own
-            sets. Up to {MAX_PARTY_FRIENDS}.
+            {more
+              ? `Add more friends to the party. ${limit} more ${limit === 1 ? 'spot' : 'spots'} left.`
+              : `Invite friends to work out with you. Everyone does the same routine and tracks their own sets. Up to ${MAX_PARTY_FRIENDS}.`}
           </Text>
 
           <ScrollView
@@ -273,7 +295,9 @@ function InviteStep({
             )}
             {social !== false && loaded && FRIENDS.length === 0 && (
               <Text style={styles.noFriends} maxFontSizeMultiplier={1.2}>
-                Follow people on Discover to invite them. Anyone you follow shows up here.
+                {more && following.length > 0
+                  ? 'Everyone you follow has already been asked to this party.'
+                  : 'Follow people on Discover to invite them. Anyone you follow shows up here.'}
               </Text>
             )}
             {FRIENDS.map((friend) => {
@@ -294,7 +318,7 @@ function InviteStep({
                     disabled && styles.friendRowDisabled,
                   ]}
                 >
-                  <Avatar name={friend.name} tone="brand" />
+                  <Avatar uid={friend.id} name={friend.name} tone="brand" />
                   <View style={styles.friendText}>
                     <Text style={styles.friendName} numberOfLines={1} maxFontSizeMultiplier={1.2}>
                       {friend.name}
@@ -332,19 +356,21 @@ function InviteStep({
           <HapticPressable
             ref={inviteRef}
             accessibilityRole="button"
-            disabled={selected.length === 0}
+            disabled={selected.length === 0 || busy}
             onPress={invite}
             style={({ pressed }) => [
               styles.inviteButton,
               pressed && styles.pressed,
-              selected.length === 0 && styles.inviteButtonDisabled,
+              (selected.length === 0 || busy) && styles.inviteButtonDisabled,
             ]}
           >
             <BrandFill style={StyleSheet.absoluteFill} />
             <Text style={styles.inviteButtonText} maxFontSizeMultiplier={1.2}>
-              {selected.length === 0
-                ? 'Choose friends to invite'
-                : `Invite ${selected.length} ${selected.length === 1 ? 'Friend' : 'Friends'}`}
+              {busy
+                ? 'Inviting…'
+                : selected.length === 0
+                  ? 'Choose friends to invite'
+                  : `Invite ${selected.length} ${selected.length === 1 ? 'Friend' : 'Friends'}`}
             </Text>
           </HapticPressable>
         </View>
@@ -392,6 +418,10 @@ function Lobby({
   // The leader's pick before confirming it; after that the party's routine is the plan.
   const [picked, setPicked] = useState<Routine | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [removing, setRemoving] = useState<PartyMember | null>(null);
+  const [inviting, setInviting] = useState<'picking' | 'sending' | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const version = party?.routineVersion ?? 0;
@@ -404,6 +434,10 @@ function Lobby({
     .filter((member) => member.uid !== myUid)
     .sort((x, y) => Number(y.uid === party?.leaderUid) - Number(x.uid === party?.leaderUid));
   const iAmReady = me ? ready(me) : false;
+  const removed = me?.state === 'removed';
+  // Who the leader could hand the party to: anyone else who has joined.
+  const heirs = inParty.filter((member) => member.uid !== myUid && member.state === 'joined');
+  const inLobby = party?.status === 'lobby';
   const allReady = !!confirmed && inParty.length > 0 && inParty.every(ready);
   const launching = party?.status === 'live' && !!confirmed;
 
@@ -445,18 +479,42 @@ function Lobby({
     void run(setReady(partyId, myUid, iAmReady ? 0 : version));
   };
   const leave = () => {
-    void run(leading ? setPartyStatus(partyId, 'ended') : leaveParty(partyId, myUid));
+    void run(leading ? endParty(partyId) : leaveParty(partyId, myUid));
     onLeave();
+  };
+  const handOff = (heir: PartyMember) => {
+    void run(handOffAndLeave(partyId, myUid, heir.uid));
+    onLeave();
+  };
+  const remove = (member: PartyMember) => {
+    setError(null);
+    void run(removeMember(partyId, member.uid));
+  };
+  const sendMore = (friends: Friend[]) => {
+    if (!party || inviting === 'sending') return;
+    setInviting('sending');
+    setInviteError(null);
+    inviteMore(party, friends.map((friend) => ({ uid: friend.id, name: friend.name })))
+      .then(() => setInviting(null))
+      .catch((cause) => {
+        console.warn('Could not invite more friends', cause);
+        setInviteError('The invites didn’t send. Please try again.');
+        setInviting('picking');
+      });
   };
 
   useEffect(() => {
     if (!active) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!launching) setLeaving((open) => !open);
+      if (launching) return true;
+      if (removing || ending) {
+        setRemoving(null);
+        setEnding(false);
+      } else setLeaving((open) => !open);
       return true;
     });
     return () => sub.remove();
-  }, [active, launching]);
+  }, [active, launching, removing, ending]);
 
   // The lobby's content steps back as the countdown takes the stage.
   const [shown] = useState(() => new Animated.Value(1));
@@ -478,19 +536,38 @@ function Lobby({
   const leaderName = party ? firstName(party.names[party.leaderUid] ?? 'The leader') : '';
   const waitingOn = inParty.filter((member) => !ready(member) && member.uid !== myUid);
   const ended = party === null || party?.status === 'ended';
-  const heading = ended
-    ? 'This party has ended'
-    : allReady
-      ? "Everyone's ready!"
-      : !confirmed
-        ? leading
-          ? 'Pick the routine'
-          : `${leaderName} is picking the routine`
-        : iAmReady
-          ? waitingOn.length
-            ? `Waiting on ${waitingOn.map((member) => firstName(member.name)).join(', ')}`
-            : 'Starting…'
-          : 'Ready up when you are';
+  const closed = ended || removed;
+  // Ended by the leader, or removed: say so, then go back out by itself.
+  const leaveRef = useRef(onLeave);
+  useEffect(() => {
+    leaveRef.current = onLeave;
+  });
+  useEffect(() => {
+    if (!active || !closed) return;
+    const timer = setTimeout(() => leaveRef.current(), RETURN_MS);
+    return () => clearTimeout(timer);
+  }, [active, closed]);
+  // Only the leader, and only before the countdown.
+  const canRemove = leading && inLobby && !allReady;
+  const openLeave = () => {
+    if (closed) onLeave();
+    else setLeaving(true);
+  };
+  const heading = removed
+    ? 'You were removed from the party'
+    : ended
+      ? 'The party ended'
+      : allReady
+        ? "Everyone's ready!"
+        : !confirmed
+          ? leading
+            ? 'Pick the routine'
+            : `${leaderName} is picking the routine`
+          : iAmReady
+            ? waitingOn.length
+              ? `Waiting on ${waitingOn.map((member) => firstName(member.name)).join(', ')}`
+              : 'Starting…'
+            : 'Ready up when you are';
 
   const detailFor = (member: PartyMember) =>
     member.uid === party?.leaderUid
@@ -502,7 +579,7 @@ function Lobby({
   return (
     <View style={StyleSheet.absoluteFill}>
       <BlurTargetView ref={lobbyBlur} style={StyleSheet.absoluteFill}>
-        <BrandFill style={StyleSheet.absoluteFill} />
+        <ScreenBackdrop kind="partyLobby" />
 
         <Animated.View
           style={[contentStyle, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
@@ -527,7 +604,7 @@ function Lobby({
               accessibilityRole="button"
               accessibilityLabel="Leave party"
               hitSlop={8}
-              onPress={() => (ended ? onLeave() : setLeaving(true))}
+              onPress={openLeave}
               style={({ pressed }) => [styles.glassRound, pressed && styles.roundPressed]}
             >
               <CloseIcon color="#FFFFFF" />
@@ -539,15 +616,35 @@ function Lobby({
             contentContainerStyle={styles.membersContent}
             showsVerticalScrollIndicator={false}
           >
-            <MemberRow name="You" detail={leading ? 'Party leader' : 'In the party'} ready={iAmReady} />
+            <MemberRow uid={myUid} name="You" detail={leading ? 'Party leader' : 'In the party'} ready={iAmReady} />
             {others.map((member) => (
               <MemberRow
                 key={member.uid}
+                uid={member.uid}
                 name={member.name}
                 detail={detailFor(member)}
                 ready={ready(member)}
+                onPress={canRemove ? () => setRemoving(member) : undefined}
               />
             ))}
+            {leading && inLobby && !allReady && party && invitesLeft(party) > 0 && (
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Invite more friends"
+                onPress={() => {
+                  setInviteError(null);
+                  setInviting('picking');
+                }}
+                style={({ pressed }) => [styles.inviteMore, pressed && styles.pressed]}
+              >
+                <View style={styles.inviteMoreIcon}>
+                  <PlusIcon color="#FFFFFF" />
+                </View>
+                <Text style={styles.memberName} maxFontSizeMultiplier={1.2}>
+                  Invite Friends
+                </Text>
+              </HapticPressable>
+            )}
           </ScrollView>
 
           <View style={styles.routineSection}>
@@ -599,7 +696,11 @@ function Lobby({
               </ScrollView>
             ) : (
               <Text style={styles.waitingText} maxFontSizeMultiplier={1.2}>
-                {ended ? 'The leader closed this party.' : `${leaderName} picks what everyone does.`}
+                {removed
+                  ? 'The leader took you out of this party. You can’t rejoin it.'
+                  : ended
+                    ? 'Heading back…'
+                    : `${leaderName} picks what everyone does.`}
               </Text>
             )}
 
@@ -609,7 +710,7 @@ function Lobby({
               </Text>
             )}
 
-            {ended ? (
+            {closed ? (
               <HapticPressable
                 accessibilityRole="button"
                 onPress={onLeave}
@@ -674,6 +775,20 @@ function Lobby({
                 </Text>
               </HapticPressable>
             )}
+
+            {leading && !closed && !allReady && (
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="End party for everyone"
+                hitSlop={6}
+                onPress={() => setEnding(true)}
+                style={({ pressed }) => [styles.endLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.endLinkText} maxFontSizeMultiplier={1.2}>
+                  End Party for Everyone
+                </Text>
+              </HapticPressable>
+            )}
           </View>
         </Animated.View>
 
@@ -689,8 +804,45 @@ function Lobby({
         )}
       </BlurTargetView>
 
+      {inviting && party && (
+        <InviteStep
+          blurTarget={lobbyBlur}
+          onClose={() => setInviting(null)}
+          onInvite={(friends) => sendMore(friends)}
+          error={inviteError}
+          exclude={party.memberUids}
+          limit={invitesLeft(party)}
+          busy={inviting === 'sending'}
+        />
+      )}
+
+      {/* The leader leaving with others joined: hand it on, or end it. */}
+      <PartyChoiceDialog
+        visible={leaving && leading && heirs.length > 0}
+        title="Leave the party?"
+        detail="Hand the party to someone who’s joined, or end it for everyone."
+        blurTarget={lobbyBlur}
+        onCancel={() => setLeaving(false)}
+        choices={[
+          ...heirs.map((heir) => ({
+            label: `Make ${firstName(heir.name)} leader & leave`,
+            onPress: () => {
+              setLeaving(false);
+              handOff(heir);
+            },
+          })),
+          {
+            label: 'End Party for Everyone',
+            destructive: true,
+            onPress: () => {
+              setLeaving(false);
+              leave();
+            },
+          },
+        ]}
+      />
       <ConfirmDialog
-        visible={leaving}
+        visible={leaving && !(leading && heirs.length > 0)}
         title="Leave the party?"
         detail={leading ? 'The party ends for everyone.' : 'The others carry on without you.'}
         confirmLabel="Leave Party"
@@ -701,19 +853,85 @@ function Lobby({
           leave();
         }}
       />
+      <ConfirmDialog
+        visible={ending}
+        title="End the party for everyone?"
+        detail="Everyone in the lobby is sent back home."
+        confirmLabel="End Party"
+        blurTarget={lobbyBlur}
+        onCancel={() => setEnding(false)}
+        onConfirm={() => {
+          setEnding(false);
+          leave();
+        }}
+      />
+      <ConfirmDialog
+        visible={removing !== null && canRemove}
+        title={removing ? `Remove ${firstName(removing.name)}?` : ''}
+        detail="They leave the lobby and can’t rejoin this party."
+        confirmLabel="Remove from Party"
+        blurTarget={lobbyBlur}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) remove(removing);
+          setRemoving(null);
+        }}
+      />
     </View>
   );
 }
 
-function MemberRow({ name, detail, ready }: { name: string; detail: string; ready: boolean }) {
+function MemberRow({
+  uid,
+  name,
+  detail,
+  ready,
+  onPress,
+}: {
+  uid: string | null | undefined;
+  name: string;
+  detail: string;
+  ready: boolean;
+  /** The leader's tap, to remove them from the party. */
+  onPress?: () => void;
+}) {
+  const styles = useStyles();
+  const label = `${name}, ${ready ? 'ready' : 'not ready'}`;
+  if (onPress) {
+    return (
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint="Remove from party"
+        onPress={onPress}
+        style={({ pressed }) => [styles.member, pressed && styles.pressed]}
+      >
+        <MemberRowContent uid={uid} name={name} detail={detail} ready={ready} />
+      </HapticPressable>
+    );
+  }
+  return (
+    <View style={styles.member} accessible accessibilityLabel={label}>
+      <MemberRowContent uid={uid} name={name} detail={detail} ready={ready} />
+    </View>
+  );
+}
+
+function MemberRowContent({
+  uid,
+  name,
+  detail,
+  ready,
+}: {
+  uid: string | null | undefined;
+  name: string;
+  detail: string;
+  ready: boolean;
+}) {
   const styles = useStyles();
   return (
-    <View
-      style={styles.member}
-      accessible
-      accessibilityLabel={`${name}, ${ready ? 'ready' : 'not ready'}`}
-    >
-      <Avatar name={name === 'You' ? 'You' : name} tone="light" />
+    <>
+      <Avatar uid={uid} name={name === 'You' ? 'You' : name} tone="light" />
       <View style={styles.memberText}>
         <Text style={styles.memberName} numberOfLines={1} maxFontSizeMultiplier={1.2}>
           {name}
@@ -724,7 +942,7 @@ function MemberRow({ name, detail, ready }: { name: string; detail: string; read
       </View>
       {/* Remounts on every change, so flipping to Ready pops in. */}
       <StatusPill key={ready ? 'ready' : 'waiting'} ready={ready} />
-    </View>
+    </>
   );
 }
 
@@ -929,8 +1147,31 @@ function Countdown({ onGo }: { onGo: () => void }) {
 
 // ---------------------------------------------------------------------------------------
 
-function Avatar({ name, tone }: { name: string; tone: 'brand' | 'light' }) {
+/** Their profile photo when they have one, otherwise initials on the party tint. */
+function Avatar({
+  uid,
+  name,
+  tone,
+}: {
+  uid: string | null | undefined;
+  name: string;
+  tone: 'brand' | 'light';
+}) {
   const styles = useStyles();
+  const photo = useMemberPhoto(uid);
+  if (photo) {
+    return (
+      <View style={styles.avatar}>
+        <Image
+          source={{ uri: photo }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={120}
+          accessible={false}
+        />
+      </View>
+    );
+  }
   return (
     <View style={[styles.avatar, tone === 'light' && styles.avatarLight]}>
       {tone === 'brand' && <BrandFill style={StyleSheet.absoluteFill} />}
@@ -979,7 +1220,9 @@ function Wash({
     >
       {/* Counter-scaled so the gradient stays pinned to the screen as the circle grows. */}
       <Animated.View style={{ width: size, height: size, transform: [{ scale: inverse }] }}>
-        <BrandFill
+        {/* The lobby's own picture, so the wash hands over to it without a jump. */}
+        <ScreenBackdrop
+          kind="partyLobby"
           style={{
             position: 'absolute',
             left: radius - x,
@@ -1066,7 +1309,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.card,
+      boxShadow: colors.cardShadow,
     },
     inviteTitle: {
       fontFamily: fonts.semiBold,
@@ -1133,7 +1376,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.floating,
+      boxShadow: colors.floatingShadow,
     },
     roundPressed: { transform: [{ scale: 0.94 }] },
 
@@ -1196,6 +1439,32 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: GLASS,
     },
     memberText: { flex: 1, gap: 2 },
+    inviteMore: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      padding: 12,
+      borderRadius: 24,
+      borderCurve: 'continuous',
+      borderWidth: 1.5,
+      borderStyle: 'dashed',
+      borderColor: 'rgba(255, 255, 255, 0.55)',
+    },
+    inviteMoreIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: GLASS,
+    },
+    endLink: { alignSelf: 'center', marginTop: 12, paddingVertical: 6, paddingHorizontal: 12 },
+    endLinkText: {
+      fontFamily: fonts.semiBold,
+      fontSize: 14.5,
+      color: WHITE_MUTED,
+      textDecorationLine: 'underline',
+    },
     memberName: { fontFamily: fonts.semiBold, fontSize: 16, color: WHITE },
     memberDetail: { fontFamily: fonts.medium, fontSize: 12.5, color: WHITE_MUTED },
     pill: {
@@ -1262,9 +1531,10 @@ function createStyles(colors: ThemeColors) {
       color: WHITE,
       paddingRight: 22,
     },
-    tileNameOn: { color: colors.text },
+    // The selected tile is white in both themes, so its text always uses the light ink.
+    tileNameOn: { color: lightColors.text },
     tileDetail: { fontFamily: fonts.medium, fontSize: 12, color: WHITE_MUTED },
-    tileDetailOn: { color: colors.icon },
+    tileDetailOn: { color: lightColors.icon },
     tileCheck: {
       position: 'absolute',
       top: 12,

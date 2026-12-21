@@ -1,6 +1,8 @@
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useMemo } from 'react';
-import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import {
@@ -12,11 +14,13 @@ import {
 } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronRightIcon, ProfileIcon } from '../common/icons';
+import { useMemberPhoto } from '../../backend/profile';
 import { localDayKey, workoutStreak } from '../../workoutDays';
+import { openWorkoutDay, shortDayLabel } from '../../workoutDayLinks';
 import { useAuth } from '../providers/AuthProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
@@ -44,6 +48,8 @@ const DATE_CIRCLE = 38;
 const TOP_GAP = 10;
 const BOTTOM_GAP = 8;
 const NOTCH_HEIGHT = 14;
+// How long "No workouts on …" stays up after tapping an empty date.
+const TOAST_MS = 2200;
 
 /** Height of the closed sheet, including its bottom notch, below the top inset. */
 export const CALENDAR_CLOSED_HEIGHT =
@@ -90,11 +96,53 @@ type Props = {
 export function CalendarHeader({ topInset, progress, expanded, onExpandedChange }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
+  const photo = useMemberPhoto(user?.uid);
   const summary = useWorkoutDays();
   const month = useMemo(() => buildMonth(new Date(), summary?.days), [summary]);
   const streak = summary ? workoutStreak(summary.days, new Date()) : 0;
   const dragDistance = MONTH_ROW + (month.rows.length - 1) * DATE_ROW;
+
+  // Tapping an empty date says so in a small bubble under the sheet.
+  const [toast, setToast] = useState('');
+  const [toastShown] = useState(() => new Animated.Value(0));
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+  const showToast = (text: string) => {
+    setToast(text);
+    AccessibilityInfo.announceForAccessibility(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    Animated.timing(toastShown, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    toastTimer.current = setTimeout(() => {
+      Animated.timing(toastShown, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    }, TOAST_MS);
+  };
+  // A day with workouts opens them (one opens its page, several the day's list).
+  const openDay = (date: Date) => {
+    const key = localDayKey(date);
+    const empty = `No workouts on ${shortDayLabel(key)}`;
+    if (!summary?.days.has(key)) {
+      showToast(empty);
+      return;
+    }
+    openWorkoutDay(key)
+      .then((count) => {
+        if (count === 0) showToast(empty);
+      })
+      .catch((error) => console.warn('Could not open the day’s workouts', error));
+  };
 
   const panResponder = useMemo(() => {
     const drag = { start: 0 };
@@ -148,9 +196,20 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
                 accessibilityRole="button"
                 accessibilityLabel="Your profile"
                 hitSlop={6}
+                onPress={() => router.navigate('/profile')}
                 style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
               >
-                <ProfileIcon color={colors.onPrimary} size={20} />
+                {photo ? (
+                  <Image
+                    source={{ uri: photo }}
+                    style={styles.avatarPhoto}
+                    contentFit="cover"
+                    transition={120}
+                    accessible={false}
+                  />
+                ) : (
+                  <ProfileIcon color={colors.onPrimary} size={20} />
+                )}
               </HapticPressable>
               <View style={styles.level}>
                 <Text style={styles.levelText} maxFontSizeMultiplier={1}>
@@ -162,7 +221,9 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
             <HapticPressable
               accessibilityRole="button"
               accessibilityLabel={`${streak} day streak`}
+              accessibilityHint="Opens your profile"
               hitSlop={6}
+              onPress={() => router.navigate('/profile')}
               style={({ pressed }) => [styles.streak, pressed && styles.pressed]}
             >
               <FlameIcon size={15} />
@@ -178,7 +239,9 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
             </Text>
             <HapticPressable
               accessibilityRole="button"
+              accessibilityHint="Opens your workout history"
               hitSlop={8}
+              onPress={() => router.push('/my-workouts')}
               style={({ pressed }) => [styles.scheduleLink, pressed && styles.pressed]}
             >
               <Text style={styles.scheduleText} maxFontSizeMultiplier={1}>
@@ -206,12 +269,20 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
                 <Animated.View
                   key={row[0].date.toISOString()}
                   style={[styles.dateRow, index !== month.todayRow && { opacity: fadeIn }]}
+                  // Other weeks are tucked away while only this week shows.
+                  accessibilityElementsHidden={!expanded && index !== month.todayRow}
+                  importantForAccessibility={
+                    !expanded && index !== month.todayRow ? 'no-hide-descendants' : 'auto'
+                  }
                 >
                   {row.map(({ date, inMonth, isToday, isStreak }, column) => (
-                    <View
+                    <HapticPressable
                       key={date.toISOString()}
-                      style={styles.dateCell}
+                      style={({ pressed }) => [styles.dateCell, pressed && styles.datePressed]}
+                      accessibilityRole="button"
                       accessibilityLabel={`${date.toDateString()}${isStreak ? ', workout logged' : ''}`}
+                      accessibilityHint={isStreak ? 'Opens this day’s workouts' : undefined}
+                      onPress={() => openDay(date)}
                     >
                       <View style={styles.dateBox}>
                         {isStreak ? (
@@ -230,7 +301,7 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
                           {date.getDate()}
                         </Text>
                       </View>
-                    </View>
+                    </HapticPressable>
                   ))}
                 </Animated.View>
               ))}
@@ -254,6 +325,25 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
         </Svg>
         <View style={styles.grabber} />
       </HapticPressable>
+
+      <Animated.View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          styles.toast,
+          {
+            opacity: toastShown,
+            transform: [
+              { translateY: toastShown.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) },
+            ],
+          },
+        ]}
+      >
+        <Text style={styles.toastText} maxFontSizeMultiplier={1.2}>
+          {toast}
+        </Text>
+      </Animated.View>
     </View>
   );
 }
@@ -266,7 +356,7 @@ function createStyles(colors: ThemeColors) {
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   content: { paddingHorizontal: 16, paddingBottom: BOTTOM_GAP },
   pressed: { opacity: 0.6 },
@@ -302,7 +392,10 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.65)',
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    overflow: 'hidden',
   },
+  // Fills the ring inside its border.
+  avatarPhoto: { width: 37, height: 37, borderRadius: 18.5 },
   level: { gap: 6 },
   levelText: {
     fontFamily: fonts.semiBold,
@@ -353,6 +446,22 @@ function createStyles(colors: ThemeColors) {
   grid: { overflow: 'hidden' },
   dateRow: { height: DATE_ROW, flexDirection: 'row' },
   dateCell: { flex: 1, alignItems: 'center', justifyContent: 'flex-start' },
+  datePressed: { opacity: 0.6, transform: [{ scale: 0.94 }] },
+  toast: {
+    position: 'absolute',
+    top: '100%',
+    alignSelf: 'center',
+    marginTop: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    backgroundColor: colors.surface,
+    boxShadow: colors.floatingShadow,
+  },
+  toastText: { fontFamily: fonts.medium, fontSize: 14, color: colors.text },
   dateBox: { width: FLAME_BADGE_WIDTH, height: FLAME_BADGE_HEIGHT },
   // Centered on the flame's round body, so the number sits in the same place either way.
   todayCircle: {

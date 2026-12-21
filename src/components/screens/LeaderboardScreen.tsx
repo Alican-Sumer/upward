@@ -18,7 +18,7 @@ import {
 } from '../../leaderboardData';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 // Matches HomeScreen: the layout is tightly sized, so cap system font scaling.
 const MAX_FONT_SCALE = 1.15;
@@ -321,7 +321,7 @@ function createStyles(colors: ThemeColors) {
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   sheetContent: { paddingHorizontal: 20, paddingBottom: 18, alignItems: 'center' },
 
@@ -404,7 +404,7 @@ function createStyles(colors: ThemeColors) {
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
     backgroundColor: colors.surface,
-    boxShadow: shadows.card,
+    boxShadow: colors.cardShadow,
   },
   cardHeader: {
     flexDirection: 'row',

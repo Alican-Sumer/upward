@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBar, tabBarBottomOffset, type TabName } from '../../components/navigation/TabBar';
 import { useSocialEnabled } from '../../backend/useSocial';
+import { useReportWorkoutFlow } from '../../badges/gate';
 import { useAuth } from '../../components/providers/AuthProvider';
 import { WorkoutOverlays, useWorkoutOverlays } from '../../components/workout/WorkoutOverlays';
 
@@ -29,6 +30,7 @@ function TabLayoutContent() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { isWorkoutFlowActive } = useWorkoutOverlays();
+  useReportWorkoutFlow(isWorkoutFlowActive);
   const socialEnabled = useSocialEnabled();
   const active: TabName = pathname.startsWith('/discover')
     ? 'Discover'

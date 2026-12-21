@@ -3,8 +3,10 @@
 // Spark plan without Cloud Functions.
 
 import {
+  addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -20,6 +22,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 
 import type { MuscleGroup } from '../exerciseLibrary';
 import { EXERCISES } from '../exerciseLibrary';
@@ -28,7 +31,17 @@ import { localDayKey, workoutStreak } from '../workoutDays';
 import { loadPreference, loadWorkoutHistory, savePreference } from '../workoutHistory';
 import { getFirebaseServices } from './firebase';
 
-export type PublicProfile = { uid: string; displayName: string; socialEnabled: boolean };
+export type PublicProfile = {
+  uid: string;
+  displayName: string;
+  socialEnabled: boolean;
+  /** Accepted followers, kept by a Cloud Function. 0 when not counted yet. */
+  followerCount: number;
+  /** Accepted follows of other people. 0 when not counted yet. */
+  followingCount: number;
+  /** False on older profiles whose counts haven't been filled in (see recountFollows). */
+  hasCounts: boolean;
+};
 
 export type Follow = {
   followerUid: string;
@@ -39,8 +52,37 @@ export type Follow = {
 export type Visibility = 'followers' | 'public';
 /** Who sees a finished workout: nobody (not shared), followers, or every member. */
 export type ShareSetting = 'off' | Visibility;
+/**
+ * How finished workouts reach Discover: posted as soon as they end, only when the user posts
+ * one from its workout page, or not at all (they can still post one by hand).
+ */
+export type PostMode = 'auto' | 'manual' | 'off';
 
 export type PostExercise = { name: string; detail: string; pr?: boolean };
+
+/** The highlighted exercise on a posted workout card (the share card's ShareLift). */
+export type PostCardLift = { name: string; sets: number; weight: string; volume: string; pr: boolean };
+
+/**
+ * A workout posted as its share card, in place of the stats block: what the card draws and how
+ * it was styled. The owner's name and photo come from their profile when it's shown. Only the
+ * highlighted lift is kept, since it's the only one the card draws.
+ */
+export type PostCard = {
+  /** The routine's name, e.g. "Push Day". */
+  routine: string;
+  /** e.g. "1:15", or "42 min" under an hour. */
+  duration: string;
+  /** First names of the friends in a Party Queue workout. */
+  party: string | null;
+  /** The lift in the highlight bar, or null for none. */
+  lift: PostCardLift | null;
+  theme: 'blue' | 'pink';
+  volumeMode: 'rep' | 'total';
+  scene?: 'shards' | 'dap' | 'side';
+  /** The owner's username when the card was posted. */
+  handle: string | null;
+};
 
 export type Post = {
   id: string;
@@ -59,6 +101,10 @@ export type Post = {
   streak?: number;
   headline?: string;
   detail?: string;
+  /** The workout this was posted from, when it was one. */
+  workoutId?: string;
+  /** Present when the workout was posted as its card rather than as stats. */
+  card?: PostCard;
   kudosCount: number;
   commentCount: number;
   createdAt: Date;
@@ -116,17 +162,46 @@ export async function searchProfiles(text: string, myUid: string): Promise<Publi
     .filter((profile) => profile.uid !== myUid && profile.displayName && profile.socialEnabled);
 }
 
-function readProfile(uid: string, data: Record<string, unknown>): PublicProfile {
+export function readProfile(uid: string, data: Record<string, unknown>): PublicProfile {
+  const count = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.floor(value) : 0);
   return {
     uid,
     displayName: String(data.displayName ?? ''),
     socialEnabled: data.socialEnabled !== false,
+    followerCount: count(data.followerCount),
+    followingCount: count(data.followingCount),
+    hasCounts: typeof data.followerCount === 'number' && typeof data.followingCount === 'number',
   };
 }
 
 export async function loadProfile(uid: string): Promise<PublicProfile | null> {
   const snapshot = await getDoc(doc(db(), 'profiles', uid));
   return snapshot.exists() ? readProfile(uid, snapshot.data()) : null;
+}
+
+/** A member's public profile, kept live (null when there isn't one). */
+export function subscribeProfile(
+  uid: string,
+  onChange: (profile: PublicProfile | null) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(
+    doc(db(), 'profiles', uid),
+    (snapshot) => onChange(snapshot.exists() ? readProfile(uid, snapshot.data()) : null),
+    onError,
+  );
+}
+
+/**
+ * Has the server recount the signed-in user's follower and following counts. The counts keep
+ * themselves up to date after that; this only fills them in on profiles that predate them.
+ */
+export async function recountFollows() {
+  const result = await httpsCallable<unknown, { followerCount: number; followingCount: number }>(
+    getFirebaseServices().functions,
+    'recountFollows',
+  )({});
+  return result.data;
 }
 
 // --- Social on or off ---------------------------------------------------------------------------
@@ -233,7 +308,167 @@ export function subscribeFollows(
   };
 }
 
+// --- Blocking and reporting --------------------------------------------------------------------
+
+/** The follow documents between two people, either way round, that exist right now. */
+async function followsBetween(myUid: string, theirUid: string) {
+  const [mine, theirs] = await Promise.all([
+    getDocs(
+      query(
+        collection(db(), 'follows'),
+        where('followerUid', '==', myUid),
+        where('followeeUid', '==', theirUid),
+      ),
+    ),
+    getDocs(
+      query(
+        collection(db(), 'follows'),
+        where('followerUid', '==', theirUid),
+        where('followeeUid', '==', myUid),
+      ),
+    ),
+  ]);
+  return [...mine.docs, ...theirs.docs].map((item) => item.ref);
+}
+
+/**
+ * Blocks someone: neither can follow the other or comment on the other's posts, they can't
+ * invite each other to a party, and they drop out of the user's feed, search and lists.
+ * Follows both ways end in the same write (the rules insist).
+ */
+export async function blockUser(myUid: string, theirUid: string) {
+  // A follow request can land between reading the follows and writing; then try again.
+  for (let attempt = 0; ; attempt += 1) {
+    const follows = await followsBetween(myUid, theirUid);
+    const batch = writeBatch(db());
+    batch.set(doc(db(), 'blocks', `${myUid}_${theirUid}`), {
+      blockerUid: myUid,
+      blockedUid: theirUid,
+      createdAt: serverTimestamp(),
+    });
+    for (const ref of follows) batch.delete(ref);
+    try {
+      await batch.commit();
+      return;
+    } catch (error) {
+      if (attempt >= 2) throw error;
+    }
+  }
+}
+
+/** Lifts a block. Follows that ended with it stay ended. */
+export function unblockUser(myUid: string, theirUid: string) {
+  return deleteDoc(doc(db(), 'blocks', `${myUid}_${theirUid}`));
+}
+
+/** The people the user has blocked, newest first, kept live. */
+export function subscribeBlocks(
+  myUid: string,
+  onChange: (blockedUids: string[]) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(
+    query(collection(db(), 'blocks'), where('blockerUid', '==', myUid)),
+    (snapshot) =>
+      onChange(
+        snapshot.docs
+          .map((item) => ({ uid: String(item.data().blockedUid), at: toDate(item.data().createdAt) }))
+          .sort((a, b) => b.at.getTime() - a.at.getTime())
+          .map((item) => item.uid),
+      ),
+    onError,
+  );
+}
+
+export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'other';
+
+export const REPORT_REASONS: { id: ReportReason; label: string }[] = [
+  { id: 'spam', label: 'Spam' },
+  { id: 'harassment', label: 'Harassment' },
+  { id: 'inappropriate', label: 'Inappropriate' },
+  { id: 'other', label: 'Other' },
+];
+
+export type ReportTarget =
+  | { kind: 'user'; targetUid: string }
+  | { kind: 'post'; targetUid: string; postId: string }
+  | { kind: 'comment'; targetUid: string; postId: string; commentId: string };
+
+export const MAX_REPORT_DETAIL = 500;
+
+/** Files a report for review. Reports can't be read back from the app. */
+export async function reportContent(
+  myUid: string,
+  target: ReportTarget,
+  reason: ReportReason,
+  detail?: string,
+) {
+  const note = detail?.trim().slice(0, MAX_REPORT_DETAIL);
+  await addDoc(collection(db(), 'reports'), {
+    reporterUid: myUid,
+    targetUid: target.targetUid,
+    kind: target.kind,
+    targetId:
+      target.kind === 'user' ? target.targetUid : target.kind === 'post' ? target.postId : target.commentId,
+    ...(target.kind === 'user' ? {} : { postId: target.postId }),
+    reason,
+    ...(note ? { detail: note } : {}),
+    createdAt: serverTimestamp(),
+  });
+}
+
 // --- Feed ---------------------------------------------------------------------------------------
+
+const clipText = (value: unknown, max: number) => String(value ?? '').slice(0, max);
+
+function readCardLift(value: unknown): PostCardLift | null {
+  if (!value || typeof value !== 'object') return null;
+  const lift = value as Record<string, unknown>;
+  return {
+    name: String(lift.name ?? ''),
+    sets: Number(lift.sets ?? 0),
+    weight: String(lift.weight ?? ''),
+    volume: String(lift.volume ?? ''),
+    pr: lift.pr === true,
+  };
+}
+
+/** A post's card, if it has one. */
+export function readCard(value: unknown): PostCard | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const card = value as Record<string, unknown>;
+  return {
+    routine: String(card.routine ?? ''),
+    duration: String(card.duration ?? ''),
+    party: typeof card.party === 'string' && card.party ? card.party : null,
+    lift: readCardLift(card.lift),
+    theme: card.theme === 'pink' ? 'pink' : 'blue',
+    volumeMode: card.volumeMode === 'total' ? 'total' : 'rep',
+    scene: card.scene === 'dap' || card.scene === 'side' ? card.scene : 'shards',
+    handle: typeof card.handle === 'string' && card.handle ? card.handle : null,
+  };
+}
+
+/** A card cut to the sizes the rules accept, so a long name never fails the post. */
+export function cleanCard(card: PostCard): PostCard {
+  const lift = card.lift && card.lift.name.trim() ? card.lift : null;
+  return {
+    routine: clipText(card.routine, 120),
+    duration: clipText(card.duration, 20),
+    party: card.party ? clipText(card.party, 200) : null,
+    lift: lift && {
+      name: clipText(lift.name, 80),
+      sets: Math.max(0, Math.min(1000, Math.round(Number(lift.sets) || 0))),
+      weight: clipText(lift.weight, 40),
+      volume: clipText(lift.volume, 40),
+      pr: lift.pr === true,
+    },
+    theme: card.theme === 'pink' ? 'pink' : 'blue',
+    volumeMode: card.volumeMode === 'total' ? 'total' : 'rep',
+    scene: card.scene === 'dap' || card.scene === 'side' ? card.scene : 'shards',
+    handle: card.handle ? clipText(card.handle, 40) : null,
+  };
+}
 
 function readPost(id: string, data: Record<string, unknown>): Post {
   return {
@@ -253,6 +488,8 @@ function readPost(id: string, data: Record<string, unknown>): Post {
     streak: typeof data.streak === 'number' ? data.streak : undefined,
     headline: typeof data.headline === 'string' ? data.headline : undefined,
     detail: typeof data.detail === 'string' ? data.detail : undefined,
+    workoutId: typeof data.workoutId === 'string' ? data.workoutId : undefined,
+    card: readCard(data.card),
     kudosCount: Number(data.kudosCount ?? 0),
     commentCount: Number(data.commentCount ?? 0),
     createdAt: toDate(data.createdAt),
@@ -305,6 +542,29 @@ export function subscribeFeed(
     ),
   );
   return () => stops.forEach((stop) => stop());
+}
+
+/**
+ * One member's posts, newest first, for their profile. Followers see everything they share;
+ * anyone else sees only what they shared with every member.
+ */
+export function subscribeUserPosts(
+  theirUid: string,
+  canSeeAll: boolean,
+  onChange: (posts: Post[]) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(
+    query(
+      collection(db(), 'posts'),
+      where('ownerUid', '==', theirUid),
+      ...(canSeeAll ? [] : [where('visibility', '==', 'public')]),
+      orderBy('createdAt', 'desc'),
+      limit(FEED_SIZE),
+    ),
+    (snapshot) => onChange(snapshot.docs.map((item) => readPost(item.id, item.data()))),
+    onError,
+  );
 }
 
 export function subscribePost(
@@ -381,8 +641,28 @@ export async function deleteComment(postId: string, commentId: string) {
   await batch.commit();
 }
 
+/** Takes down the Discover post shared from a workout, if there was one. */
+export async function deleteWorkoutPost(myUid: string, workoutId: string) {
+  try {
+    await deleteDoc(doc(db(), 'posts', `${myUid}_${workoutId}`));
+  } catch {
+    // Never shared (or already gone): the rules can't read a post that isn't there.
+  }
+}
+
 export function deletePost(postId: string) {
   return deleteDoc(doc(db(), 'posts', postId));
+}
+
+export const MAX_CAPTION = 500;
+
+/** Changes a post's caption (empty removes it) and who sees it. Only its owner can. */
+export function updatePost(postId: string, changes: { caption: string; visibility: Visibility }) {
+  const caption = changes.caption.trim().slice(0, MAX_CAPTION);
+  return updateDoc(doc(db(), 'posts', postId), {
+    caption: caption ? caption : deleteField(),
+    visibility: changes.visibility,
+  });
 }
 
 // --- Training now -------------------------------------------------------------------------------
@@ -439,15 +719,64 @@ export function subscribePresence(
 
 // --- Sharing finished workouts ------------------------------------------------------------------
 
+/** Who sees posted workouts. Older installs also stored 'off' here, before PostMode existed. */
 const SHARE_KEY = 'shareWorkouts';
+/** How workouts get posted: 'auto', 'manual' or 'off'. */
+const POST_MODE_KEY = 'postMode';
 
-export async function loadShareSetting(): Promise<ShareSetting> {
-  const value = await loadPreference(SHARE_KEY);
-  return value === 'off' || value === 'public' ? value : 'followers';
+/**
+ * The posting mode from what's stored. Without a saved mode it follows the older setting:
+ * sharing switched off means off, anything else means automatic (the default).
+ */
+export function postModeFrom(mode: string | null, legacyShare: string | null): PostMode {
+  if (mode === 'auto' || mode === 'manual' || mode === 'off') return mode;
+  return legacyShare === 'off' ? 'off' : 'auto';
 }
 
-export function saveShareSetting(setting: ShareSetting) {
-  return savePreference(SHARE_KEY, setting);
+/** Who sees posts from what's stored: followers unless it says everyone. */
+export function postVisibilityFrom(value: string | null): Visibility {
+  return value === 'public' ? 'public' : 'followers';
+}
+
+export async function loadPostMode(): Promise<PostMode> {
+  const [mode, legacy] = await Promise.all([loadPreference(POST_MODE_KEY), loadPreference(SHARE_KEY)]);
+  return postModeFrom(mode, legacy);
+}
+
+export async function savePostMode(mode: PostMode) {
+  await savePreference(POST_MODE_KEY, mode);
+  // The older 'off' has moved to the mode; the visibility key keeps only who sees posts.
+  if ((await loadPreference(SHARE_KEY)) === 'off') await savePreference(SHARE_KEY, 'followers');
+}
+
+export async function loadPostVisibility(): Promise<Visibility> {
+  return postVisibilityFrom(await loadPreference(SHARE_KEY));
+}
+
+export function savePostVisibility(visibility: Visibility) {
+  return savePreference(SHARE_KEY, visibility);
+}
+
+/** Both settings at once, for the settings screen and the post sheet. */
+export async function loadPostSettings(): Promise<{ mode: PostMode; visibility: Visibility }> {
+  const [mode, legacy] = await Promise.all([loadPreference(POST_MODE_KEY), loadPreference(SHARE_KEY)]);
+  return { mode: postModeFrom(mode, legacy), visibility: postVisibilityFrom(legacy) };
+}
+
+/**
+ * The older single setting: 'off' when posting is off, otherwise who sees posts. "Training
+ * now" still keys off it, so manual posting keeps showing followers a live workout.
+ */
+export async function loadShareSetting(): Promise<ShareSetting> {
+  const { mode, visibility } = await loadPostSettings();
+  return mode === 'off' ? 'off' : visibility;
+}
+
+/** The older single setting: off, or automatic posting seen by followers or everyone. */
+export async function saveShareSetting(setting: ShareSetting) {
+  if (setting === 'off') return savePostMode('off');
+  await savePostVisibility(setting);
+  await savePreference(POST_MODE_KEY, 'auto');
 }
 
 const MUSCLE_BY_EXERCISE = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item.muscle]));
@@ -460,7 +789,7 @@ const PLACE_NAMES: Record<string, string> = {
 };
 
 /** The post for a finished workout: totals, the muscle split and its top exercises. */
-function postFromWorkout(workout: PastWorkout) {
+export function postFromWorkout(workout: PastWorkout) {
   const totals = workoutTotals(workout);
   const setsByGroup = new Map<MuscleGroup, number>();
   for (const exercise of workout.exercises) {
@@ -494,40 +823,105 @@ function postFromWorkout(workout: PastWorkout) {
   };
 }
 
-/**
- * Posts the user's most recent finished workout to Discover, if they share workouts.
- * Called right after a workout ends.
- */
-export async function shareLatestWorkout(myUid: string) {
-  const setting = await loadShareSetting();
-  if (setting === 'off' || !(await isSocialEnabled(myUid))) return;
-  const history = await loadWorkoutHistory(myUid);
-  const latest = history[0];
-  if (!latest || latest.exercises.every((exercise) => exercise.sets.length === 0)) return;
-
+/** The post document for a workout, before its visibility, caption and card. */
+async function workoutPostBase(myUid: string, workout: PastWorkout, history: PastWorkout[]) {
   const [account, profile] = await Promise.all([
     getDoc(doc(db(), 'users', myUid)),
     loadProfile(myUid),
   ]);
   const name = profile?.displayName || String(account.data()?.displayName ?? '');
-  if (!name) return;
+  if (!name) return null;
   const location = account.data()?.trainingPreferences?.trainingLocation;
 
-  const days = new Set(history.map((item) => item.localDayKey ?? localDayKey(new Date(item.startedAt))));
-  const streak = workoutStreak(days, new Date());
+  // The streak as of that workout's day, counting only workouts up to it.
+  const day = (item: PastWorkout) => item.localDayKey ?? localDayKey(new Date(item.startedAt));
+  const until = new Date(workout.startedAt).getTime();
+  const days = new Set(
+    history.filter((item) => new Date(item.startedAt).getTime() <= until).map(day),
+  );
+  days.add(day(workout));
+  const streak = workoutStreak(days, new Date(workout.startedAt));
 
-  // One post per workout, so a retry never doubles it up.
-  await setDoc(doc(db(), 'posts', `${myUid}_${latest.id}`), {
+  return {
     ownerUid: myUid,
-    ownerName: name,
-    kind: 'workout',
-    visibility: setting,
-    ...postFromWorkout(latest),
+    ownerName: name.slice(0, 80),
+    kind: 'workout' as const,
+    ...postFromWorkout(workout),
     ...(typeof location === 'string' && PLACE_NAMES[location] ? { place: PLACE_NAMES[location] } : {}),
     ...(streak > 1 ? { streak } : {}),
-    workoutId: latest.id,
+    workoutId: workout.id,
     kudosCount: 0,
     commentCount: 0,
     createdAt: serverTimestamp(),
+  };
+}
+
+/** The Discover post id for one of the user's workouts. One post per workout. */
+export function workoutPostId(myUid: string, workoutId: string) {
+  return `${myUid}_${workoutId}`;
+}
+
+/**
+ * Posts the user's most recent finished workout to Discover, if they post automatically.
+ * Called right after a workout ends.
+ */
+export async function shareLatestWorkout(myUid: string) {
+  const { mode, visibility } = await loadPostSettings();
+  if (mode !== 'auto' || !(await isSocialEnabled(myUid))) return;
+  const history = await loadWorkoutHistory(myUid);
+  const latest = history[0];
+  if (!latest || latest.exercises.every((exercise) => exercise.sets.length === 0)) return;
+
+  const base = await workoutPostBase(myUid, latest, history);
+  if (!base) return;
+  // One post per workout, so a retry never doubles it up.
+  await setDoc(doc(db(), 'posts', workoutPostId(myUid, latest.id)), { ...base, visibility });
+}
+
+export type ManualPost = {
+  visibility: Visibility;
+  caption?: string;
+  /** Post the workout card; left out, the post shows the workout's stats. */
+  card?: PostCard;
+};
+
+/**
+ * Posts one of the user's workouts to Discover by hand, as stats or as its card. Posting it
+ * again replaces the earlier post (its kudos and comments start over).
+ */
+export async function postWorkout(myUid: string, workout: PastWorkout, options: ManualPost) {
+  if (!(await isSocialEnabled(myUid))) throw new Error('Social features are off.');
+  if (workout.exercises.every((exercise) => exercise.sets.length === 0)) {
+    throw new Error('This workout has no sets to post.');
+  }
+  const history = await loadWorkoutHistory(myUid);
+  const base = await workoutPostBase(myUid, workout, history);
+  if (!base) throw new Error('Set a display name before posting.');
+  const caption = options.caption?.trim().slice(0, MAX_CAPTION);
+  const id = workoutPostId(myUid, workout.id);
+  await setDoc(doc(db(), 'posts', id), {
+    ...base,
+    visibility: options.visibility,
+    ...(caption ? { caption } : {}),
+    ...(options.card ? { card: cleanCard(options.card) } : {}),
   });
+  return id;
+}
+
+/** Whether one of the user's workouts is on Discover right now, kept live. */
+export function subscribeWorkoutPost(
+  myUid: string,
+  workoutId: string,
+  onChange: (post: Post | null) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(
+    doc(db(), 'posts', workoutPostId(myUid, workoutId)),
+    (snapshot) => onChange(snapshot.exists() ? readPost(snapshot.id, snapshot.data()) : null),
+    // The rules can't read a post that isn't there, so a denied read means "not posted".
+    (error) => {
+      if ((error as { code?: string }).code === 'permission-denied') onChange(null);
+      else onError(error);
+    },
+  );
 }

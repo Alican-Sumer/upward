@@ -5,7 +5,7 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-nativ
 import { HapticPressable } from './HapticPressable';
 import { CloseIcon } from './icons';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 
 type Props = {
   visible: boolean;
@@ -177,7 +177,7 @@ function createStyles(colors: ThemeColors) {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    boxShadow: shadows.floating,
+    boxShadow: colors.floatingShadow,
   },
   cancelPressed: { transform: [{ scale: 0.94 }] },
   });

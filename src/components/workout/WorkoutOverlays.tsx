@@ -17,7 +17,7 @@ import { PartyQueueFlow } from '../party/PartyQueueFlow';
 import { PartyInvites } from '../party/PartyInvites';
 import { PartyStrip } from '../party/PartyStrip';
 import { useAuth } from '../providers/AuthProvider';
-import { reportProgress } from '../../backend/party';
+import { finishPartyWorkout, reportProgress } from '../../backend/party';
 import { PartyTheme } from '../providers/ThemeProvider';
 import type { Friend } from '../../friends';
 import { partyConfetti } from '../../theme';
@@ -42,6 +42,10 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   // Start Workout opens the menu at the top; saving a routine opens it on Your Routines.
   const [menuStep, setMenuStep] = useState<StartMenuStep>('options');
   const [creating, setCreating] = useState(false);
+  // Sets done in the current party workout, so finishing keeps the final count for friends.
+  const partySets = useRef(0);
+  // The party workout this person left mid-way: their workout goes on, the party isn't told.
+  const leftParty = useRef<string | null>(null);
   // A fresh Create a Routine screen (and fresh animation values) every time it opens.
   const [createKey, setCreateKey] = useState(0);
   // A party workout also carries the friends doing it with you.
@@ -127,17 +131,27 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
                 routine={workout.routine}
                 onFinish={(historyId) => {
                   const partyId = workout.party!.id;
-                  reportProgress(partyId, uid, 0, true).catch(() => {});
+                  if (leftParty.current !== partyId) {
+                    finishPartyWorkout(partyId, uid, partySets.current).catch((error) =>
+                      console.warn('Could not finish the party workout', error),
+                    );
+                  }
+                  partySets.current = 0;
                   finishWorkout(historyId);
                 }}
-                onProgress={(setsDone) =>
+                onProgress={(setsDone) => {
+                  partySets.current = setsDone;
+                  if (leftParty.current === workout.party!.id) return;
                   void reportProgress(workout.party!.id, uid, setsDone).catch((error) =>
                     console.warn('Could not share party progress', error),
-                  )
-                }
-                partyWith={workout.party.friends.map((friend) => friend.name)}
+                  );
+                }}
+                partyWith={workout.party.friends.map((friend) => ({ uid: friend.id, name: friend.name }))}
                 party={
                   <PartyStrip
+                    onLeft={() => {
+                      leftParty.current = workout.party!.id;
+                    }}
                     partyId={workout.party.id}
                     myUid={uid}
                     totalSets={workout.routine.exercises.reduce((sum, e) => sum + e.sets, 0)}

@@ -1,0 +1,145 @@
+// The rest countdown between sets. Pure timing: everything is worked out from timestamps,
+// so the countdown stays right while the app is in the background.
+
+import { EXERCISES, type ExerciseCategory } from './exerciseLibrary';
+import type { Exercise } from './routines';
+
+export const REST_STEP_SECONDS = 15;
+export const MIN_REST_SECONDS = 15;
+export const MAX_REST_SECONDS = 10 * 60;
+/** How long the "Go!" message stays up once rest is over. */
+export const REST_DONE_SHOWN_MS = 6000;
+
+/** Preference keys (stored with savePreference). */
+export const REST_TIMER_PREFERENCE = 'restTimer';
+
+export type RestState = {
+  /** The exercise just done, whose rest this is. */
+  exercise: string;
+  startedAt: number;
+  durationMs: number;
+};
+
+const byName = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
+const byId = new Map(EXERCISES.map((item) => [item.id, item]));
+
+// Big multi-joint lifts get the longest rest; small single-joint moves the shortest.
+const ACCESSORY =
+  /curl|raise|fly|flye|crossover|butterfly|extension|pushdown|kickback|shrug|crunch|calf|face pull|pullover|wrist|lateral|reverse fly|sit-up|plank|twist|abductor|adductor/i;
+const COMPOUND =
+  /squat|deadlift|bench|press|row|pull-?up|chin-?up|pulldown|\bdip|clean|snatch|jerk|lunge|thrust|good morning|push-?up|carry|yoke/i;
+
+function clampSeconds(seconds: number) {
+  return Math.min(MAX_REST_SECONDS, Math.max(MIN_REST_SECONDS, seconds));
+}
+
+function roundToStep(seconds: number) {
+  return Math.round(seconds / REST_STEP_SECONDS) * REST_STEP_SECONDS;
+}
+
+function categoryOf(exercise: Pick<Exercise, 'id' | 'name'>): ExerciseCategory | undefined {
+  return (
+    (exercise.id ? byId.get(exercise.id) : undefined) ?? byName.get(exercise.name.toLowerCase())
+  )?.category;
+}
+
+/** Whether the target is a time or distance ("45 s", "10 min", "30 m") rather than reps. */
+function isTimedTarget(reps: string) {
+  return /\d\s*(s|sec|min|m)\b/i.test(reps);
+}
+
+/** The low end of a rep target: "6–8" → 6, "5 / 5 / 5+" → 5, "AMRAP" → null. */
+export function lowReps(reps: string): number | null {
+  const match = reps.match(/\d+/);
+  return match ? Number(match[0]) : null;
+}
+
+/**
+ * A sensible rest before the next set, in seconds: heavy, low-rep compound lifts get 2–3
+ * minutes, accessories 60–90 seconds, timed holds and stretches less.
+ */
+export function defaultRestSeconds(exercise: Pick<Exercise, 'id' | 'name' | 'reps'>): number {
+  const category = categoryOf(exercise);
+  if (category === 'stretching') return 30;
+  if (category === 'cardio') return 60;
+  if (category === 'olympic' || category === 'strongman') return 180;
+  if (isTimedTarget(exercise.reps)) return category === 'plyometrics' ? 90 : 60;
+
+  const compound = COMPOUND.test(exercise.name) && !ACCESSORY.test(exercise.name);
+  const reps = lowReps(exercise.reps);
+  // AMRAP-style sets without a number go to failure: rest like a heavy set.
+  if (reps === null) return compound ? 150 : 90;
+  if (category === 'plyometrics') return 90;
+  if (reps <= 5) return compound ? 180 : 120;
+  if (reps <= 8) return compound ? 150 : 90;
+  if (reps <= 12) return compound ? 120 : 75;
+  return compound ? 90 : 60;
+}
+
+/** Rest for `exercise`: the user's adjusted time this session, or the default. */
+export function restSecondsFor(
+  exercise: Pick<Exercise, 'id' | 'name' | 'reps'>,
+  overrides: ReadonlyMap<string, number>,
+) {
+  return overrides.get(exercise.name) ?? defaultRestSeconds(exercise);
+}
+
+export function startRest(exercise: string, seconds: number, now: number): RestState {
+  return { exercise, startedAt: now, durationMs: clampSeconds(seconds) * 1000 };
+}
+
+export function restRemainingMs(rest: RestState, now: number) {
+  return Math.max(0, rest.startedAt + rest.durationMs - now);
+}
+
+/** 0 at the start of the rest, 1 when it's over. */
+export function restProgress(rest: RestState, now: number) {
+  if (rest.durationMs <= 0) return 1;
+  return Math.min(1, Math.max(0, (now - rest.startedAt) / rest.durationMs));
+}
+
+export function restEndsAt(rest: RestState) {
+  return rest.startedAt + rest.durationMs;
+}
+
+export function isRestOver(rest: RestState, now: number) {
+  return now >= restEndsAt(rest);
+}
+
+/**
+ * Adds (or with a negative number, takes away) time from a running rest, working on the time
+ * that's left: +15 s always leaves 15 s more, −15 s always leaves 15 s less. Taking away more
+ * than is left ends the rest now. At most MAX_REST_SECONDS can be left.
+ */
+export function adjustRest(rest: RestState, deltaSeconds: number, now: number): RestState {
+  const elapsed = Math.min(rest.durationMs, Math.max(0, now - rest.startedAt));
+  const left = Math.min(
+    MAX_REST_SECONDS * 1000,
+    Math.max(0, restRemainingMs(rest, now) + deltaSeconds * 1000),
+  );
+  return { ...rest, durationMs: elapsed + left };
+}
+
+/** The whole rest length to remember for the exercise after an adjustment, in seconds. */
+export function restTotalSeconds(rest: RestState) {
+  return clampSeconds(roundToStep(rest.durationMs / 1000));
+}
+
+/** "1:30", counting the last part-second as a whole one so it reads 0:01 until it's over. */
+export function formatRest(ms: number) {
+  const total = Math.ceil(Math.max(0, ms) / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/** "Rest timer, 1 minute 30 seconds left". */
+export function restAccessibilityLabel(ms: number) {
+  const total = Math.ceil(Math.max(0, ms) / 1000);
+  if (total === 0) return 'Rest timer, rest is over';
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  const parts = [
+    minutes > 0 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : '',
+    seconds > 0 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : '',
+  ].filter(Boolean);
+  return `Rest timer, ${parts.join(' ')} left`;
+}

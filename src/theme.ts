@@ -23,6 +23,8 @@ export const lightColors = {
   tile: '#F0F5FB',
   tilePressed: '#E3EBF5',
   tabActive: '#E9EDF3',
+  // The underline of a bare text field before anything is typed.
+  inputRule: '#DCE3EE',
 
   primary: '#3F8EF8',
   primaryPressed: '#2F7DE6',
@@ -54,29 +56,47 @@ export const lightColors = {
   // Positive, wrapping-up actions, like finishing an exercise.
   success: '#16C26B',
   successPressed: '#10A95C',
+
+  // Depth for cards and floating controls. Light mode lifts white off white with a soft blue
+  // shadow; dark mode swaps in a lit top rim and a deeper glow, so cards still read as raised.
+  cardShadow: '0 14px 36px rgba(40, 78, 128, 0.14), 0 2px 6px rgba(40, 78, 128, 0.05)',
+  floatingShadow: '0 8px 24px rgba(40, 78, 128, 0.13), 0 1px 3px rgba(40, 78, 128, 0.06)',
 };
 
-export const darkColors = {
+/**
+ * Dark mode is the same design at night: the brand gradients, glows and white-on-brand
+ * buttons stay as they are, and the white surfaces become deep, cool navy lit from above.
+ */
+export const darkColors: typeof lightColors = {
   ...lightColors,
-  text: '#F3F6FA',
-  icon: '#A8B2C0',
-  iconFaint: '#7F8B9B',
+  text: '#F2F6FF',
+  icon: '#9AA8C6',
+  iconFaint: '#6E7C9C',
 
-  background: '#0B1018',
+  background: '#050A18',
 
-  surface: '#141C27',
-  surfaceBorder: 'rgba(219, 231, 248, 0.12)',
-  tile: '#1A2635',
-  tilePressed: '#26364A',
-  tabActive: '#26364B',
+  surface: '#0D1630',
+  surfaceBorder: 'rgba(140, 180, 255, 0.14)',
+  tile: '#152246',
+  tilePressed: '#1D2D5A',
+  tabActive: '#1C2B55',
+  inputRule: '#22325E',
 
-  primary: '#286DCE',
-  primaryPressed: '#2157A4',
-  brandAccent: '#8CBDFF',
-  brandBorder: 'rgba(140, 188, 255, 0.4)',
-  brandDashed: 'rgba(140, 188, 255, 0.55)',
-  brandTint: 'rgba(140, 188, 255, 0.1)',
-  brandSoft: 'rgba(90, 160, 255, 0.4)',
+  brandAccent: '#7DB6FF',
+  brandBorder: 'rgba(90, 160, 255, 0.4)',
+  brandDashed: 'rgba(110, 170, 255, 0.5)',
+  brandTint: 'rgba(30, 110, 255, 0.1)',
+  brandSoft: 'rgba(60, 140, 255, 0.45)',
+  // Glows read brighter against navy, so they get a little more color to stay as present.
+  brandShadow: '0 12px 36px rgba(0, 92, 255, 0.42)',
+  cheerShadow: '0 12px 32px rgba(0, 8, 40, 0.5)',
+  scrim: 'rgba(0, 6, 26, 0.5)',
+  dangerShadow: 'rgba(255, 59, 78, 0.4)',
+
+  cardShadow:
+    'inset 0 1px 0 rgba(180, 210, 255, 0.1), 0 16px 40px rgba(0, 2, 14, 0.6), 0 0 32px rgba(0, 90, 255, 0.08)',
+  floatingShadow:
+    'inset 0 1px 0 rgba(180, 210, 255, 0.12), 0 8px 24px rgba(0, 2, 14, 0.55), 0 1px 3px rgba(0, 2, 14, 0.4)',
 };
 
 /** The brand colors swapped for Party Queue pink. Everything else stays as it is. */
@@ -86,7 +106,9 @@ export function partyColors(colors: ThemeColors, isDark: boolean): ThemeColors {
     brandGradient: partyGradient,
     brandDeep: '#E0106D',
     primaryRim: '#FFB8DA',
-    brandShadow: '0 12px 32px rgba(224, 16, 109, 0.28)',
+    brandShadow: isDark
+      ? '0 12px 36px rgba(255, 40, 140, 0.38)'
+      : '0 12px 32px rgba(224, 16, 109, 0.28)',
     cheerTint: 'rgba(214, 12, 104, 0.55)',
     cheerShadow: '0 12px 32px rgba(120, 0, 50, 0.3)',
     scrim: 'rgba(70, 0, 32, 0.32)',
@@ -97,13 +119,15 @@ export function partyColors(colors: ThemeColors, isDark: boolean): ThemeColors {
     dangerShadow: 'rgba(90, 0, 30, 0.38)',
     ...(isDark
       ? {
-          primary: '#D02A7A',
-          primaryPressed: '#A9215F',
-          brandAccent: '#FF9CCB',
-          brandBorder: 'rgba(255, 156, 203, 0.4)',
-          brandDashed: 'rgba(255, 156, 203, 0.55)',
-          brandTint: 'rgba(255, 156, 203, 0.1)',
-          brandSoft: 'rgba(255, 110, 180, 0.4)',
+          primary: '#FF3D96',
+          primaryPressed: '#E62F86',
+          brandAccent: '#FF8CC4',
+          brandBorder: 'rgba(255, 110, 180, 0.42)',
+          brandDashed: 'rgba(255, 130, 190, 0.55)',
+          brandTint: 'rgba(255, 61, 150, 0.1)',
+          brandSoft: 'rgba(255, 80, 165, 0.45)',
+          scrim: 'rgba(30, 0, 16, 0.5)',
+          dangerShadow: 'rgba(60, 0, 20, 0.5)',
         }
       : {
           primary: '#FF3D96',

@@ -1,10 +1,15 @@
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient as SvgGradient, Path, Rect, Stop } from 'react-native-svg';
 
+import { useProfileCounts, useSocialEnabled } from '../../backend/useSocial';
+
+import { BadgeGrid, featuredBadges } from '../badges/BadgeGrid';
+import { useBadges } from '../../badges/store';
 import { BrandFill } from '../common/BrandFill';
 import {
   FLAME_BADGE_BODY_Y,
@@ -14,16 +19,17 @@ import {
   FlameIcon,
 } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
+import { MemberAvatar } from '../common/MemberAvatar';
 import { ChevronRightIcon, SettingsIcon } from '../common/icons';
-import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
+import { useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
-// Level, XP, records and badges are still mock until the backend tracks them.
-import { BADGES, type Badge, PERSONAL_RECORDS, PROFILE } from '../../profileData';
+// Level, XP and records are still mock until the backend tracks them.
+import { PERSONAL_RECORDS, PROFILE } from '../../profileData';
 import { localDayKey, workoutStreak } from '../../workoutDays';
-import { fonts, shadows, type ThemeColors } from '../../theme';
+import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
 const MAX_FONT_SCALE = 1.15;
@@ -31,15 +37,6 @@ const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 function formatNumber(value: number) {
   return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-function initials(name: string) {
-  return name
-    .split(' ')
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
 }
 
 function prWhen(daysAgo: number) {
@@ -62,65 +59,152 @@ export function ProfileScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const tabBarBottom = tabBarBottomOffset(insets.bottom);
-  const { refreshControl, contentStyle } = useBrandRefresh();
+  const { refreshControl } = useBrandRefresh();
+  // The hero picture sits behind the scroll view (so the iOS refresh spinner stays on top of
+  // it) and follows the hero: it scrolls up with it, and when pulled down it stretches from the
+  // top so the gap above the hero is the same picture, with no seam.
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const [heroHeight, setHeroHeight] = useState(insets.top + 330);
 
   const xpShare = Math.min(1, PROFILE.xp / PROFILE.xpToNext);
 
   // Who they are and how they've trained, from their account and workout history.
   const { user, profile } = useAuth();
   const summary = useWorkoutDays();
+  const badges = useBadges();
   const name: string = profile?.displayName || user?.displayName || 'You';
   const created = user?.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
   const joined = created
     ? `Joined ${created.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`
     : 'New to Upward';
+  const handle = typeof profile?.handle === 'string' && profile.handle ? profile.handle : null;
   const workouts = summary?.count ?? 0;
   const trainedDays = summary?.days ?? new Set<string>();
   const streak = workoutStreak(trainedDays, new Date());
+  // Followers and following show only while social features are on.
+  const social = useSocialEnabled();
+  const profileCounts = useProfileCounts(social ? user?.uid : null);
+  const counts = profileCounts.loaded
+    ? { followers: profileCounts.followerCount, following: profileCounts.followingCount }
+    : undefined;
 
   return (
     <View style={styles.screen}>
-      <OverscrollBackdrop />
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={refreshControl}
-        contentContainerStyle={[
-          contentStyle,
-          { flexGrow: 1, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 },
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.heroBackdrop,
+          {
+            height: heroHeight,
+            transform: [
+              {
+                translateY: scrollY.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, -1],
+                  extrapolateLeft: 'clamp',
+                }),
+              },
+              {
+                // Pulled down by d, it grows to heroHeight + d, its bottom edge staying with the hero's.
+                scale: scrollY.interpolate({
+                  inputRange: [-heroHeight, 0],
+                  outputRange: [2, 1],
+                  extrapolateRight: 'clamp',
+                }),
+              },
+            ],
+          },
         ]}
       >
-        <View style={styles.sheet}>
-          <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
+        <Image
+          source={require('../../../assets/backgrounds/profile-hero.jpg')}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          contentPosition="top"
+          accessible={false}
+        />
+      </Animated.View>
+      <Animated.ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+        scrollEventThrottle={16}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+          useNativeDriver: true,
+        })}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 }}
+      >
+        <View
+          style={styles.sheet}
+          onLayout={(event) => {
+            const height = Math.round(event.nativeEvent.layout.height);
+            if (height > 0 && height !== heroHeight) setHeroHeight(height);
+          }}
+        >
           <View style={[styles.sheetContent, { paddingTop: insets.top + 8 }]}>
             <View style={styles.topRow}>
               <HapticPressable
                 accessibilityRole="button"
                 accessibilityLabel="Settings"
-                hitSlop={12}
+                hitSlop={8}
                 onPress={() => router.push('/settings')}
-                style={({ pressed }) => [styles.settings, pressed && styles.settingsPressed]}
+                style={({ pressed }) => [styles.glassButton, pressed && styles.glassButtonPressed]}
               >
                 <SettingsIcon color={colors.onPrimary} />
               </HapticPressable>
             </View>
 
-            <View style={styles.hero}>
-              <Avatar name={name} />
-              <View style={styles.identity}>
-                <Text
-                  accessibilityRole="header"
-                  style={styles.name}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.7}
-                  maxFontSizeMultiplier={1}
-                >
-                  {name}
+            {/* Picture on the left, the main action on the right, like a social profile. */}
+            <View style={styles.avatarRow}>
+              <Avatar uid={user?.uid} name={name} />
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Edit profile"
+                onPress={() => router.push('/edit-profile')}
+                style={({ pressed }) => [styles.editButton, pressed && styles.editButtonPressed]}
+              >
+                <PencilIcon color={colors.brandDeep} />
+                <Text style={styles.editText} maxFontSizeMultiplier={1.2}>
+                  Edit profile
                 </Text>
-                <Text style={styles.handle} numberOfLines={1} maxFontSizeMultiplier={1.1}>
-                  {joined}
-                </Text>
-              </View>
+              </HapticPressable>
+            </View>
+
+            <Text
+              accessibilityRole="header"
+              style={styles.name}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              maxFontSizeMultiplier={1}
+            >
+              {name}
+            </Text>
+            {handle && (
+              <Text style={styles.handle} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                @{handle.toLowerCase()}
+              </Text>
+            )}
+
+            {social === true && counts && (
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel={`${formatNumber(counts.following)} following, ${formatNumber(counts.followers)} followers`}
+                accessibilityHint="Opens Friends"
+                hitSlop={8}
+                onPress={() => router.push('/friends')}
+                style={({ pressed }) => [styles.follows, pressed && styles.followsPressed]}
+              >
+                <FollowCount label="Following" value={counts.following} />
+                <FollowCount label="Followers" value={counts.followers} />
+              </HapticPressable>
+            )}
+
+            <View style={styles.meta}>
+              <CalendarIcon color={colors.onPrimaryMuted} />
+              <Text style={styles.metaText} maxFontSizeMultiplier={1.2}>
+                {joined}
+              </Text>
             </View>
 
             <View
@@ -187,45 +271,71 @@ export function ProfileScreen() {
           </View>
 
           <View style={styles.card}>
-            <View style={styles.cardHeader}>
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel={`Badges, ${badges.earnedCount} of ${badges.badges.length} earned. See all`}
+              onPress={() => router.push('/badges')}
+              style={styles.cardHeader}
+            >
               <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                 Badges
               </Text>
-              <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                {BADGES.filter((badge) => badge.earned).length} of {BADGES.length}
-              </Text>
-            </View>
-            <View style={styles.badges}>
-              {BADGES.map((badge) => (
-                <BadgeItem key={badge.id} badge={badge} />
-              ))}
-            </View>
+              <View style={styles.seeAll}>
+                <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  {badges.earnedCount} of {badges.badges.length}
+                </Text>
+                <ChevronRightIcon color={colors.iconFaint} />
+              </View>
+            </HapticPressable>
+            <BadgeGrid badges={featuredBadges(badges.badges, 6)} />
           </View>
 
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 }
 
-/** Initials until users can upload a photo, ringed in white with their level pinned on. */
-function Avatar({ name }: { name: string }) {
+/** A pencil, for editing the profile. */
+function PencilIcon({ color }: { color: string }) {
+  return (
+    <Svg width={21} height={21} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 20h4L18.6 9.4a2.83 2.83 0 0 0-4-4L4 16v4Z"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinejoin="round"
+      />
+      <Path d="M13.5 6.5l4 4" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** A bold number and a muted word, as plain text: "48 Followers". */
+function FollowCount({ label, value }: { label: string; value: number }) {
   const styles = useStyles();
   return (
-    <View style={styles.avatarWrap} accessible accessibilityLabel={`${name}, level ${PROFILE.level}`}>
-      <View style={styles.avatarRing}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
-            {initials(name)}
-          </Text>
-        </View>
-      </View>
-      <View style={styles.avatarLevel}>
-        <BrandFill style={StyleSheet.absoluteFill} />
-        <Text style={styles.avatarLevelText} maxFontSizeMultiplier={1}>
-          Lv.{PROFILE.level}
-        </Text>
-      </View>
+    <Text style={styles.followLabel} maxFontSizeMultiplier={1.2}>
+      <Text style={styles.followValue}>{formatNumber(value)}</Text> {label}
+    </Text>
+  );
+}
+
+function CalendarIcon({ color }: { color: string }) {
+  return (
+    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+      <Rect x={3.5} y={5} width={17} height={15.5} rx={3} stroke={color} strokeWidth={2} />
+      <Path d="M3.5 10h17M8 3v4M16 3v4" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** Their photo (or initials), ringed in white. */
+function Avatar({ uid, name }: { uid: string | undefined; name: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.avatarRing} accessible accessibilityLabel={name}>
+      <MemberAvatar uid={uid} name={name} size={86} tone="light" accessible={false} />
     </View>
   );
 }
@@ -344,6 +454,11 @@ function MyWorkoutsCard({ workouts }: { workouts: number }) {
   );
 }
 
+/** A day's workouts (the workout agent's `/my-workouts/day/[key]` route, key 'YYYY-MM-DD'). */
+function openDay(key: string) {
+  router.push({ pathname: '/my-workouts/day/[key]', params: { key } });
+}
+
 /**
  * This week, the way the home calendar shows it: a living flame on every day trained,
  * today ringed in white, and the streak up top.
@@ -378,13 +493,16 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
           const isToday = day.toDateString() === today.toDateString();
           const future = day > today && !isToday;
           return (
-            <View
+            <HapticPressable
               key={day.toISOString()}
-              style={styles.day}
-              accessible
+              accessibilityRole="button"
               accessibilityLabel={`${day.toLocaleDateString(undefined, { weekday: 'long' })}${
                 done ? ', trained' : future ? '' : ', rest'
               }`}
+              accessibilityState={{ disabled: future }}
+              disabled={future}
+              onPress={() => openDay(localDayKey(day))}
+              style={({ pressed }) => [styles.day, pressed && styles.dayPressed]}
             >
               <Text
                 style={[styles.dayLabel, isToday && styles.dayLabelToday]}
@@ -405,7 +523,7 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
                   {day.getDate()}
                 </Text>
               </View>
-            </View>
+            </HapticPressable>
           );
         })}
       </View>
@@ -413,37 +531,6 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
         {trained > 0
           ? `${trained} of 7 days this week${streak > 1 ? ` · ${streak}-day streak, keep it going` : ''}`
           : 'Log a workout to light your first flame.'}
-      </Text>
-    </View>
-  );
-}
-
-function BadgeItem({ badge }: { badge: Badge }) {
-  const styles = useStyles();
-  return (
-    <View
-      style={styles.badge}
-      accessible
-      accessibilityLabel={`${badge.name}, ${badge.detail}${badge.earned ? '' : ', locked'}`}
-    >
-      <View style={[styles.badgeMedal, !badge.earned && styles.badgeMedalLocked]}>
-        {badge.earned && <BrandFill style={StyleSheet.absoluteFill} />}
-        <Text
-          style={[styles.badgeMark, !badge.earned && styles.badgeMarkLocked]}
-          maxFontSizeMultiplier={1}
-        >
-          {badge.mark}
-        </Text>
-      </View>
-      <Text
-        style={[styles.badgeName, !badge.earned && styles.badgeNameLocked]}
-        numberOfLines={1}
-        maxFontSizeMultiplier={MAX_FONT_SCALE}
-      >
-        {badge.name}
-      </Text>
-      <Text style={styles.badgeDetail} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {badge.detail}
       </Text>
     </View>
   );
@@ -457,64 +544,93 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.background },
 
+    // Transparent: the picture comes from heroBackdrop behind the scroll view.
     sheet: {
+      borderBottomLeftRadius: 32,
+      borderBottomRightRadius: 32,
+      borderCurve: 'continuous',
+      boxShadow: colors.brandShadow,
+    },
+    heroBackdrop: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
       overflow: 'hidden',
       borderBottomLeftRadius: 32,
       borderBottomRightRadius: 32,
       borderCurve: 'continuous',
-      boxShadow: shadows.brand,
+      transformOrigin: 'top center',
     },
     sheetContent: { paddingHorizontal: 20, paddingBottom: 20 },
-    topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', minHeight: 44 },
-    settings: { width: 44, height: 44, marginRight: -10, alignItems: 'center', justifyContent: 'center' },
-    settingsPressed: { opacity: 0.6, transform: [{ rotate: '30deg' }] },
+    topRow: { flexDirection: 'row', justifyContent: 'flex-end', minHeight: 44 },
+    glassButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    glassButtonPressed: { backgroundColor: 'rgba(255, 255, 255, 0.26)', transform: [{ scale: 0.95 }] },
 
-    hero: { marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 16 },
-    avatarWrap: { width: 88, height: 96 },
+    avatarRow: {
+      marginTop: 4,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+    },
     avatarRing: {
-      width: 88,
-      height: 88,
+      width: 92,
+      height: 92,
       padding: 3,
-      borderRadius: 44,
+      borderRadius: 46,
       backgroundColor: 'rgba(255, 255, 255, 0.95)',
       boxShadow: '0 8px 24px rgba(0, 30, 120, 0.3)',
     },
-    avatar: {
-      flex: 1,
+    editButton: {
+      flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 41,
-      backgroundColor: '#E4ECFF',
-    },
-    avatarText: {
-      fontFamily: fonts.display,
-      fontSize: 32,
-      paddingHorizontal: 4,
-      color: '#0045F5',
-    },
-    avatarLevel: {
-      position: 'absolute',
-      bottom: 0,
+      gap: 7,
+      height: 42,
+      paddingHorizontal: 18,
+      // Centred on the photo rather than resting on its bottom edge.
       alignSelf: 'center',
-      height: 24,
-      paddingHorizontal: 10,
-      justifyContent: 'center',
-      overflow: 'hidden',
-      borderRadius: 12,
-      borderWidth: 2,
-      borderColor: '#FFFFFF',
+      borderRadius: 21,
+      backgroundColor: '#FFFFFF',
+      boxShadow: '0 8px 20px rgba(0, 30, 120, 0.22)',
     },
-    avatarLevelText: { fontFamily: fonts.semiBold, fontSize: 12, color: '#FFFFFF' },
-    identity: { flex: 1, gap: 3 },
+    editButtonPressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
+    editText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.brandDeep },
+
     name: {
+      marginTop: 16,
       paddingRight: 6,
       fontFamily: fonts.display,
-      fontSize: 32,
-      lineHeight: 38,
+      fontSize: 30,
+      lineHeight: 36,
       letterSpacing: -1,
       color: colors.onPrimary,
     },
-    handle: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
+    handle: {
+      marginTop: 1,
+      fontFamily: fonts.medium,
+      fontSize: 15,
+      color: colors.onPrimaryMuted,
+    },
+    follows: { marginTop: 14, flexDirection: 'row', alignSelf: 'flex-start', gap: 18 },
+    followsPressed: { opacity: 0.6 },
+    followValue: {
+      fontFamily: fonts.semiBold,
+      fontSize: 15,
+      color: colors.onPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    followLabel: { fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimaryMuted },
+    meta: { marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    metaText: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
 
     level: { marginTop: 20 },
     levelRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
@@ -578,7 +694,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.card,
+      boxShadow: colors.cardShadow,
     },
     cardHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
     cardTitle: { fontFamily: fonts.semiBold, fontSize: 17, letterSpacing: -0.3, color: colors.text },
@@ -591,7 +707,7 @@ function createStyles(colors: ThemeColors) {
       paddingBottom: 20,
       borderRadius: 28,
       borderCurve: 'continuous',
-      boxShadow: shadows.brand,
+      boxShadow: colors.brandShadow,
     },
     weekTitle: { fontFamily: fonts.semiBold, fontSize: 17, letterSpacing: -0.3, color: colors.onPrimary },
     streakPill: {
@@ -608,6 +724,7 @@ function createStyles(colors: ThemeColors) {
     streakPillText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
     week: { marginTop: 18, flexDirection: 'row', justifyContent: 'space-between' },
     day: { flex: 1, alignItems: 'center', gap: 2 },
+    dayPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
     dayLabel: { fontFamily: fonts.medium, fontSize: 12.5, color: 'rgba(255, 255, 255, 0.72)' },
     dayLabelToday: { fontFamily: fonts.semiBold, color: colors.onPrimary },
     dayBox: { width: FLAME_BADGE_WIDTH, height: FLAME_BADGE_HEIGHT + 6 },
@@ -660,50 +777,7 @@ function createStyles(colors: ThemeColors) {
     prUnit: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
     prWhen: { marginTop: 2, fontFamily: fonts.medium, fontSize: 12, color: colors.brandAccent },
 
-    badges: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', rowGap: 16 },
-    badge: { width: '33.33%', alignItems: 'center', paddingHorizontal: 4 },
-    badgeMedal: {
-      width: 60,
-      height: 60,
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-      borderRadius: 20,
-      borderCurve: 'continuous',
-      transform: [{ rotate: '45deg' }],
-      boxShadow: '0 6px 16px rgba(0, 69, 245, 0.26)',
-    },
-    badgeMedalLocked: {
-      boxShadow: 'none',
-      borderWidth: 1.5,
-      borderStyle: 'dashed',
-      borderColor: colors.brandDashed,
-      backgroundColor: colors.tile,
-    },
-    badgeMark: {
-      transform: [{ rotate: '-45deg' }],
-      paddingHorizontal: 3,
-      fontFamily: fonts.display,
-      fontSize: 18,
-      color: '#FFFFFF',
-    },
-    badgeMarkLocked: { color: colors.iconFaint },
-    badgeName: {
-      marginTop: 12,
-      fontFamily: fonts.semiBold,
-      fontSize: 13,
-      color: colors.text,
-      textAlign: 'center',
-    },
-    badgeNameLocked: { color: colors.icon },
-    badgeDetail: {
-      marginTop: 1,
-      fontFamily: fonts.medium,
-      fontSize: 11.5,
-      lineHeight: 15,
-      color: colors.iconFaint,
-      textAlign: 'center',
-    },
+    seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2 },
 
     workoutsCard: {
       height: 104,
@@ -718,7 +792,7 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
-      boxShadow: shadows.card,
+      boxShadow: colors.cardShadow,
     },
     workoutsCardPressed: { transform: [{ scale: 0.98 }] },
     workoutsArrow: {
@@ -728,7 +802,7 @@ function createStyles(colors: ThemeColors) {
       justifyContent: 'center',
       overflow: 'hidden',
       borderRadius: 20,
-      boxShadow: shadows.brand,
+      boxShadow: colors.brandShadow,
     },
     workoutsIcon: {
       width: 58,

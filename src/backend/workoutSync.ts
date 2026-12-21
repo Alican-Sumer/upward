@@ -19,7 +19,9 @@ import {
   applyRemoteRoutine,
   applyRemoteSet,
   applyRemoteWorkout,
+  applyRemoteWorkoutDeletion,
   getPendingWorkoutWrites,
+  normalizeParty,
   type WorkoutSyncWrite,
 } from '../workoutHistory';
 
@@ -134,7 +136,10 @@ async function flushOutbox(db: Firestore, uid: string, current: () => boolean) {
 async function pullWorkouts(db: Firestore, uid: string, current: () => boolean) {
   for await (const snapshot of pages(collection(db, 'users', uid, 'workouts'), current)) {
     const data = snapshot.data();
-    if (data.deletedAt) continue;
+    if (data.deletedAt) {
+      await applyRemoteWorkoutDeletion(uid, snapshot.id);
+      continue;
+    }
     const status = data.status;
     if (status !== 'inProgress' && status !== 'completed') {
       throw new Error(`Synced workout ${snapshot.id} has an invalid status.`);
@@ -165,6 +170,8 @@ async function pullWorkouts(db: Firestore, uid: string, current: () => boolean) 
         typeof data.timezoneAtCompletion === 'string' ? data.timezoneAtCompletion : null,
       localDayKey: typeof data.localDayKey === 'string' ? data.localDayKey : null,
       updatedAt: timestampMillis(data.updatedAt, 'updatedAt', snapshot.id),
+      // Party Queue friends as { uid, name } pairs; workouts synced before this have none.
+      ...(Array.isArray(data.party) ? { party: normalizeParty(data.party) } : {}),
     };
     await applyRemoteWorkout(uid, workout);
 

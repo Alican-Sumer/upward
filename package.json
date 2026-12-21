@@ -68,7 +68,8 @@
     "eas-build-post-install": "node scripts/validate-build-config.cjs",
     "dev:spark": "node scripts/start-firebase-dev.cjs spark",
     "dev:emulator": "node scripts/start-firebase-dev.cjs emulator",
-    "emulators": "npm run build:functions && firebase emulators:start --project demo-upward --only auth,firestore,functions"
+    "emulators": "npm run build:functions && firebase emulators:start --project demo-upward --only auth,firestore,functions",
+    "test:e2e": "vitest run tests/e2e"
   },
   "private": true,
   "engines": {
