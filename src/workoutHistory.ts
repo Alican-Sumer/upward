@@ -1,10 +1,10 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
 
+import type { PastExercise, PastWorkout } from './myWorkoutsData';
 import { type Exercise, MY_ROUTINES, type Routine } from './routines';
 import { EXERCISES } from './exerciseLibrary';
 import { localDayKey } from './workoutDays';
-import type { PastExercise, PastWorkout } from './myWorkoutsData';
 import type { ThemePreference } from './theme';
 
 /**
@@ -13,7 +13,7 @@ import type { ThemePreference } from './theme';
  */
 export const LOCAL_USER_ID = 'local';
 
-const DATABASE_VERSION = 7;
+const DATABASE_VERSION = 8;
 const exercisesByName = new Map(EXERCISES.map((exercise) => [exercise.name.toLowerCase(), exercise]));
 
 let database: Promise<SQLiteDatabase> | null = null;
@@ -126,113 +126,126 @@ async function migrate(handle: SQLiteDatabase) {
     version = 5;
   }
 
-  // The Party Queue preview also wrote v6. Only the backend v6 has sync_id.
-  const workoutColumns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workouts)');
-  if (!workoutColumns.some((column) => column.name === 'sync_id')) {
+  if (version < 7) {
+    // The Party Queue preview also wrote v6. Only the backend v6 has sync_id.
+    const workoutColumns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workouts)');
+    if (!workoutColumns.some((column) => column.name === 'sync_id')) {
+      await handle.withTransactionAsync(async () => {
+        await handle.execAsync(`
+          ALTER TABLE workouts ADD COLUMN sync_id TEXT;
+          ALTER TABLE workouts ADD COLUMN exercise_plan_snapshot TEXT NOT NULL DEFAULT '[]';
+          ALTER TABLE workouts ADD COLUMN timezone_at_completion TEXT;
+          ALTER TABLE workouts ADD COLUMN local_day_key TEXT;
+          ALTER TABLE workouts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE workout_sets ADD COLUMN sync_id TEXT;
+          ALTER TABLE workout_sets ADD COLUMN exercise_id TEXT;
+          ALTER TABLE workout_sets ADD COLUMN exercise_order INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE workout_sets ADD COLUMN measurement_kind TEXT NOT NULL DEFAULT 'reps';
+          ALTER TABLE workout_sets ADD COLUMN duration_seconds REAL;
+          ALTER TABLE workout_sets ADD COLUMN weight_unit TEXT NOT NULL DEFAULT 'kg';
+          ALTER TABLE workout_sets ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE routines ADD COLUMN sync_id TEXT;
+          ALTER TABLE routines ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+          CREATE UNIQUE INDEX workouts_by_sync_id ON workouts (sync_id);
+          CREATE UNIQUE INDEX workout_sets_by_sync_id ON workout_sets (sync_id);
+          CREATE UNIQUE INDEX routines_by_sync_id ON routines (sync_id);
+          CREATE TABLE sync_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            parent_document_id TEXT,
+            operation TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE (user_id, entity_type, document_id)
+          );
+          CREATE INDEX sync_outbox_by_user ON sync_outbox (user_id, id);
+        `);
+
+        const workouts = await handle.getAllAsync<{ id: number }>('SELECT id FROM workouts');
+        for (const workout of workouts) {
+          await handle.runAsync(
+            'UPDATE workouts SET sync_id = ?, updated_at = ? WHERE id = ?',
+            Crypto.randomUUID(),
+            Date.now(),
+            workout.id,
+          );
+        }
+
+        const sets = await handle.getAllAsync<{ id: number }>('SELECT id FROM workout_sets');
+        for (const set of sets) {
+          await handle.runAsync(
+            'UPDATE workout_sets SET sync_id = ?, updated_at = ? WHERE id = ?',
+            Crypto.randomUUID(),
+            Date.now(),
+            set.id,
+          );
+        }
+
+        const workoutExercises = await handle.getAllAsync<{
+          workout_id: number;
+          exercise: string;
+        }>(
+          `SELECT workout_id, exercise FROM workout_sets
+           GROUP BY workout_id, exercise ORDER BY workout_id, MIN(id)`,
+        );
+        let lastWorkoutId = -1;
+        let exerciseOrder = -1;
+        for (const item of workoutExercises) {
+          if (item.workout_id !== lastWorkoutId) {
+            lastWorkoutId = item.workout_id;
+            exerciseOrder = 0;
+          } else {
+            exerciseOrder += 1;
+          }
+          const catalogExercise = exercisesByName.get(item.exercise.toLowerCase());
+          await handle.runAsync(
+            'UPDATE workout_sets SET exercise_order = ?, exercise_id = ? WHERE workout_id = ? AND exercise = ?',
+            exerciseOrder,
+            catalogExercise?.id ?? null,
+            item.workout_id,
+            item.exercise,
+          );
+        }
+
+        const routines = await handle.getAllAsync<{ id: number }>('SELECT id FROM routines');
+        for (const routine of routines) {
+          await handle.runAsync(
+            'UPDATE routines SET sync_id = ?, updated_at = ? WHERE id = ?',
+            Crypto.randomUUID(),
+            Date.now(),
+            routine.id,
+          );
+        }
+        await handle.execAsync('PRAGMA user_version = 6');
+      });
+    }
+
     await handle.withTransactionAsync(async () => {
       await handle.execAsync(`
-        ALTER TABLE workouts ADD COLUMN sync_id TEXT;
-        ALTER TABLE workouts ADD COLUMN exercise_plan_snapshot TEXT NOT NULL DEFAULT '[]';
-        ALTER TABLE workouts ADD COLUMN timezone_at_completion TEXT;
-        ALTER TABLE workouts ADD COLUMN local_day_key TEXT;
-        ALTER TABLE workouts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE workout_sets ADD COLUMN sync_id TEXT;
-        ALTER TABLE workout_sets ADD COLUMN exercise_id TEXT;
-        ALTER TABLE workout_sets ADD COLUMN exercise_order INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE workout_sets ADD COLUMN measurement_kind TEXT NOT NULL DEFAULT 'reps';
-        ALTER TABLE workout_sets ADD COLUMN duration_seconds REAL;
-        ALTER TABLE workout_sets ADD COLUMN weight_unit TEXT NOT NULL DEFAULT 'kg';
-        ALTER TABLE workout_sets ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE routines ADD COLUMN sync_id TEXT;
-        ALTER TABLE routines ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-        CREATE UNIQUE INDEX workouts_by_sync_id ON workouts (sync_id);
-        CREATE UNIQUE INDEX workout_sets_by_sync_id ON workout_sets (sync_id);
-        CREATE UNIQUE INDEX routines_by_sync_id ON routines (sync_id);
-        CREATE TABLE sync_outbox (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          user_id TEXT NOT NULL,
-          entity_type TEXT NOT NULL,
-          document_id TEXT NOT NULL,
-          parent_document_id TEXT,
-          operation TEXT NOT NULL,
-          payload TEXT NOT NULL,
-          updated_at INTEGER NOT NULL,
-          UNIQUE (user_id, entity_type, document_id)
-        );
-        CREATE INDEX sync_outbox_by_user ON sync_outbox (user_id, id);
+        ALTER TABLE sync_outbox ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+        DROP INDEX workouts_by_sync_id;
+        DROP INDEX workout_sets_by_sync_id;
+        DROP INDEX routines_by_sync_id;
+        CREATE UNIQUE INDEX workouts_by_sync_id ON workouts (user_id, sync_id);
+        CREATE UNIQUE INDEX workout_sets_by_sync_id ON workout_sets (user_id, sync_id);
+        CREATE UNIQUE INDEX routines_by_sync_id ON routines (user_id, sync_id);
+        PRAGMA user_version = 7;
       `);
-
-      const workouts = await handle.getAllAsync<{ id: number }>('SELECT id FROM workouts');
-      for (const workout of workouts) {
-        await handle.runAsync(
-          'UPDATE workouts SET sync_id = ?, updated_at = ? WHERE id = ?',
-          Crypto.randomUUID(),
-          Date.now(),
-          workout.id,
-        );
-      }
-
-      const sets = await handle.getAllAsync<{ id: number }>('SELECT id FROM workout_sets');
-      for (const set of sets) {
-        await handle.runAsync(
-          'UPDATE workout_sets SET sync_id = ?, updated_at = ? WHERE id = ?',
-          Crypto.randomUUID(),
-          Date.now(),
-          set.id,
-        );
-      }
-
-      const workoutExercises = await handle.getAllAsync<{
-        workout_id: number;
-        exercise: string;
-      }>(
-        `SELECT workout_id, exercise FROM workout_sets
-         GROUP BY workout_id, exercise ORDER BY workout_id, MIN(id)`,
-      );
-      let lastWorkoutId = -1;
-      let exerciseOrder = -1;
-      for (const item of workoutExercises) {
-        if (item.workout_id !== lastWorkoutId) {
-          lastWorkoutId = item.workout_id;
-          exerciseOrder = 0;
-        } else {
-          exerciseOrder += 1;
-        }
-        const catalogExercise = exercisesByName.get(item.exercise.toLowerCase());
-        await handle.runAsync(
-          'UPDATE workout_sets SET exercise_order = ?, exercise_id = ? WHERE workout_id = ? AND exercise = ?',
-          exerciseOrder,
-          catalogExercise?.id ?? null,
-          item.workout_id,
-          item.exercise,
-        );
-      }
-
-      const routines = await handle.getAllAsync<{ id: number }>('SELECT id FROM routines');
-      for (const routine of routines) {
-        await handle.runAsync(
-          'UPDATE routines SET sync_id = ?, updated_at = ? WHERE id = ?',
-          Crypto.randomUUID(),
-          Date.now(),
-          routine.id,
-        );
-      }
-      await handle.execAsync('PRAGMA user_version = 6');
     });
+    version = 7;
   }
 
-  await handle.withTransactionAsync(async () => {
-    await handle.execAsync(`
-      ALTER TABLE sync_outbox ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
-      DROP INDEX workouts_by_sync_id;
-      DROP INDEX workout_sets_by_sync_id;
-      DROP INDEX routines_by_sync_id;
-      CREATE UNIQUE INDEX workouts_by_sync_id ON workouts (user_id, sync_id);
-      CREATE UNIQUE INDEX workout_sets_by_sync_id ON workout_sets (user_id, sync_id);
-      CREATE UNIQUE INDEX routines_by_sync_id ON routines (user_id, sync_id);
-      PRAGMA user_version = ${DATABASE_VERSION};
-    `);
-  });
+  if (version === 7) {
+    // Party Queue workouts remember who they were done with (a JSON list of names). The
+    // Party Queue preview may already have added the column.
+    const columns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workouts)');
+    if (!columns.some((column) => column.name === 'party')) {
+      await handle.execAsync('ALTER TABLE workouts ADD COLUMN party TEXT');
+    }
+    await handle.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+  }
 }
 
 /** Loads the user's theme override; System is represented by the absence of an override. */
@@ -625,8 +638,9 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     started_at: number;
     ended_at: number;
     local_day_key: string | null;
+    party: string | null;
   }>(
-    `SELECT id, sync_id, routine_name, session, started_at, ended_at, local_day_key
+    `SELECT id, sync_id, routine_name, session, started_at, ended_at, local_day_key, party
      FROM workouts WHERE user_id = ? AND ended_at IS NOT NULL
      ORDER BY started_at DESC`,
     userId,
@@ -678,7 +692,7 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     });
   }
 
-  return workouts.map((workout) => ({
+  const history = workouts.map((workout) => ({
     id: workout.sync_id,
     routine: workout.routine_name,
     session: workout.session,
@@ -688,7 +702,10 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     exercises: [...(grouped.get(workout.id)?.entries() ?? [])]
       .sort(([left], [right]) => left - right)
       .map(([, exercise]) => exercise),
+    ...(workout.party ? { party: JSON.parse(workout.party) as string[] } : {}),
   }));
+  markPersonalRecords(history);
+  return history;
 }
 
 export async function exportWorkoutHistory(userId: string) {
@@ -909,6 +926,8 @@ export async function startWorkout(
   routine: { id: string; name: string; session: string; exercises?: Exercise[] },
   startedAt: number,
   userId = activeUserId ?? LOCAL_USER_ID,
+  /** The friends in a Party Queue workout. */
+  party?: string[],
 ) {
   const handle = await db();
   const plan = (routine.exercises ?? []).map((exercise, order) => ({
@@ -937,8 +956,8 @@ export async function startWorkout(
       : null;
     const result = await handle.runAsync(
       `INSERT INTO workouts
-        (user_id, routine_id, routine_name, session, started_at, sync_id, exercise_plan_snapshot, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (user_id, routine_id, routine_name, session, started_at, sync_id, exercise_plan_snapshot, updated_at, party)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       userId,
       storedRoutine?.sync_id ?? routine.id,
       routine.name,
@@ -947,6 +966,7 @@ export async function startWorkout(
       syncId,
       JSON.stringify(plan),
       now,
+      party?.length ? JSON.stringify(party) : null,
     );
     workoutId = result.lastInsertRowId;
     await queueWorkout(handle, workoutId, userId);
@@ -1146,4 +1166,36 @@ export async function deleteStoredRoutine(rowId: number, userId = activeUserId ?
     await handle.runAsync('DELETE FROM routines WHERE id = ? AND user_id = ?', rowId, userId);
   });
   notifyWorkoutDataChanged();
+}
+
+/**
+ * Marks a workout's top set as a PR when it beats the best that exercise had reached in
+ * earlier workouts: the heaviest weight (in kg), or the most reps for bodyweight moves.
+ * `history` is newest first.
+ */
+function markPersonalRecords(history: PastWorkout[]) {
+  const best = new Map<string, number>();
+  const score = (set: PastWorkout['exercises'][number]['sets'][number]) =>
+    set.weight > 0 ? set.weight * (set.weightUnit === 'lb' ? 0.45359237 : 1) : set.reps / 1000;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    for (const exercise of history[i].exercises) {
+      if (exercise.timed || exercise.sets.length === 0) continue;
+      const top = exercise.sets.reduce((a, b) => (score(b) > score(a) ? b : a));
+      const previous = best.get(exercise.name);
+      if (previous !== undefined && score(top) > previous) top.pr = true;
+      best.set(exercise.name, Math.max(previous ?? 0, score(top)));
+    }
+  }
+}
+
+/** The id a workout's page in My Workouts uses: its sync id. */
+export async function historyIdOf(workoutId: number, userId = activeUserId ?? LOCAL_USER_ID) {
+  const handle = await db();
+  const row = await handle.getFirstAsync<{ sync_id: string }>(
+    'SELECT sync_id FROM workouts WHERE id = ? AND user_id = ?',
+    workoutId,
+    userId,
+  );
+  if (!row) throw new Error('The workout was not saved');
+  return row.sync_id;
 }

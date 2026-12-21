@@ -1,4 +1,5 @@
 import { BlurTargetView } from 'expo-blur';
+import { router } from 'expo-router';
 import {
   type ComponentRef,
   createContext,
@@ -12,6 +13,11 @@ import {
 import { StyleSheet, View } from 'react-native';
 
 import { ActiveWorkoutScreen } from './ActiveWorkoutScreen';
+import { PartyQueueFlow } from '../party/PartyQueueFlow';
+import { PartyStrip } from '../party/PartyStrip';
+import { PartyTheme } from '../providers/ThemeProvider';
+import type { Friend } from '../../friends';
+import { partyConfetti } from '../../theme';
 import { CreateRoutineScreen } from './CreateRoutineScreen';
 import type { Routine } from '../../routines';
 import { type StartMenuStep, StartWorkoutMenu } from './StartWorkoutMenu';
@@ -19,7 +25,11 @@ import { type StartMenuStep, StartWorkoutMenu } from './StartWorkoutMenu';
 type WorkoutOverlaysValue = {
   isWorkoutFlowActive: boolean;
   openStartMenu: () => void;
+  openPartyQueue: () => void;
 };
+
+// Long enough for the workout's page to finish sliding in.
+const FINISH_HANDOFF_MS = 600;
 
 const WorkoutOverlaysContext = createContext<WorkoutOverlaysValue | null>(null);
 
@@ -31,19 +41,43 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const [creating, setCreating] = useState(false);
   // A fresh Create a Routine screen (and fresh animation values) every time it opens.
   const [createKey, setCreateKey] = useState(0);
-  const [workout, setWorkout] = useState<{ routine: Routine; id: number } | null>(null);
+  // A party workout also carries the friends doing it with you.
+  const [workout, setWorkout] = useState<{
+    routine: Routine;
+    id: number;
+    party?: Friend[];
+  } | null>(null);
+  const [partyOpen, setPartyOpen] = useState(false);
+  // A fresh Party Queue (no friends picked, nobody ready) every time it opens.
+  const [partyKey, setPartyKey] = useState(0);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
   const openStartMenu = useCallback(() => {
     setMenuStep('options');
     setStartMenuOpen(true);
   }, []);
+  // A finished workout opens its page in My Workouts. The page slides in over the live
+  // screen, which is only removed once it's covered, so the home screen never flashes.
+  const finishWorkout = useCallback((historyId?: string) => {
+    if (!historyId) {
+      setWorkout(null);
+      return;
+    }
+    router.push({ pathname: '/my-workouts/[id]', params: { id: historyId } });
+    setTimeout(() => setWorkout(null), FINISH_HANDOFF_MS);
+  }, []);
+
+  const openPartyQueue = useCallback(() => {
+    setPartyKey((key) => key + 1);
+    setPartyOpen(true);
+  }, []);
   const value = useMemo(
     () => ({
-      isWorkoutFlowActive: startMenuOpen || creating || workout !== null,
+      isWorkoutFlowActive: startMenuOpen || creating || partyOpen || workout !== null,
       openStartMenu,
+      openPartyQueue,
     }),
-    [creating, openStartMenu, startMenuOpen, workout],
+    [creating, openPartyQueue, openStartMenu, partyOpen, startMenuOpen, workout],
   );
 
   return (
@@ -68,7 +102,7 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
           openAt={menuStep}
         />
         <CreateRoutineScreen
-          key={createKey}
+          key={`create-${createKey}`}
           visible={creating}
           onClose={() => setCreating(false)}
           // The new routine is first in Your Routines, ready to start.
@@ -77,13 +111,42 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
             setStartMenuOpen(true);
           }}
         />
-        {workout && (
-          <ActiveWorkoutScreen
-            key={workout.id}
-            routine={workout.routine}
-            onFinish={() => setWorkout(null)}
-          />
-        )}
+        {workout &&
+          (workout.party ? (
+            // The whole live screen turns Party Queue pink.
+            <PartyTheme key={workout.id}>
+              <ActiveWorkoutScreen
+                routine={workout.routine}
+                onFinish={finishWorkout}
+                partyWith={workout.party.map((friend) => friend.name)}
+                party={
+                  <PartyStrip
+                    friends={workout.party}
+                    totalSets={workout.routine.exercises.reduce((sum, e) => sum + e.sets, 0)}
+                  />
+                }
+                confettiPalette={partyConfetti}
+              />
+            </PartyTheme>
+          ) : (
+            <ActiveWorkoutScreen
+              key={workout.id}
+              routine={workout.routine}
+              onFinish={finishWorkout}
+            />
+          ))}
+        {/* Above the workout, so the countdown can fade away over the live screen. */}
+        <PartyQueueFlow
+          // Prefixed: siblings need unique keys, and both counters start at 0.
+          key={`party-${partyKey}`}
+          visible={partyOpen}
+          blurTarget={blurTarget}
+          onClose={() => setPartyOpen(false)}
+          onStart={(routine, friends) => {
+            setWorkout({ routine, id: Date.now(), party: friends });
+            setPartyOpen(false);
+          }}
+        />
       </View>
     </WorkoutOverlaysContext.Provider>
   );

@@ -41,6 +41,7 @@ import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebrat
 import {
   deleteSets,
   finishWorkout,
+  historyIdOf,
   lastSetOf,
   logSet,
   LOCAL_USER_ID,
@@ -124,11 +125,27 @@ function defaultRoutineName(startedAt: number) {
 
 type Props = {
   routine: Routine;
-  onFinish: () => void;
+  /**
+   * Called once the workout is over, with its My Workouts id once it's saved. Without an id
+   * (it couldn't be saved) the screen has already faded itself out.
+   */
+  onFinish: (historyId?: string) => void;
+  /** The friends in a Party Queue workout, saved with it. */
+  partyWith?: string[];
+  /** Shown under the stats in a Party Queue workout: how the rest of the party is doing. */
+  party?: ReactNode;
+  /** Confetti colors, e.g. pink for a party workout. */
+  confettiPalette?: readonly string[];
 };
 
 /** The live workout: a running clock up top, then the exercise and set you're on. */
-export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
+export function ActiveWorkoutScreen({
+  routine,
+  onFinish,
+  partyWith,
+  party,
+  confettiPalette,
+}: Props) {
   const { user, profile } = useAuth();
   const [userId] = useState(user?.uid ?? LOCAL_USER_ID);
   const [weightUnit] = useState<'kg' | 'lb'>(profile?.weightUnit === 'lb' ? 'lb' : 'kg');
@@ -163,10 +180,12 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
 
   // The workout row is created up front so each set can be saved the moment it's done.
   const workoutId = useRef<Promise<number> | null>(null);
+  // The party is fixed for the whole workout, so only its first value is saved.
+  const [partyNames] = useState(partyWith);
   useEffect(() => {
-    workoutId.current ??= startWorkout(routine, startedAt, userId);
+    workoutId.current ??= startWorkout(routine, startedAt, userId, partyNames);
     workoutId.current.catch((error) => console.warn('Could not save the workout', error));
-  }, [routine, startedAt, userId]);
+  }, [routine, startedAt, userId, partyNames]);
 
   // Followers see "training now" for as long as this screen is open, unless sharing is off.
   const presenceName = profile?.displayName || user?.displayName || '';
@@ -193,6 +212,8 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       });
     };
   }, [userId, presenceName, routine.session, routine.name]);
+  // Saving the end time, so the workout's page opens with its final duration.
+  const endSaved = useRef<Promise<unknown>>(Promise.resolve());
 
   const current = exercises[exerciseIndex];
   const logged = sessionLog[exerciseIndex] ?? [];
@@ -386,26 +407,41 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   const [routineName, setRoutineName] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [leaving, setLeaving] = useState(false);
   const leave = () => {
-    Animated.timing(exit, {
-      toValue: 0,
-      duration: 280,
-      easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => onFinish());
+    if (leaving) return;
+    setLeaving(true);
+    // Straight on to this workout's page, which slides in over the screen. If it couldn't
+    // be saved there's no page to show, so just fade away.
+    Promise.all([workoutId.current, endSaved.current])
+      .then(([id]) => {
+        if (id === null || id === undefined) throw new Error('The workout was not saved');
+        return historyIdOf(id, userId);
+      })
+      .then((pageId) => onFinish(pageId))
+      .catch(() =>
+        Animated.timing(exit, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start(() => onFinish()),
+      );
   };
   const endWorkout = () => {
     const endedAt = Date.now();
-    workoutId.current
-      ?.then((id) => finishWorkout(id, endedAt, userId))
-      .then(() => {
-        if (userId === LOCAL_USER_ID) return;
-        // Posting is best effort: the workout is already saved on the device.
-        return shareLatestWorkout(userId).catch((error) =>
+    // A failed end time still leaves the workout to show, so only the warning is kept.
+    endSaved.current = (
+      workoutId.current?.then((id) => finishWorkout(id, endedAt, userId)) ?? Promise.resolve()
+    ).catch((error) => console.warn('Could not save the workout', error));
+    if (userId !== LOCAL_USER_ID) {
+      // Posting is best effort: the workout is already saved on the device.
+      void endSaved.current.then(() =>
+        shareLatestWorkout(userId).catch((error) =>
           console.warn('Could not post the workout to Discover', error),
-        );
-      })
-      .catch((error) => console.warn('Could not save the workout', error));
+        ),
+      );
+    }
     if (freestyle && setsDone > 0) {
       // A freestyle session has no last planned set, so it celebrates here instead.
       setConfetti((burst) => burst + 1);
@@ -541,6 +577,8 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                 </>
               )}
             </View>
+
+            {party}
 
             {current ? (
               <View style={styles.card}>
@@ -871,7 +909,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       </Overlay>
 
       {/* Last, so a finished freestyle session's confetti falls over the save prompt too. */}
-      <Confetti burst={confetti} />
+      <Confetti burst={confetti} palette={confettiPalette} />
     </Animated.View>
   );
 }
@@ -1116,7 +1154,7 @@ function createStyles(colors: ThemeColors) {
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(0, 18, 64, 0.3)',
+    backgroundColor: colors.scrim,
   },
   overlayBody: {
     position: 'absolute',
@@ -1153,8 +1191,10 @@ function createStyles(colors: ThemeColors) {
     justifyContent: 'center',
     borderRadius: 30,
     borderCurve: 'continuous',
+    borderWidth: 2,
+    borderColor: colors.dangerRing,
     backgroundColor: colors.danger,
-    boxShadow: '0 12px 32px rgba(255, 59, 78, 0.4)',
+    boxShadow: `0 12px 32px ${colors.dangerShadow}`,
   },
   endButtonPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.dangerPressed },
   endButtonText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
@@ -1167,7 +1207,7 @@ function createStyles(colors: ThemeColors) {
     overflow: 'hidden',
     borderRadius: 30,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   notNow: {
     height: 44,
@@ -1235,8 +1275,10 @@ function createStyles(colors: ThemeColors) {
     justifyContent: 'center',
     paddingHorizontal: 18,
     borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: colors.dangerRing,
     backgroundColor: colors.danger,
-    boxShadow: '0 6px 18px rgba(255, 59, 78, 0.35)',
+    boxShadow: `0 6px 18px ${colors.dangerShadow}`,
   },
   finishPressed: { transform: [{ scale: 0.96 }], backgroundColor: colors.dangerPressed },
   finishText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.onPrimary },
@@ -1368,7 +1410,7 @@ function createStyles(colors: ThemeColors) {
     overflow: 'hidden',
     borderRadius: 28,
     borderCurve: 'continuous',
-    boxShadow: shadows.brand,
+    boxShadow: colors.brandShadow,
   },
   completePressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   completeText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },

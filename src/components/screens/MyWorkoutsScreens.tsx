@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
-import { ChevronLeftIcon, ChevronRightIcon } from '../common/icons';
+import { ChevronLeftIcon, ChevronRightIcon, ShareIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
+import type { ShareStats } from '../share/ShareCards';
+import { ShareSheet } from '../share/ShareSheet';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import {
   type PastExercise,
@@ -37,6 +39,12 @@ function formatMinutes(totalSec: number) {
   const minutes = Math.round(totalSec / 60);
   const hours = Math.floor(minutes / 60);
   return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+/** "Maya", "Maya and Jordan", "Maya, Jordan and Priya", using first names. */
+function listNames(names: string[]) {
+  const first = names.map((name) => name.split(/\s+/)[0]);
+  return first.length < 2 ? first.join('') : `${first.slice(0, -1).join(', ')} and ${first.at(-1)}`;
 }
 
 function formatNumber(value: number) {
@@ -137,7 +145,16 @@ function useRise() {
   };
 }
 
-function TopBar({ eyebrow, title }: { eyebrow: string; title: string }) {
+function TopBar({
+  eyebrow,
+  title,
+  right,
+}: {
+  eyebrow: string;
+  title: string;
+  /** Shown at the right end, e.g. a Share button. */
+  right?: ReactNode;
+}) {
   const styles = useStyles();
   const { colors } = useTheme();
   return (
@@ -164,8 +181,38 @@ function TopBar({ eyebrow, title }: { eyebrow: string; title: string }) {
           {title}
         </Text>
       </View>
+      {right}
     </View>
   );
+}
+
+/** The numbers a share card shows, from a saved workout. */
+function shareStatsOf(workout: PastWorkout): ShareStats {
+  const totals = workoutTotals(workout);
+  let top: { exercise: PastExercise; set: PastExercise['sets'][number] } | null = null;
+  for (const exercise of workout.exercises) {
+    if (exercise.timed || exercise.sets.length === 0) continue;
+    const set = bestSet(exercise);
+    if (
+      !top ||
+      set.weight > top.set.weight ||
+      (set.weight === top.set.weight && set.reps > top.set.reps)
+    ) {
+      top = { exercise, set };
+    }
+  }
+  return {
+    routine: workout.routine,
+    session: workout.session,
+    duration: formatClock(workout.durationSec),
+    sets: totals.sets,
+    volume: totals.volume > 0 ? formatVolume(totals.volume) : 'BW',
+    exercises: totals.exercises,
+    prs: totals.prs,
+    date: `${dayLabel(workout)} · ${timeLabel(workout)}`,
+    topLift: top ? `${top.exercise.name} · ${formatSet(top.exercise, top.set)}` : null,
+    party: workout.party?.length ? listNames(workout.party) : null,
+  };
 }
 
 function StatStrip({ stats }: { stats: { label: string; value: string }[] }) {
@@ -197,6 +244,7 @@ function StatStrip({ stats }: { stats: { label: string; value: string }[] }) {
     </View>
   );
 }
+
 
 /** Every saved workout, newest first, grouped by month. */
 export function MyWorkoutsScreen() {
@@ -334,7 +382,9 @@ export function MyWorkoutsScreen() {
                   <HapticPressable
                     key={workout.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`${workout.session}, ${dayLabel(workout)}`}
+                    accessibilityLabel={`${workout.session}, ${dayLabel(workout)}${
+                      workout.party?.length ? `, with ${listNames(workout.party)}` : ''
+                    }`}
                     accessibilityHint="Opens this workout's stats"
                     onPress={() =>
                       router.push({ pathname: '/my-workouts/[id]', params: { id: workout.id } })
@@ -377,6 +427,7 @@ export function MyWorkoutsScreen() {
                         {totals.volume > 0 ? ` · ${formatVolume(totals.volume)}` : ''}
                       </Text>
                     </View>
+                    {workout.party?.length ? <FriendStack names={workout.party} /> : null}
                     <ChevronRightIcon color={colors.onPrimary} />
                   </HapticPressable>
                 );
@@ -389,24 +440,76 @@ export function MyWorkoutsScreen() {
   );
 }
 
+// Friend avatars in a Party Queue workout's row: a few overlapping faces, then a count.
+const STACK_MAX = 3;
+const FRIEND_TINTS = ['#E4ECFF', '#DDF1FD', '#E8EDF6', '#E6F6FF'];
+
+function friendInitials(name: string) {
+  return name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function FriendStack({ names }: { names: string[] }) {
+  const styles = useStyles();
+  const shown = names.slice(0, names.length > STACK_MAX ? STACK_MAX - 1 : STACK_MAX);
+  const extra = names.length - shown.length;
+  return (
+    <View style={styles.friendStack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {shown.map((name, i) => (
+        <View
+          key={`${name}-${i}`}
+          style={[
+            styles.friendAvatar,
+            i > 0 && styles.friendAvatarOverlap,
+            { backgroundColor: FRIEND_TINTS[i % FRIEND_TINTS.length], zIndex: STACK_MAX - i },
+          ]}
+        >
+          <Text style={styles.friendAvatarText} maxFontSizeMultiplier={1}>
+            {friendInitials(name)}
+          </Text>
+        </View>
+      ))}
+      {extra > 0 && (
+        <View style={[styles.friendAvatar, styles.friendAvatarOverlap, styles.friendAvatarMore]}>
+          <Text style={styles.friendAvatarMoreText} maxFontSizeMultiplier={1}>
+            +{extra}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /** One finished workout, laid out like the live workout screen it was logged on. */
 export function WorkoutDetailScreen({ id }: { id: string }) {
-  const styles = useStyles();
-  const insets = useSafeAreaInsets();
-  const rise = useRise();
   const { workouts, loading, error } = useWorkoutHistory();
   const workout = workouts.find((item) => item.id === id);
 
-  if (loading) {
-    return (
-      <View style={styles.screen}>
-        <BrandFill style={StyleSheet.absoluteFill} />
-        <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
-          <TopBar eyebrow="My Workouts" title="Loading" />
-        </View>
-      </View>
-    );
-  }
+  // Still loading: just the background, rather than a "Not found" flash.
+  // Every workout's page stays brand blue, Party Queue ones included.
+  if (loading) return <DetailBackground />;
+  return <WorkoutDetail workout={workout} error={error} />;
+}
+
+function DetailBackground() {
+  const styles = useStyles();
+  return (
+    <View style={styles.screen}>
+      <BrandFill style={StyleSheet.absoluteFill} />
+    </View>
+  );
+}
+
+function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; error: string | null }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const rise = useRise();
+  const [sharing, setSharing] = useState(false);
 
   if (!workout) {
     return (
@@ -440,10 +543,25 @@ export function WorkoutDetailScreen({ id }: { id: string }) {
         ]}
       >
         <Animated.View style={rise}>
-          <TopBar eyebrow={workout.routine} title={workout.session} />
+          <TopBar
+            eyebrow={workout.routine}
+            title={workout.session}
+            right={
+              <HapticPressable
+                accessibilityRole="button"
+                accessibilityLabel="Share workout"
+                hitSlop={6}
+                onPress={() => setSharing(true)}
+                style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
+              >
+                <ShareIcon color={colors.onPrimary} size={18} />
+              </HapticPressable>
+            }
+          />
 
           <Text style={styles.when} maxFontSizeMultiplier={MAX_FONT_SCALE}>
             {dayLabel(workout)} · {timeLabel(workout)}
+            {workout.party?.length ? ` · with ${listNames(workout.party)}` : ''}
           </Text>
 
           <View
@@ -473,6 +591,12 @@ export function WorkoutDetailScreen({ id }: { id: string }) {
           ))}
         </Animated.View>
       </ScrollView>
+
+      <ShareSheet
+        visible={sharing}
+        stats={shareStatsOf(workout)}
+        onClose={() => setSharing(false)}
+      />
     </View>
   );
 }
@@ -695,6 +819,20 @@ function createStyles(colors: ThemeColors) {
       color: colors.icon,
     },
     rowCopy: { flex: 1, gap: 3 },
+    friendStack: { flexDirection: 'row', alignItems: 'center', marginRight: -2 },
+    friendAvatar: {
+      width: 32,
+      height: 32,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 16,
+      borderWidth: 2,
+      borderColor: '#FFFFFF',
+    },
+    friendAvatarOverlap: { marginLeft: -7 },
+    friendAvatarText: { fontFamily: fonts.semiBold, fontSize: 10, color: '#0045F5' },
+    friendAvatarMore: { backgroundColor: 'rgba(255, 255, 255, 0.24)' },
+    friendAvatarMoreText: { fontFamily: fonts.semiBold, fontSize: 10.5, color: colors.onPrimary },
     rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowTitle: { flexShrink: 1, fontFamily: fonts.semiBold, fontSize: 16, color: colors.onPrimary },
     rowDetail: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
@@ -709,7 +847,7 @@ function createStyles(colors: ThemeColors) {
       fontFamily: fonts.semiBold,
       fontSize: 10.5,
       letterSpacing: 0.5,
-      color: '#0045F5',
+      color: colors.brandDeep,
     },
 
     card: {

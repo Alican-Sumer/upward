@@ -91,6 +91,37 @@ describe('workout SQLite migrations and outbox', () => {
     }]);
   });
 
+  it('adds the party column to a v7 database and keeps a party workout’s friends', async () => {
+    const older = await import('../../src/workoutHistory');
+    await older.startWorkout(routine, 100, 'owner');
+    sqlite.exec('ALTER TABLE workouts DROP COLUMN party; PRAGMA user_version = 7;');
+    vi.resetModules();
+    const migrated = await import('../../src/workoutHistory');
+    const id = await migrated.startWorkout(routine, 200, 'owner', ['Maya Chen', 'Leo Martins']);
+    await migrated.logSet(id, {
+      exercise: 'Bench Press', setNumber: 1, weight: 60, reps: 5, durationMs: 1000, completedAt: 250,
+    }, 'owner');
+    await migrated.finishWorkout(id, 300, 'owner');
+    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+    const [latest] = await migrated.loadWorkoutHistory('owner');
+    expect(latest.party).toEqual(['Maya Chen', 'Leo Martins']);
+    expect(await migrated.historyIdOf(id, 'owner')).toBe(latest.id);
+  });
+
+  it('marks a set that beats an earlier workout as a PR', async () => {
+    const history = await import('../../src/workoutHistory');
+    for (const [start, weight] of [[100, 50], [1000, 60]] as const) {
+      const id = await history.startWorkout(routine, start, 'owner');
+      await history.logSet(id, {
+        exercise: 'Bench Press', setNumber: 1, weight, reps: 5, durationMs: 1000, completedAt: start + 10,
+      }, 'owner');
+      await history.finishWorkout(id, start + 50, 'owner');
+    }
+    const [newer, older] = await history.loadWorkoutHistory('owner');
+    expect(newer.exercises[0].sets[0].pr).toBe(true);
+    expect(older.exercises[0].sets[0].pr).toBeUndefined();
+  });
+
   it('acknowledges only the revision uploaded and preserves a concurrent local edit', async () => {
     const history = await import('../../src/workoutHistory');
     const id = await history.startWorkout(routine, 100, 'owner');

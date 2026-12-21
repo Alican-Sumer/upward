@@ -2,6 +2,7 @@ import { BlurView } from 'expo-blur';
 import { type ComponentRef, type RefObject, useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
+import { useTheme } from '../providers/ThemeProvider';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -43,6 +44,7 @@ export function Cheer({
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
 }) {
   const reduced = useReducedMotion();
+  const { colors } = useTheme();
   const [shown] = useState(() => new Animated.Value(0));
   const id = message?.id;
 
@@ -86,7 +88,7 @@ export function Cheer({
     <View style={styles.center} pointerEvents="none">
       <Animated.View
         key={message.id}
-        style={[styles.pill, style]}
+        style={[styles.pill, { boxShadow: colors.cheerShadow }, style]}
         accessibilityLiveRegion="polite"
         accessibilityLabel={message.text}
       >
@@ -97,7 +99,7 @@ export function Cheer({
           tint="dark"
           style={StyleSheet.absoluteFill}
         />
-        <View style={styles.pillTint} />
+        <View style={[styles.pillTint, { backgroundColor: colors.cheerTint }]} />
         <Text style={styles.cheerText} maxFontSizeMultiplier={1.1}>
           {message.text}
         </Text>
@@ -122,7 +124,7 @@ type Piece = {
 };
 
 /** Thrown up and out from the center, then pulled down by gravity. */
-function makePieces(): Piece[] {
+function makePieces(palette: readonly string[]): Piece[] {
   const inputs = Array.from({ length: STEPS + 1 }, (_, i) => i / STEPS);
   const seconds = CONFETTI_MS / 1000;
   return Array.from({ length: CONFETTI_COUNT }, (_, i) => {
@@ -137,7 +139,7 @@ function makePieces(): Piece[] {
       xs: inputs.map((t) => vx * seconds * t),
       ys: inputs.map((t) => vy * seconds * t + 0.5 * gravity * (seconds * t) ** 2),
       spin: `${(Math.random() < 0.5 ? -1 : 1) * (240 + Math.random() * 420)}deg`,
-      color: COLORS[i % COLORS.length],
+      color: palette[i % palette.length],
       round: i % 3 === 0,
       size: 5 + Math.random() * 3,
     };
@@ -145,7 +147,14 @@ function makePieces(): Piece[] {
 }
 
 /** One clean burst of confetti from the middle of the screen. Fires each time `burst` changes. */
-export function Confetti({ burst }: { burst: number }) {
+export function Confetti({
+  burst,
+  palette = COLORS,
+}: {
+  burst: number;
+  /** The piece colors; white and pale blue by default. */
+  palette?: readonly string[];
+}) {
   const reduced = useReducedMotion();
   const [progress] = useState(() => new Animated.Value(0));
   const [pieces, setPieces] = useState<Piece[]>([]);
@@ -153,7 +162,7 @@ export function Confetti({ burst }: { burst: number }) {
   // A fresh, slightly different burst each time.
   if (burst !== shownBurst) {
     setShownBurst(burst);
-    setPieces(burst > 0 && !reduced ? makePieces() : []);
+    setPieces(burst > 0 && !reduced ? makePieces(palette) : []);
   }
 
   useEffect(() => {

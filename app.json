@@ -41,7 +41,23 @@
       ],
       "expo-web-browser",
       "@react-native-community/datetimepicker",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Upward uses your photos so you can put one behind your workout card when you share it.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Upward uses your photos so you can put one behind your workout card when you share it.",
+          "savePhotosPermission": "Upward saves the workout cards you make to your photos.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

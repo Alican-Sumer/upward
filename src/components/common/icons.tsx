@@ -57,6 +57,16 @@ export function PlusIcon({ color }: IconProps) {
   );
 }
 
+export function GroupIcon({ color }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={20} height={18} viewBox="0 0 20 18" strokeWidth={1.8}>
+      <Circle cx={7.4} cy={5} r={3.2} />
+      <Path d="M1.6 16.2C1.6 13 4.2 10.9 7.4 10.9C10.6 10.9 13.2 13 13.2 16.2" />
+      <Path d="M12.6 2.1A3.1 3.1 0 0 1 12.6 7.9M15.2 11.4C17.1 12.1 18.4 13.8 18.4 16.2" />
+    </StrokeIcon>
+  );
+}
+
 export function ChevronRightIcon({ color }: IconProps) {
   return (
     <StrokeIcon color={color} width={8} height={13} viewBox="0 0 8 13" strokeWidth={1.6}>
@@ -191,6 +201,68 @@ export function TrashIcon({ color, size = 16 }: IconProps) {
       strokeWidth={(1.7 * 16) / size}
     >
       <Path d="M2.4 4.2H13.6M6.2 4.2V2.6H9.8V4.2M3.8 4.2L4.6 13.4H11.4L12.2 4.2M6.6 7V10.8M9.4 7V10.8" />
+    </StrokeIcon>
+  );
+}
+
+/** The upload-arrow-out-of-a-box share glyph. */
+export function ShareIcon({ color, size = 20 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      strokeWidth={(1.8 * 20) / size}
+    >
+      <Path d="M10 12.4V2.2M6.4 5.6L10 2L13.6 5.6" />
+      <Path d="M6.8 8.2H5.2A1.6 1.6 0 0 0 3.6 9.8V16.2A1.6 1.6 0 0 0 5.2 17.8H14.8A1.6 1.6 0 0 0 16.4 16.2V9.8A1.6 1.6 0 0 0 14.8 8.2H13.2" />
+    </StrokeIcon>
+  );
+}
+
+export function DownloadIcon({ color, size = 22 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 22 22"
+      strokeWidth={(1.8 * 22) / size}
+    >
+      <Path d="M11 3V13.6M6.8 9.6L11 13.8L15.2 9.6" />
+      <Path d="M3.6 14.6V16.4A2 2 0 0 0 5.6 18.4H16.4A2 2 0 0 0 18.4 16.4V14.6" />
+    </StrokeIcon>
+  );
+}
+
+export function CopyIcon({ color, size = 22 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 22 22"
+      strokeWidth={(1.8 * 22) / size}
+    >
+      <Rect x={7.4} y={7.4} width={11} height={11} rx={2.4} />
+      <Path d="M14.6 4.4V4.2A1.8 1.8 0 0 0 12.8 2.4H5.2A1.8 1.8 0 0 0 3.4 4.2V11.8A1.8 1.8 0 0 0 5.2 13.6H5.4" />
+    </StrokeIcon>
+  );
+}
+
+export function ImageIcon({ color, size = 20 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      strokeWidth={(1.8 * 20) / size}
+    >
+      <Rect x={2.4} y={3.4} width={15.2} height={13.2} rx={2.6} />
+      <Circle cx={7.2} cy={8} r={1.5} />
+      <Path d="M3 14.6L7.4 10.8L10.6 13.4L13.4 11L17.2 14.2" />
     </StrokeIcon>
   );
 }
