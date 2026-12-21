@@ -1,7 +1,9 @@
-import Purchases, { type PurchasesPackage } from 'react-native-purchases';
+import { Link } from 'expo-router';
+import type { PurchasesPackage } from 'react-native-purchases';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,15 +12,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { configureRevenueCatForUser } from '../backend/revenuecat';
+import { getOfferingForAccount, manageSubscriptionForAccount, purchaseForAccount, restoreForAccount } from '../backend/revenuecat';
+import { LegalLinks } from '../components/account/LegalLinks';
 import { useAuth } from '../components/providers/AuthProvider';
 import { useTheme } from '../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../theme';
 
 const PREMIUM_SYNC_PENDING_MESSAGE =
-  'Purchase succeeded, but Firebase has not granted premium access yet. Verify the RevenueCat Firebase webhook and that this product is attached to the "premium" entitlement, then refresh access.';
+  'Your purchase was received. If access is still pending, refresh it in a moment.';
 
 export default function PaywallRoute() {
+  const mobile = Platform.OS !== 'web';
   const insets = useSafeAreaInsets();
   const { user, hasPremium, refreshEntitlements } = useAuth();
   const { colors } = useTheme();
@@ -30,12 +34,12 @@ export default function PaywallRoute() {
   const [purchasePendingSync, setPurchasePendingSync] = useState(false);
 
   useEffect(() => {
+    if (!mobile) return;
     let active = true;
     async function loadOffering() {
       try {
         if (!user) throw new Error('Sign in before starting a subscription.');
-        await configureRevenueCatForUser(user.uid);
-        const offerings = await Purchases.getOfferings();
+        const offerings = await getOfferingForAccount(user.uid);
         if (active) {
           setPackages(offerings.current?.availablePackages ?? []);
           if (!offerings.current) {
@@ -59,15 +63,15 @@ export default function PaywallRoute() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [mobile, user]);
 
   async function purchase(selectedPackage: PurchasesPackage) {
-    if (busyPackage) return;
+    if (!user || busyPackage) return;
     setBusyPackage(selectedPackage.identifier);
     setErrorMessage(null);
     setPurchasePendingSync(false);
     try {
-      const { customerInfo } = await Purchases.purchasePackage(selectedPackage);
+      const { customerInfo } = await purchaseForAccount(user.uid, selectedPackage);
       if (!customerInfo.entitlements.active.premium) {
         throw new Error(
           'The purchase did not activate the "premium" entitlement. Check that this product is attached to "premium" in RevenueCat.',
@@ -92,12 +96,12 @@ export default function PaywallRoute() {
   }
 
   async function restore() {
-    if (busyPackage) return;
+    if (!user || busyPackage) return;
     setBusyPackage('restore');
     setErrorMessage(null);
     setPurchasePendingSync(false);
     try {
-      const customerInfo = await Purchases.restorePurchases();
+      const customerInfo = await restoreForAccount(user.uid);
       if (!customerInfo.entitlements.active.premium) {
         throw new Error('No active Upward subscription was found for this store account.');
       }
@@ -112,20 +116,24 @@ export default function PaywallRoute() {
   }
 
   async function refreshAccess() {
+    if (busyPackage) return;
+    setBusyPackage('refresh');
     setErrorMessage(null);
     try {
-      const entitlementSynced = await refreshEntitlements();
-      setPurchasePendingSync(!entitlementSynced);
-      if (!entitlementSynced) setErrorMessage(PREMIUM_SYNC_PENDING_MESSAGE);
+      const entitlementSynced = await refreshEntitlements(purchasePendingSync);
+      if (entitlementSynced) setPurchasePendingSync(false);
+      else setErrorMessage(purchasePendingSync ? PREMIUM_SYNC_PENDING_MESSAGE : 'No active Upward subscription was found.');
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Subscription status could not be refreshed.');
+    } finally {
+      setBusyPackage(null);
     }
   }
 
   async function manageSubscription() {
     setErrorMessage(null);
     try {
-      await Purchases.showManageSubscriptions();
+      if (user) await manageSubscriptionForAccount(user.uid);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Subscription settings could not be opened.');
     }
@@ -141,15 +149,13 @@ export default function PaywallRoute() {
       <Text style={styles.eyebrow}>UPWARD PREMIUM</Text>
       <Text accessibilityRole="header" style={styles.title}>Train with your full plan</Text>
       <Text style={styles.subtitle}>
-        Start your one-week free trial, then continue with the plan and price shown by the store.
-        Trial eligibility depends on your App Store or Google Play account.
+        Choose a plan to see the billing period, renewal price, and any introductory offer available to your store account.
       </Text>
 
       <View style={styles.featureList}>
         {[
-          'Personalized training plans',
-          'Workout tracking and progress insights',
-          'Social features when you choose to join',
+          'Save your own routines',
+          'Log workouts and sync across devices',
         ].map((feature) => (
           <View key={feature} style={styles.feature}>
             <Text style={styles.check}>✓</Text>
@@ -158,7 +164,7 @@ export default function PaywallRoute() {
         ))}
       </View>
 
-      {loading ? (
+      {mobile && (loading ? (
         <ActivityIndicator color={colors.primary} style={styles.spinner} />
       ) : (
         <View style={styles.packages}>
@@ -181,38 +187,42 @@ export default function PaywallRoute() {
             <Text style={styles.help}>No subscription plans are available right now.</Text>
           )}
         </View>
-      )}
+      ))}
 
+      {!mobile && <Text style={styles.help}>Subscribe in the iOS or Android app.</Text>}
       {purchasePendingSync && (
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
             Purchase confirmed. Waiting for Firebase to sync your premium access.
           </Text>
-          <Pressable accessibilityRole="button" onPress={() => void refreshAccess()} style={styles.linkButton}>
+          <Pressable accessibilityRole="button" disabled={busyPackage !== null} onPress={() => void refreshAccess()} style={styles.linkButton}>
             <Text style={styles.linkText}>Refresh access</Text>
           </Pressable>
         </View>
       )}
       {errorMessage && <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text>}
 
-      <Pressable
-        accessibilityRole="button"
-        disabled={busyPackage !== null}
-        onPress={() => void restore()}
-        style={styles.secondaryButton}
-      >
-        {busyPackage === 'restore' ? (
-          <ActivityIndicator color={colors.primary} />
-        ) : (
-          <Text style={styles.secondaryText}>Restore purchases</Text>
-        )}
-      </Pressable>
-      <Pressable accessibilityRole="button" onPress={() => void manageSubscription()} style={styles.linkButton}>
-        <Text style={styles.linkText}>Manage subscription</Text>
-      </Pressable>
-      <Text style={styles.help}>
-        After access expires, you can still view and export your workout history. Social features require an active subscription.
-      </Text>
+      {mobile && (
+        <>
+          <Pressable accessibilityRole="button" disabled={busyPackage !== null}
+            onPress={() => void restore()} style={styles.secondaryButton}>
+            {busyPackage === 'restore'
+              ? <ActivityIndicator color={colors.primary} />
+              : <Text style={styles.secondaryText}>Restore purchases</Text>}
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void manageSubscription()} style={styles.linkButton}>
+            <Text style={styles.linkText}>Manage subscription</Text>
+          </Pressable>
+        </>
+      )}
+      {!purchasePendingSync && (
+        <Pressable accessibilityRole="button" disabled={busyPackage !== null} onPress={() => void refreshAccess()} style={styles.linkButton}>
+          <Text style={styles.linkText}>Check subscription access</Text>
+        </Pressable>
+      )}
+      <Link href="/my-workouts" style={styles.linkText}>View or export workout history</Link>
+      <Link href="/account" style={styles.linkText}>Account settings</Link>
+      <LegalLinks />
     </ScrollView>
   );
 }

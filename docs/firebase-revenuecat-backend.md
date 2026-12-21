@@ -1,5 +1,7 @@
 # Firebase, RevenueCat, and account/onboarding plan
 
+> This document preserves the earlier design and candidate social contracts. For the shipping scope, code status, and deployment steps, use [the MVP backend handoff](backend-setup.md). The MVP deploy currently exposes only `completeOnboarding` and `deleteAccount`.
+
 ## Problem and proposed approach
 
 Add a secure Google Firebase backend with Cloud Firestore for signed-in user data and RevenueCat for free-trial/subscription management, while keeping the existing Expo app reliable offline. Use the Firebase JS SDK for Firebase services and keep SQLite as durable local workout storage with an explicit sync queue. Use RevenueCat's React Native purchase SDK for iOS/Android store purchases. Real purchase flows require an Expo development build; Expo Go is only suitable for RevenueCat mock/Test Store flows.

@@ -1,7 +1,4 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
-import * as Crypto from 'expo-crypto';
-import * as Google from 'expo-auth-session/providers/google';
-import { FirebaseError } from 'firebase/app';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,17 +14,18 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  authErrorMessage,
   createEmailAccount,
-  signInWithAppleIdentityToken,
+  requestAppleCredential,
+  resetAccountPassword,
+  signInWithProvider,
   signInWithEmail,
-  signInWithGoogleIdToken,
+  signInWithGoogle,
 } from '../backend/auth';
+import { GoogleSignInControl } from '../components/account/GoogleSignInControl';
+import { LegalLinks } from '../components/account/LegalLinks';
 import { useTheme } from '../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../theme';
-
-const WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
-const IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '';
-const ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? '';
 
 export default function SignInRoute() {
   const insets = useSafeAreaInsets();
@@ -38,6 +36,7 @@ export default function SignInRoute() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,11 +49,11 @@ export default function SignInRoute() {
       });
   }, []);
 
-  const finishGoogleSignIn = useCallback(async (idToken: string) => {
+  const submitGoogle = useCallback(async () => {
     setBusy(true);
     setErrorMessage(null);
     try {
-      await signInWithGoogleIdToken(idToken);
+      await signInWithGoogle();
     } catch (error) {
       setErrorMessage(authErrorMessage(error));
     } finally {
@@ -81,17 +80,8 @@ export default function SignInRoute() {
     setBusy(true);
     setErrorMessage(null);
     try {
-      const rawNonce = Crypto.randomUUID();
-      const nonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawNonce);
-      const result = await AppleAuthentication.signInAsync({
-        requestedScopes: [
-          AppleAuthentication.AppleAuthenticationScope.EMAIL,
-          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
-        ],
-        nonce,
-      });
-      if (!result.identityToken) throw new Error('Apple sign-in did not return an identity token.');
-      await signInWithAppleIdentityToken(result.identityToken, rawNonce);
+      const result = await requestAppleCredential();
+      await signInWithProvider(result.credential);
     } catch (error) {
       if (
         typeof error === 'object' &&
@@ -104,6 +94,17 @@ export default function SignInRoute() {
       setErrorMessage(authErrorMessage(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resetPassword() {
+    setErrorMessage(null);
+    setNotice(null);
+    try {
+      await resetAccountPassword(email);
+      setNotice('If an account uses that email, a password reset link will arrive shortly.');
+    } catch (error) {
+      setErrorMessage(authErrorMessage(error));
     }
   }
 
@@ -168,6 +169,13 @@ export default function SignInRoute() {
           </Pressable>
         </View>
 
+        {!isCreatingAccount && (
+          <Pressable accessibilityRole="button" disabled={busy || !email.trim()} onPress={() => void resetPassword()}>
+            <Text style={styles.switchModeText}>Reset password</Text>
+          </Pressable>
+        )}
+        {notice && <Text accessibilityLiveRegion="polite" style={styles.subtitle}>{notice}</Text>}
+
         <View style={styles.divider}>
           <View style={styles.dividerLine} />
           <Text style={styles.dividerText}>or continue with</Text>
@@ -189,8 +197,7 @@ export default function SignInRoute() {
         )}
         <GoogleSignInControl
           busy={busy}
-          onError={setErrorMessage}
-          onIdToken={finishGoogleSignIn}
+          onPress={() => void submitGoogle()}
           styles={styles}
         />
 
@@ -213,112 +220,10 @@ export default function SignInRoute() {
             {isCreatingAccount ? 'Already have an account? Sign in' : 'New to Upward? Create account'}
           </Text>
         </Pressable>
-        <Text style={styles.legal}>
-          By continuing, you agree to our Terms of Service and Privacy Policy.
-        </Text>
+        <LegalLinks />
       </ScrollView>
     </KeyboardAvoidingView>
   );
-}
-
-type SignInStyles = ReturnType<typeof createStyles>;
-
-type GoogleSignInControlProps = {
-  busy: boolean;
-  onError: (message: string | null) => void;
-  onIdToken: (idToken: string) => Promise<void>;
-  styles: SignInStyles;
-};
-
-function GoogleSignInControl(props: GoogleSignInControlProps) {
-  const clientId =
-    Platform.OS === 'ios'
-      ? IOS_CLIENT_ID
-      : Platform.OS === 'android'
-        ? ANDROID_CLIENT_ID
-        : WEB_CLIENT_ID;
-
-  if (!clientId) {
-    const requiredVariable =
-      Platform.OS === 'ios'
-        ? 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID'
-        : Platform.OS === 'android'
-          ? 'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID'
-          : 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID';
-
-    return (
-      <>
-        <Pressable
-          accessibilityRole="button"
-          disabled
-          style={[props.styles.secondaryButton, props.styles.disabled]}
-        >
-          <Text style={props.styles.secondaryButtonText}>Google sign-in not configured</Text>
-        </Pressable>
-        <Text style={props.styles.configurationHint}>
-          Set {requiredVariable} in your local environment to enable Google sign-in.
-        </Text>
-      </>
-    );
-  }
-
-  return <ConfiguredGoogleSignInControl {...props} />;
-}
-
-function ConfiguredGoogleSignInControl({
-  busy,
-  onError,
-  onIdToken,
-  styles,
-}: GoogleSignInControlProps) {
-  const [request, response, promptGoogle] = Google.useAuthRequest({
-    webClientId: WEB_CLIENT_ID || undefined,
-    iosClientId: IOS_CLIENT_ID || undefined,
-    androidClientId: ANDROID_CLIENT_ID || undefined,
-  });
-
-  useEffect(() => {
-    if (response?.type !== 'success') return;
-    const idToken = response.authentication?.idToken ?? response.params.id_token;
-    if (!idToken) {
-      onError('Google sign-in did not return an identity token. Check OAuth configuration.');
-      return;
-    }
-    void onIdToken(idToken);
-  }, [onError, onIdToken, response]);
-
-  function startGoogle() {
-    if (!request) return;
-    onError(null);
-    void promptGoogle().catch((error) => onError(authErrorMessage(error)));
-  }
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={busy || !request}
-      onPress={startGoogle}
-      style={[styles.secondaryButton, busy && styles.disabled]}
-    >
-      <Text style={styles.secondaryButtonText}>
-        {request ? 'Continue with Google' : 'Preparing Google sign-in…'}
-      </Text>
-    </Pressable>
-  );
-}
-
-function authErrorMessage(error: unknown): string {
-  if (error instanceof FirebaseError) {
-    if (error.code === 'auth/invalid-email') return 'Enter a valid email address.';
-    if (error.code === 'auth/weak-password') return 'Choose a stronger password.';
-    if (error.code === 'auth/invalid-credential') return 'Email or password is incorrect.';
-    if (error.code === 'auth/email-already-in-use') return 'An account already uses this email. Sign in instead.';
-    if (error.code === 'auth/account-exists-with-different-credential') {
-      return 'This email uses another sign-in method. Sign in with that method to connect your account.';
-    }
-    if (error.code === 'auth/network-request-failed') return 'Check your internet connection and try again.';
-  }
-  return error instanceof Error ? error.message : 'Sign-in failed. Please try again.';
 }
 
 function createStyles(colors: ThemeColors) {
@@ -366,9 +271,7 @@ function createStyles(colors: ThemeColors) {
     secondaryButtonText: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 15 },
     disabled: { opacity: 0.6 },
     error: { marginTop: 14, color: colors.danger, fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 },
-    configurationHint: { marginTop: 8, color: colors.icon, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 },
     switchMode: { alignSelf: 'center', marginTop: 22, padding: 8 },
     switchModeText: { color: colors.primary, fontFamily: fonts.semiBold, fontSize: 14 },
-    legal: { marginTop: 18, color: colors.icon, fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, textAlign: 'center' },
   });
 }

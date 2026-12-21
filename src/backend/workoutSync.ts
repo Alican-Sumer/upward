@@ -1,9 +1,16 @@
 import {
   collection,
   doc,
-  getDocs,
+  documentId,
+  getDocsFromServer,
+  limit,
+  orderBy,
+  query,
+  startAfter,
+  type CollectionReference,
+  type QueryDocumentSnapshot,
   Timestamp,
-  writeBatch,
+  runTransaction,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -13,7 +20,6 @@ import {
   applyRemoteSet,
   applyRemoteWorkout,
   getPendingWorkoutWrites,
-  hasPendingWorkoutWrite,
   type WorkoutSyncWrite,
 } from '../workoutHistory';
 
@@ -80,35 +86,53 @@ function routineRef(db: Firestore, uid: string, id: string) {
   return doc(db, 'users', uid, 'routines', id);
 }
 
-async function flushOutbox(db: Firestore, uid: string) {
-  while (true) {
-    const page = await getPendingWorkoutWrites(uid, 400);
-    if (page.length === 0) return;
-    const batch = writeBatch(db);
-    for (const write of page) {
-      const payload = firestorePayload(write);
-      if (write.entityType === 'workout') {
-        batch.set(workoutRef(db, uid, write.documentId), payload, { merge: true });
-      } else if (write.entityType === 'set') {
-        if (!write.parentDocumentId) {
-          throw new Error(`Workout set ${write.documentId} has no parent workout ID.`);
-        }
-        batch.set(setRef(db, uid, write.parentDocumentId, write.documentId), payload, {
-          merge: true,
-        });
-      } else {
-        batch.set(routineRef(db, uid, write.documentId), payload, { merge: true });
-      }
-    }
-    await batch.commit();
-    await acknowledgeWorkoutWrites(page.map((write) => write.id));
+async function* pages(source: CollectionReference, current: () => boolean) {
+  let cursor: QueryDocumentSnapshot | undefined;
+  while (current()) {
+    const page = await getDocsFromServer(query(
+      source,
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(100),
+    ));
+    if (!current()) return;
+    yield* page.docs;
+    if (page.size < 100) return;
+    cursor = page.docs.at(-1);
   }
 }
 
-async function pullWorkouts(db: Firestore, uid: string) {
-  const snapshots = await getDocs(collection(db, 'users', uid, 'workouts'));
-  for (const snapshot of snapshots.docs) {
-    const workoutHasPendingWrite = await hasPendingWorkoutWrite(uid, 'workout', snapshot.id);
+async function flushOutbox(db: Firestore, uid: string, current: () => boolean) {
+  while (current()) {
+    const page = await getPendingWorkoutWrites(uid, 16);
+    if (page.length === 0 || !current()) return;
+    const entries = page.map((write) => {
+      if (write.entityType === 'workout') return { write, ref: workoutRef(db, uid, write.documentId) };
+      if (write.entityType === 'routine') return { write, ref: routineRef(db, uid, write.documentId) };
+      if (!write.parentDocumentId) throw new Error(`Workout set ${write.documentId} has no parent workout ID.`);
+      return { write, ref: setRef(db, uid, write.parentDocumentId, write.documentId) };
+    });
+    const committed = await runTransaction(db, async (transaction) => {
+      if (!current()) return false;
+      const existing = await Promise.all(entries.map(({ ref }) => transaction.get(ref)));
+      if (!current()) return false;
+      for (const [index, { write, ref }] of entries.entries()) {
+        // A stale offline edit must never bring back a deleted set or routine.
+        if (write.operation === 'upsert' && existing[index].data()?.deletedAt) continue;
+        // Prevent an older in-progress snapshot from reopening a completed workout.
+        if (write.entityType === 'workout' && write.payload.status === 'inProgress' &&
+            existing[index].data()?.status === 'completed') continue;
+        transaction.set(ref, firestorePayload(write));
+      }
+      return true;
+    });
+    if (!committed) return;
+    await acknowledgeWorkoutWrites(page);
+  }
+}
+
+async function pullWorkouts(db: Firestore, uid: string, current: () => boolean) {
+  for await (const snapshot of pages(collection(db, 'users', uid, 'workouts'), current)) {
     const data = snapshot.data();
     if (data.deletedAt) continue;
     const status = data.status;
@@ -142,11 +166,9 @@ async function pullWorkouts(db: Firestore, uid: string) {
       localDayKey: typeof data.localDayKey === 'string' ? data.localDayKey : null,
       updatedAt: timestampMillis(data.updatedAt, 'updatedAt', snapshot.id),
     };
-    if (!workoutHasPendingWrite) await applyRemoteWorkout(uid, workout);
+    await applyRemoteWorkout(uid, workout);
 
-    const setSnapshots = await getDocs(collection(db, 'users', uid, 'workouts', snapshot.id, 'sets'));
-    for (const setSnapshot of setSnapshots.docs) {
-      if (await hasPendingWorkoutWrite(uid, 'set', setSnapshot.id)) continue;
+    for await (const setSnapshot of pages(collection(db, 'users', uid, 'workouts', snapshot.id, 'sets'), current)) {
       const set = setSnapshot.data();
       if (set.deletedAt) {
         await applyRemoteSet(uid, snapshot.id, {
@@ -204,10 +226,8 @@ async function pullWorkouts(db: Firestore, uid: string) {
   }
 }
 
-async function pullRoutines(db: Firestore, uid: string) {
-  const snapshots = await getDocs(collection(db, 'users', uid, 'routines'));
-  for (const snapshot of snapshots.docs) {
-    if (await hasPendingWorkoutWrite(uid, 'routine', snapshot.id)) continue;
+async function pullRoutines(db: Firestore, uid: string, current: () => boolean) {
+  for await (const snapshot of pages(collection(db, 'users', uid, 'routines'), current)) {
     const data = snapshot.data();
     const exercises = data.exercises;
     if (data.deletedAt) {
@@ -243,10 +263,16 @@ async function pullRoutines(db: Firestore, uid: string) {
   }
 }
 
-/** Flushes acknowledged local writes, then reconciles cloud records into the local SQLite store. */
-export async function syncWorkoutData(db: Firestore, uid: string, hasPremium: boolean) {
-  await pullWorkouts(db, uid);
-  if (!hasPremium) return;
-  await pullRoutines(db, uid);
-  await flushOutbox(db, uid);
+/** Local writes win until committed. The last server commit wins across devices. */
+export async function syncWorkoutData(
+  db: Firestore,
+  uid: string,
+  hasPremium: boolean,
+  pull: boolean,
+  current: () => boolean,
+) {
+  if (hasPremium) await flushOutbox(db, uid, current);
+  if (!pull || !current()) return;
+  await pullWorkouts(db, uid, current);
+  if (hasPremium && current()) await pullRoutines(db, uid, current);
 }

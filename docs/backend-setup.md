@@ -1,156 +1,62 @@
-# Backend Setup Runbook: Firebase + RevenueCat
+# Upward MVP backend handoff
 
-## Current state
+Use the existing [backend PR #13](https://github.com/Alican-Sumer/upward/pull/13) for review and deployment. The backend serves account onboarding, private workout and routine sync, history/export, account deletion, and subscription access. Discover, Rankings, HealthKit/Health Connect imports, and Party Queue are outside this deployment.
 
-The repository already has Firebase JS SDK initialization, Auth/Firestore/Functions client setup, Firestore rules and indexes, callable Functions, RevenueCat SDK wiring, and emulator configuration. Live Firebase and RevenueCat projects, store products, credentials, and the Function Kit webhook still need to be provisioned.
+The iOS and Android app IDs, app-store products, legal URLs, and service credentials belong to the Upward account owners. The code reads their values from build configuration. Keep SuraLink's project IDs, accounts, store records, and keys out of Upward.
 
-The app expects Functions in `us-east4`, Firebase Auth custom claims named `revenueCatEntitlements`, and the RevenueCat entitlement identifier `premium`. Its paywall reads the current RevenueCat offering. Firebase UIDs must be used as RevenueCat App User IDs.
+## 1. Firebase and Google Cloud owner
 
-## 1. Prepare accounts, IDs, and tooling
+1. In [Firebase Console](https://console.firebase.google.com/), create an Upward development project and a separate production project. Record the two project IDs and assign access to the Upward deployment operator under **Project settings → Users and permissions**.
+2. In each project, open **Usage and billing → Details & settings**, upgrade to Blaze, and link the Upward billing account. In [Google Cloud Billing](https://console.cloud.google.com/billing), go to **Budgets & alerts → Create budget**, scope the budget to the Upward project and choose recipients. Give the deployment operator permission to enable services and provision the Functions and RevenueCat runtime service accounts. Review the functions, enabled APIs, and requested roles at first deploy.
+3. In Firebase **Build → Firestore Database → Create database**, select Standard edition/Native mode, database ID `(default)`, region **us-east4**, and production rules. In **Authentication → Get started → Sign-in method**, enable **Email/Password**, **Google**, and **Apple** for the applicable platforms. In Authentication **Settings**, use a minimum password length of eight and enable enumeration protection where available. Review the password reset template and set the public web host in **Authorized domains** if shipping web.
+4. Under **Project settings → General → Your apps** register a Web app in each Firebase project. Its API key, auth domain, project ID, app ID and messaging sender ID initialize the Firebase JS SDK. Register the signed Android/iOS app IDs for OAuth and Google sign-in as required. For Android enter SHA fingerprints for the signing certificates used by the tested EAS and Play builds. Include the Play app-signing certificate for builds distributed by Play.
+5. In Google Auth Platform configure the Upward consent screen, authorized test users, web OAuth client and iOS OAuth client. The Android OAuth entry must match the Android package and its certificate SHA. The Android SDK receives the **web** OAuth client ID as the token audience. The iOS SDK uses the iOS client ID and registers its reversed URL scheme from Expo config. Keep account linking and provider collisions on the same Firebase UID.
+6. In Google Cloud **Firestore → Time-to-live**, create an expiration policy on collection group `deletingAccounts`, field `expiresAt`. This removes completed account-deletion markers after their 24-hour retention window. Failed deletions keep their marker for retry. Only the deployment operator should manage these markers.
 
-1. Have access to Firebase/Google Cloud, Apple Developer and App Store Connect, Google Play Console, RevenueCat, and Expo Build if cloud development builds will be used.
-2. Choose a stable iOS bundle identifier and Android application ID. **Neither is currently set in `app.json`**; set them before registering the native apps, configuring OAuth, or creating store products. Keep these IDs consistent across Expo, Firebase, Apple/Google stores, and RevenueCat.
-3. Use Node.js 24.12+ for the repository’s Functions toolchain (`functions/package.json` requires it; Firebase deploy config uses Node 24). The Expo app requires Node 22.13+. Java 25 is needed for the repository’s current Firebase emulator test setup.
-4. Install dependencies and authenticate the Firebase CLI:
+## 2. Store, EAS and legal owners
 
-   ```sh
-   npm ci
-   npx firebase-tools login
-   npx firebase-tools projects:list
-   ```
+1. In [Apple Developer](https://developer.apple.com/account/resources/identifiers/list), register the final explicit Upward App ID, enable **Sign in with Apple** and In-App Purchase, and authorize EAS signing. Configure Apple provider **OAuth code flow** in Firebase with Upward's Services ID, Team ID, Key ID, and private key. Register the Firebase return URL `https://<project-id>.firebaseapp.com/__/auth/handler` on the Services ID for redirect/web use. Verify reauthentication and Apple token revocation on a signed build before submitting. [Firebase Apple sign-in and revocation](https://firebase.google.com/docs/auth/ios/apple)
+2. In [App Store Connect](https://appstoreconnect.apple.com/), create the app, accept Paid Apps terms, finish tax/banking, create a subscription group and monthly/annual products. Confirm the one-week introductory trial and launch prices. The previous proposal was $7/month and $30/year. Create a sandbox tester and an In-App Purchase key under **Users and Access → Integrations → In-App Purchase**. Upload the key and Issuer ID directly in Upward's RevenueCat App Store app. Set the App Store Server Notifications V2 URLs to the RevenueCat URLs for production and sandbox. [RevenueCat Apple credentials](https://www.revenuecat.com/docs/service-credentials/itunesconnect-app-specific-shared-secret/in-app-purchase-key-configuration) · [Apple notifications](https://www.revenuecat.com/docs/platform-resources/server-notifications/apple-server-notifications)
+3. If Android ships, use [Play Console](https://play.google.com/console/) to create the Upward app, subscriptions, base plans and trial offer. Set up license testers and an internal track. Grant an Upward Google Play service account access to the relevant Play app, upload the key directly to RevenueCat, and configure Play real-time notifications through Pub/Sub. [RevenueCat Play setup](https://www.revenuecat.com/docs/service-credentials/creating-play-service-credentials)
+4. Create or select the Upward project under the Upward Expo organization. Add environment variables under **Expo dashboard → Project → Environment variables** for development, preview and production. Use matching Upward app IDs across Expo, Firebase OAuth and the stores. Prefer development app IDs separate from store builds. Configure the production EAS environment with `EXPO_PUBLIC_UPWARD_ENV=production`. The production build profile and worker also enforce this mode. Use signed Expo development builds to test providers and subscriptions.
+5. Publish the Upward terms, privacy policy and, for Play where applicable, the public account-deletion request URL. Supply the legal HTTPS URLs to EAS, and complete store privacy declarations for private workout history, onboarding measurements, identity, and purchases. Define retention for store and RevenueCat records. The callable deletes the Firebase profile, private user data, Auth identity, current-device cache and mirrored RevenueCat customer document. Store billing records and the RevenueCat customer account on RevenueCat's platform follow the published retention/deletion policy. The store continues billing until the subscription is canceled there. A later billing event can recreate a private customer mirror. Use RevenueCat **Customers → select the deleted Firebase UID → customer actions** for a verified deletion request when the retention policy permits. [Apple account deletion](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion) · [Google Play account deletion](https://support.google.com/googleplay/android-developer/answer/13327111)
 
-5. Create separate Firebase development and production projects. Use the `us-east4` Northern Virginia region for Firestore and Functions, matching the code. Firestore’s default database region is immutable after creation, so verify it before confirming database creation. Enable Blaze billing and budget/alert notifications before deploying Functions or the RevenueCat Function Kit.
+### Build inputs
 
-## 2. Configure Firebase Authentication and app registrations
+| Input | Variable |
+| --- | --- |
+| Firebase JS web config | `EXPO_PUBLIC_FIREBASE_API_KEY`, `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN`, `EXPO_PUBLIC_FIREBASE_PROJECT_ID`, `EXPO_PUBLIC_FIREBASE_APP_ID`, `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` |
+| Google | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` on iOS |
+| RevenueCat public SDK keys | `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY` and/or `EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY`. Use `EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY` for dev-client Metro testing only |
+| EAS and native IDs | `UPWARD_EXPO_OWNER`, `UPWARD_EAS_PROJECT_ID`, `UPWARD_IOS_BUNDLE_ID`, `UPWARD_ANDROID_PACKAGE` as applicable |
+| Environment | `EXPO_PUBLIC_UPWARD_ENV` and `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false` for Upward cloud builds |
+| Legal | `EXPO_PUBLIC_PRIVACY_URL`, `EXPO_PUBLIC_TERMS_URL` |
 
-For each Firebase project:
+`EXPO_PUBLIC_` variables are in the bundle. Store private keys, service account JSON, and webhook secrets directly in the destination service or Secret Manager. Project identifiers and public SDK config can be shared safely with the engineering operator.
 
-1. In Firebase Console, enable Authentication providers: Email/Password, Google, and Apple.
-2. Register a Firebase **Web app** to obtain the JS SDK config used by this Expo app.
-3. Register iOS and Android apps using the bundle/application IDs chosen above.
-4. Configure Google OAuth clients (web, iOS, Android) and set the matching values for `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`, and `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`. The Android OAuth client must match the package name and signing certificate fingerprints used by your development/release builds.
-5. Configure Apple Sign In in Apple Developer. In Firebase’s Apple provider settings, supply the Service ID, Team ID, Key ID, and private key. Add the Firebase OAuth return URL `https://<firebase-project-id>.firebaseapp.com/__/auth/handler` to the Apple Service ID. Never commit the Apple `.p8` private key.
+## 3. RevenueCat owner and engineering deploy
 
-The app uses Google OAuth ID tokens and Apple identity tokens to create Firebase credentials; it does not use native Firebase config files for client initialization.
-
-## 3. Create and configure Firestore
-
-1. In Firebase Console, create the default Firestore database in **Native mode**, in `us-east4`, using production/deny-by-default rules. Do not select test mode.
-2. From the repository root, deploy the source-controlled rules and indexes to the intended project:
-
-   ```sh
-   npx firebase-tools deploy --only firestore:rules,firestore:indexes --project <project-id>
-   ```
-
-3. The current `firestore.rules` limits client access by ownership and premium claim. Social writes are routed through callable Functions, and unmatched RevenueCat collections are denied by default. Do not add broad public read/write rules.
-
-## 4. Set client environment variables
-
-Copy `.env.example` to an ignored local file such as `.env.local` and fill in the values for the selected project:
-
-```dotenv
-EXPO_PUBLIC_FIREBASE_API_KEY=
-EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN=
-EXPO_PUBLIC_FIREBASE_PROJECT_ID=
-EXPO_PUBLIC_FIREBASE_APP_ID=
-EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=
-EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false
-EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1
-EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY=
-EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY=
-EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY=
-EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=
-EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=
-EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=
-```
-
-Use the Firebase Web app’s config values and RevenueCat **public SDK keys** (one per store). `EXPO_PUBLIC_` values are embedded in the application and are not secrets. Never put a RevenueCat secret API key, webhook shared secret, Apple private key, or service-account key in these variables or source control. `.env*` files are gitignored; use separate development/production environment values in local files or the build environment.
-
-For RevenueCat testing in Expo Go, set `EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY` to the Test Store public SDK key from your RevenueCat project, then restart Expo. This key is selected only in development builds; production builds continue to use the Apple or Google SDK key.
-
-## 5. Deploy the app’s callable Functions
-
-The repository’s Functions use `us-east4`; `firebase.json` declares the Node 24 runtime. Build, then deploy the default Functions codebase and Firestore assets to the selected project:
+1. Create the Upward RevenueCat project and connect the signed store app(s). Confirm the project plan includes the Firebase integration. Set entitlement ID to **premium**, attach the monthly and annual store products, package them into an offering and mark it **current**. Configure restore/transfer behavior intentionally for two Upward accounts using one store account. Keep Test Store purchases and development integration separate from production access.
+2. In **RevenueCat → Project → Integrations → Firebase**, generate the Upward dev secret. Run the commands below against the explicit Upward dev project. For the existing kit instance choose **Configure an existing instance for this project** and choose **revenuecat**. Use values from `function-kits/firestore-revenuecat-purchases/config-revenuecat/.env.example`. Paste the secret into the protected prompt only. A fresh Firebase auth token must carry `revenueCatEntitlements: ["premium"]` for an entitled user.
+3. The official Function Kit wrapper and lockfile are staged in the repo. Its upstream package includes a shrinkwrap with a critical transitive advisory in `websocket-driver` and two moderate findings. Check the current upstream release and rerun `npm --prefix function-kits/firestore-revenuecat-purchases/source audit --omit=dev` before deploying the webhook to production. An ordinary audit fix and root overrides did not update the nested upstream shrinkwrap.
+4. After deploying the instance, copy the deployed `kit-revenuecat-handler` URL into the matching RevenueCat **Firebase → Webhook URL** and save. Verify a fresh sandbox purchase in Customer History and the private `revenuecatCustomers/{uid}` document, then force-refresh the app's Firebase claim. This setup omits an extra Firestore copy of every billing event. Repeat with production-specific project values, secret and URL after verification.
 
 ```sh
-npm run build:functions
-npx firebase-tools deploy --only functions:default,firestore:rules,firestore:indexes --project <project-id>
+npm ci
+npm ci --prefix functions
+npm ci --prefix function-kits/firestore-revenuecat-purchases/source
+npx firebase-tools login
+npx firebase-tools projects:list
+npx firebase-tools deploy --only firestore:rules,firestore:indexes,functions:default --project <upward-dev-project-id>
+npx firebase-tools functions:kits:install --config firebase.revenuecat.json --package @revenuecat/firestore-revenuecat-purchases@1.0.0 --project <upward-dev-project-id>
+npx firebase-tools deploy --config firebase.revenuecat.json --only functions:revenuecat --project <upward-dev-project-id>
+npx eas-cli@latest build --profile development --platform <ios-or-android>
 ```
 
-Current callable names include `completeOnboarding`, `requestFollow`, `respondToFollowRequest`, `removeFollow`, `setSocialConsent`, `setSocialSharingPreferences`, `searchSocialProfiles`, `getFeedPage`, `shareWorkout`, `unshareWorkout`, `setWorkoutKudos`, `setLiveActivity`, `getFollowedPresence`, and `deleteAccount`.
+The kit uses its own Firebase CLI config so local emulator and core backend deployment remain usable before a live secret is available. If the installer requests a location, use `us-east4` for both parameters. Enable custom claims, enter `revenuecatCustomers/{app_user_id}` for customer documents, and omit the events collection. [Official Function Kit procedure](https://www.revenuecat.com/docs/integrations/third-party-integrations/firebase-function-kit)
 
-## 6. Configure products and entitlement in RevenueCat
+## 4. Verification
 
-For each store you will support:
+Use Node 24 and Java 25. For local Firebase, copy `.env.example` to ignored `.env.local` and run `npm run build:functions` and `npx firebase-tools emulators:start --project demo-upward --only auth,firestore,functions`. For Android emulator use `10.0.2.2`. On a physical device use the workstation LAN IP and locally configured emulator bindings. Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
-1. Create a RevenueCat project and add the iOS and Android apps with the same bundle/application IDs as above. Configure the required App Store Connect and Google Play credentials in RevenueCat.
-2. Create the monthly and annual auto-renewing subscription products in App Store Connect and Google Play. The launch price targets are $7/month and $30/year; product IDs are still undecided, so choose and record them before mapping products. Complete store agreements, tax/banking setup, and sandbox tester setup.
-3. Configure the one-week introductory trial using each store’s subscription-offer controls. The recommended eligibility policy is to let store account eligibility govern the introductory offer; confirm this before launch. Make sure trial length, renewal price, and terms are clearly disclosed.
-4. In RevenueCat, add each store product (including Test Store products used for development), create an entitlement whose ID is exactly `premium`, and attach every product to it.
-5. Create an offering, add the monthly and annual packages, and mark the offering as **current**. The app reads `offerings.current` and checks `customerInfo.entitlements.active.premium`.
-6. Copy the RevenueCat **public SDK key** for each platform into the matching `.env.local` variables. The app logs in to RevenueCat with the authenticated Firebase UID in `src/backend/revenuecat.ts`.
-
-## 7. Install and deploy RevenueCat’s Firebase Function Kit
-
-Do this separately for development and production, using the corresponding Firebase project and RevenueCat integration. Do **not** use the deprecated RevenueCat Firebase Extension.
-
-1. Confirm the Firebase project is on Blaze, has Firestore created, and that your account can enable APIs and configure IAM/service accounts. The kit uses Cloud Functions, Firestore, Secret Manager, Cloud Build, and Artifact Registry.
-2. In RevenueCat, open **Project → Integrations → Firebase** and generate a shared secret. Keep it private; the CLI stores it in Secret Manager.
-3. From the repo root, install the current kit (Firebase CLI 15.32.0+ is required; this repository includes 15.40.0):
-
-   ```sh
-   npx firebase-tools functions:kits:install \
-     --package @revenuecat/firestore-revenuecat-purchases \
-     --project <project-id>
-   ```
-
-4. In the prompts, use instance ID `revenuecat` and configure:
-   - `LOCATION`: `us-east4`
-   - `FUNCTION_DEFAULT_REGION`: `us-east4`
-   - `SET_CUSTOM_CLAIMS`: `ENABLED`
-   - `REVENUECAT_CUSTOMERS_COLLECTION`: `revenuecatCustomers/{app_user_id}`
-   - `REVENUECAT_EVENTS_COLLECTION`: `revenuecatEvents`
-   - `REVENUECAT_SHARED_SECRET`: enter the generated secret only in the CLI prompt.
-5. Keep the generated `function-kits/` source/config and the `firebase.json` changes with the project. Verify generated project config contains no secret before committing it.
-6. Deploy the kit:
-
-   ```sh
-   npx firebase-tools deploy --only functions:revenuecat --project <project-id>
-   ```
-
-7. Copy the deployed handler URL from CLI output (or `npx firebase-tools functions:list --project <project-id>`) into RevenueCat’s Firebase integration **Webhook URL** field. Keep dev and production URLs/secrets separate.
-
-The kit writes customer/event records and sets the Firebase Auth custom claim `revenueCatEntitlements`. The existing Firestore rules do not grant clients access to the selected RevenueCat collections; keep them private unless a reviewed requirement says otherwise.
-
-## 8. Build and verify
-
-1. Build a development client; Expo Go does not include the native RevenueCat purchase module. The project already has `expo-dev-client`, but there is currently no `ios/` or `android/` directory, so Expo’s Continuous Native Generation creates native projects from app config as needed. Use `npx expo run:ios` / `npx expo run:android` locally, or configure an EAS development build. Rebuild whenever native dependencies or app config change.
-2. For local Firebase testing, set `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=true`. Use `127.0.0.1` for iOS Simulator/web, `10.0.2.2` for Android Emulator, or your machine’s LAN IP for a physical device. Emulator ports are Auth `9099`, Firestore `8080`, Functions `5001`.
-   The cloud RevenueCat Function Kit cannot set custom claims on Firebase Auth Emulator users. For end-to-end Test Store purchase/access testing, use the Firebase development project with `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=false`, and deploy/configure that project's Function Kit and RevenueCat webhook. Keep emulator mode for local app and rules testing.
-3. Run repository checks:
-
-   ```sh
-   npm run typecheck
-   npm test
-   ```
-
-   `npm test` runs unit and Firestore-rules tests; the emulator test needs the configured local Java runtime.
-4. In a store sandbox, create/sign in with a Firebase user, complete onboarding, purchase a test subscription, and verify:
-   - RevenueCat identifies the customer with the Firebase UID.
-   - RevenueCat Customer History shows successful Firebase event delivery.
-   - `revenuecatCustomers` / `revenuecatEvents` documents appear in the intended Firebase project.
-   - Firebase Authentication user has `revenueCatEntitlements` containing `premium`.
-   - Refresh the Firebase ID token (the app’s refresh flow forces a token refresh) and confirm premium routes/features unlock.
-   - Restore, cancellation/expiry, and post-expiry history/export behavior match the expected access policy.
-
-## Official setup references
-
-- [RevenueCat Firebase Function Kit](https://www.revenuecat.com/docs/integrations/third-party-integrations/firebase-function-kit)
-- [RevenueCat Firebase integration](https://www.revenuecat.com/docs/integrations/third-party-integrations/firebase-integration)
-- [RevenueCat Expo setup](https://www.revenuecat.com/docs/getting-started/installation/expo)
-- [Firebase CLI](https://firebase.google.com/docs/cli)
-- [Cloud Firestore locations](https://firebase.google.com/docs/firestore/locations)
-- [Firestore Security Rules](https://firebase.google.com/docs/firestore/security/get-started)
-- [Expo environment variables](https://docs.expo.dev/guides/environment-variables.md)
-
-I could not create the file in the repo in this session; the draft is ready to save as `docs/backend-setup.md`.
+In signed Upward dev builds, exercise email reset and linking; Apple and Google provider sign-in; purchase, restore, and ineligible trial checkout; Firebase claim propagation after a delayed event; account A→B isolation; offline logging/reconnect and second-device history; revocation and expiry followed by history export; and account deletion including Apple revocation. Put the signed-device results in PR #13. Firebase claims may remain in an already-issued token until app refresh or token expiration. For offline use, the cached premium authorization expires with its verified Firebase token.

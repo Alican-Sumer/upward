@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 
 import { type Exercise, MY_ROUTINES, type Routine } from './routines';
 import { EXERCISES } from './exerciseLibrary';
+import { localDayKey } from './workoutDays';
 import type { PastExercise, PastWorkout } from './myWorkoutsData';
 import type { ThemePreference } from './theme';
 
@@ -12,11 +13,12 @@ import type { ThemePreference } from './theme';
  */
 export const LOCAL_USER_ID = 'local';
 
-const DATABASE_VERSION = 6;
+const DATABASE_VERSION = 7;
 const exercisesByName = new Map(EXERCISES.map((exercise) => [exercise.name.toLowerCase(), exercise]));
 
 let database: Promise<SQLiteDatabase> | null = null;
 let activeUserId: string | null = null;
+let pendingTransaction: Promise<void> = Promise.resolve();
 const workoutDataListeners = new Set<() => void>();
 
 function notifyWorkoutDataChanged() {
@@ -34,6 +36,13 @@ function db() {
     return handle;
   });
   return database;
+}
+
+// Expo SQLite's async transaction can otherwise absorb queries from concurrent callbacks.
+function writeTransaction(handle: SQLiteDatabase, task: () => Promise<void>) {
+  const result = pendingTransaction.then(() => handle.withTransactionAsync(task));
+  pendingTransaction = result.catch(() => {});
+  return result;
 }
 
 async function migrate(handle: SQLiteDatabase) {
@@ -117,7 +126,9 @@ async function migrate(handle: SQLiteDatabase) {
     version = 5;
   }
 
-  if (version === 5) {
+  // The Party Queue preview also wrote v6. Only the backend v6 has sync_id.
+  const workoutColumns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workouts)');
+  if (!workoutColumns.some((column) => column.name === 'sync_id')) {
     await handle.withTransactionAsync(async () => {
       await handle.execAsync(`
         ALTER TABLE workouts ADD COLUMN sync_id TEXT;
@@ -208,10 +219,20 @@ async function migrate(handle: SQLiteDatabase) {
       }
       await handle.execAsync('PRAGMA user_version = 6');
     });
-    version = 6;
   }
 
-  await handle.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+  await handle.withTransactionAsync(async () => {
+    await handle.execAsync(`
+      ALTER TABLE sync_outbox ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+      DROP INDEX workouts_by_sync_id;
+      DROP INDEX workout_sets_by_sync_id;
+      DROP INDEX routines_by_sync_id;
+      CREATE UNIQUE INDEX workouts_by_sync_id ON workouts (user_id, sync_id);
+      CREATE UNIQUE INDEX workout_sets_by_sync_id ON workout_sets (user_id, sync_id);
+      CREATE UNIQUE INDEX routines_by_sync_id ON routines (user_id, sync_id);
+      PRAGMA user_version = ${DATABASE_VERSION};
+    `);
+  });
 }
 
 /** Loads the user's theme override; System is represented by the absence of an override. */
@@ -262,6 +283,7 @@ export async function savePreference(key: string, value: string) {
 
 export type WorkoutSyncWrite = {
   id: number;
+  revision: number;
   entityType: 'workout' | 'set' | 'routine';
   documentId: string;
   parentDocumentId: string | null;
@@ -287,7 +309,8 @@ async function queueSyncWrite(
        parent_document_id = excluded.parent_document_id,
        operation = excluded.operation,
        payload = excluded.payload,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at,
+       revision = sync_outbox.revision + 1`,
     userId,
     entityType,
     documentId,
@@ -346,7 +369,7 @@ async function queueWorkout(
     timezone_at_completion: string | null;
     local_day_key: string | null;
     updated_at: number;
-  }>('SELECT * FROM workouts WHERE id = ?', workoutId);
+  }>('SELECT * FROM workouts WHERE id = ? AND user_id = ?', workoutId, userId);
   if (!row?.sync_id) throw new Error(`Workout ${workoutId} has no sync identifier.`);
   await queueSyncWrite(
     handle,
@@ -467,27 +490,12 @@ async function queueRoutine(
  */
 export async function claimWorkoutDataForUser(userId: string) {
   const handle = await db();
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     const owner = await handle.getFirstAsync<{ value: string }>(
       'SELECT value FROM app_preferences WHERE key = ?',
       'sync_owner_uid',
     );
-    if (owner && owner.value !== userId) {
-      throw new Error('This device already has workout data linked to another account.');
-    }
-    const firstClaim = !owner;
-    const localWorkouts = await handle.getAllAsync<{ id: number }>(
-      'SELECT id FROM workouts WHERE user_id = ?',
-      LOCAL_USER_ID,
-    );
-    const localSets = await handle.getAllAsync<{ id: number }>(
-      'SELECT id FROM workout_sets WHERE user_id = ?',
-      LOCAL_USER_ID,
-    );
-    const localRoutines = await handle.getAllAsync<{ id: number }>(
-      'SELECT id FROM routines WHERE user_id = ?',
-      LOCAL_USER_ID,
-    );
+    if (owner) return;
 
     await handle.runAsync(
       'UPDATE workouts SET user_id = ? WHERE user_id = ?',
@@ -510,28 +518,36 @@ export async function claimWorkoutDataForUser(userId: string) {
       userId,
     );
 
-    if (firstClaim) {
-      const workouts = await handle.getAllAsync<{ id: number }>(
-        'SELECT id FROM workouts WHERE user_id = ?',
-        userId,
-      );
-      for (const workout of workouts) await queueWorkout(handle, workout.id, userId);
-      const sets = await handle.getAllAsync<{ id: number }>(
-        'SELECT id FROM workout_sets WHERE user_id = ?',
-        userId,
-      );
-      for (const set of sets) await queueSet(handle, set.id, userId);
-      const routines = await handle.getAllAsync<{ id: number }>(
-        'SELECT id FROM routines WHERE user_id = ?',
-        userId,
-      );
-      for (const routine of routines) await queueRoutine(handle, routine.id, userId);
-    } else {
-      for (const workout of localWorkouts) await queueWorkout(handle, workout.id, userId);
-      for (const set of localSets) await queueSet(handle, set.id, userId);
-      for (const routine of localRoutines) await queueRoutine(handle, routine.id, userId);
-    }
+    const workouts = await handle.getAllAsync<{ id: number }>(
+      'SELECT id FROM workouts WHERE user_id = ?',
+      userId,
+    );
+    for (const workout of workouts) await queueWorkout(handle, workout.id, userId);
+    const sets = await handle.getAllAsync<{ id: number }>(
+      'SELECT id FROM workout_sets WHERE user_id = ?',
+      userId,
+    );
+    for (const set of sets) await queueSet(handle, set.id, userId);
+    const routines = await handle.getAllAsync<{ id: number }>(
+      'SELECT id FROM routines WHERE user_id = ?',
+      userId,
+    );
+    for (const routine of routines) await queueRoutine(handle, routine.id, userId);
     await handle.runAsync('DELETE FROM sync_outbox WHERE user_id = ?', LOCAL_USER_ID);
+  });
+}
+
+export function getWorkoutDataUser() {
+  return activeUserId;
+}
+
+export async function clearDeletedAccountData(userId: string) {
+  const handle = await db();
+  await writeTransaction(handle, async () => {
+    await handle.runAsync('DELETE FROM sync_outbox WHERE user_id = ?', userId);
+    await handle.runAsync('DELETE FROM workout_sets WHERE user_id = ?', userId);
+    await handle.runAsync('DELETE FROM workouts WHERE user_id = ?', userId);
+    await handle.runAsync('DELETE FROM routines WHERE user_id = ?', userId);
   });
 }
 
@@ -547,19 +563,21 @@ export async function getPendingWorkoutWrites(userId: string, limit = 400) {
   const handle = await db();
   const rows = await handle.getAllAsync<{
     id: number;
+    revision: number;
     entity_type: WorkoutSyncWrite['entityType'];
     document_id: string;
     parent_document_id: string | null;
     operation: WorkoutSyncWrite['operation'];
     payload: string;
   }>(
-    `SELECT id, entity_type, document_id, parent_document_id, operation, payload
+    `SELECT id, revision, entity_type, document_id, parent_document_id, operation, payload
      FROM sync_outbox WHERE user_id = ? ORDER BY id LIMIT ?`,
     userId,
     limit,
   );
   return rows.map((row) => ({
     id: row.id,
+    revision: row.revision,
     entityType: row.entity_type,
     documentId: row.document_id,
     parentDocumentId: row.parent_document_id,
@@ -568,21 +586,26 @@ export async function getPendingWorkoutWrites(userId: string, limit = 400) {
   }));
 }
 
-export async function acknowledgeWorkoutWrites(ids: number[]) {
-  if (ids.length === 0) return;
+export async function acknowledgeWorkoutWrites(writes: Pick<WorkoutSyncWrite, 'id' | 'revision'>[]) {
+  if (writes.length === 0) return;
   const handle = await db();
-  await handle.runAsync(
-    `DELETE FROM sync_outbox WHERE id IN (${ids.map(() => '?').join(', ')})`,
-    ids,
-  );
+  await writeTransaction(handle, async () => {
+    for (const write of writes) {
+      await handle.runAsync(
+        'DELETE FROM sync_outbox WHERE id = ? AND revision = ?',
+        write.id,
+        write.revision,
+      );
+    }
+  });
 }
 
-export async function hasPendingWorkoutWrite(
+async function hasPendingWorkoutWrite(
+  handle: SQLiteDatabase,
   userId: string,
   entityType: WorkoutSyncWrite['entityType'],
   documentId: string,
 ) {
-  const handle = await db();
   const row = await handle.getFirstAsync<{ id: number }>(
     'SELECT id FROM sync_outbox WHERE user_id = ? AND entity_type = ? AND document_id = ?',
     userId,
@@ -601,8 +624,9 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     session: string;
     started_at: number;
     ended_at: number;
+    local_day_key: string | null;
   }>(
-    `SELECT id, sync_id, routine_name, session, started_at, ended_at
+    `SELECT id, sync_id, routine_name, session, started_at, ended_at, local_day_key
      FROM workouts WHERE user_id = ? AND ended_at IS NOT NULL
      ORDER BY started_at DESC`,
     userId,
@@ -659,6 +683,7 @@ export async function loadWorkoutHistory(userId: string): Promise<PastWorkout[]>
     routine: workout.routine_name,
     session: workout.session,
     startedAt: workout.started_at,
+    localDayKey: workout.local_day_key ?? localDayKey(new Date(workout.ended_at)),
     durationSec: Math.max(0, Math.round((workout.ended_at - workout.started_at) / 1000)),
     exercises: [...(grouped.get(workout.id)?.entries() ?? [])]
       .sort(([left], [right]) => left - right)
@@ -691,36 +716,38 @@ export async function applyRemoteWorkout(
   },
 ) {
   const handle = await db();
-  const endedAt = workout.endedAt ?? null;
-  await handle.runAsync(
-    `INSERT INTO workouts
-      (user_id, routine_id, routine_name, session, started_at, ended_at, sync_id,
-       exercise_plan_snapshot, timezone_at_completion, local_day_key, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(sync_id) DO UPDATE SET
-       user_id = excluded.user_id,
-       routine_id = excluded.routine_id,
-       routine_name = excluded.routine_name,
-       session = excluded.session,
-       started_at = excluded.started_at,
-       ended_at = excluded.ended_at,
-       exercise_plan_snapshot = excluded.exercise_plan_snapshot,
-       timezone_at_completion = excluded.timezone_at_completion,
-       local_day_key = excluded.local_day_key,
-       updated_at = excluded.updated_at
-     WHERE excluded.updated_at > workouts.updated_at`,
-    userId,
-    workout.routineId ?? '',
-    workout.routineNameSnapshot,
-    workout.sessionNameSnapshot,
-    workout.startedAt,
-    endedAt,
-    workout.id,
-    JSON.stringify(workout.exercisePlanSnapshot ?? []),
-    workout.timezoneAtCompletion ?? null,
-    workout.localDayKey ?? null,
-    workout.updatedAt,
-  );
+  await writeTransaction(handle, async () => {
+    if (activeUserId !== userId || await hasPendingWorkoutWrite(handle, userId, 'workout', workout.id)) return;
+    const endedAt = workout.endedAt ?? null;
+    await handle.runAsync(
+      `INSERT INTO workouts
+        (user_id, routine_id, routine_name, session, started_at, ended_at, sync_id,
+         exercise_plan_snapshot, timezone_at_completion, local_day_key, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, sync_id) DO UPDATE SET
+         user_id = excluded.user_id,
+         routine_id = excluded.routine_id,
+         routine_name = excluded.routine_name,
+         session = excluded.session,
+         started_at = excluded.started_at,
+         ended_at = excluded.ended_at,
+         exercise_plan_snapshot = excluded.exercise_plan_snapshot,
+         timezone_at_completion = excluded.timezone_at_completion,
+         local_day_key = excluded.local_day_key,
+         updated_at = excluded.updated_at`,
+      userId,
+      workout.routineId ?? '',
+      workout.routineNameSnapshot,
+      workout.sessionNameSnapshot,
+      workout.startedAt,
+      endedAt,
+      workout.id,
+      JSON.stringify(workout.exercisePlanSnapshot ?? []),
+      workout.timezoneAtCompletion ?? null,
+      workout.localDayKey ?? null,
+      workout.updatedAt,
+    );
+  });
 }
 
 export async function applyRemoteSet(
@@ -745,60 +772,65 @@ export async function applyRemoteSet(
       },
 ) {
   const handle = await db();
-  const parent = await handle.getFirstAsync<{ id: number }>(
-    'SELECT id FROM workouts WHERE sync_id = ? AND user_id = ?',
-    workoutDocumentId,
-    userId,
-  );
-  if (!parent) throw new Error(`Synced workout ${workoutDocumentId} is missing locally.`);
-  if ('deletedAt' in set) {
-    await handle.runAsync('DELETE FROM workout_sets WHERE sync_id = ?', set.id);
-    return;
-  }
-  if (set.measurementKind === 'reps' && set.reps === undefined) {
-    throw new Error(`Workout set ${set.id} is missing its repetition count.`);
-  }
-  if (set.measurementKind === 'timed' && set.durationSeconds === undefined) {
-    throw new Error(`Workout set ${set.id} is missing its timed duration.`);
-  }
-  const measurement = set.measurementKind === 'timed' ? set.durationSeconds! : set.reps!;
-  await handle.runAsync(
-    `INSERT INTO workout_sets
-      (workout_id, user_id, exercise, set_number, weight, reps, duration_ms, completed_at,
-       sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(sync_id) DO UPDATE SET
-       workout_id = excluded.workout_id,
-       user_id = excluded.user_id,
-       exercise = excluded.exercise,
-       set_number = excluded.set_number,
-       weight = excluded.weight,
-       reps = excluded.reps,
-       duration_ms = excluded.duration_ms,
-       completed_at = excluded.completed_at,
-       exercise_id = excluded.exercise_id,
-       exercise_order = excluded.exercise_order,
-       measurement_kind = excluded.measurement_kind,
-       duration_seconds = excluded.duration_seconds,
-       weight_unit = excluded.weight_unit,
-       updated_at = excluded.updated_at
-     WHERE excluded.updated_at > workout_sets.updated_at`,
-    parent.id,
-    userId,
-    set.exerciseNameSnapshot,
-    set.setNumber,
-    set.weight ?? 0,
-    measurement,
-    set.setDurationMs,
-    set.completedAt,
-    set.id,
-    set.exerciseId ?? null,
-    set.exerciseOrder,
-    set.measurementKind,
-    set.measurementKind === 'timed' ? measurement : null,
-    set.weightUnit ?? 'kg',
-    set.updatedAt,
-  );
+  await writeTransaction(handle, async () => {
+    if (activeUserId !== userId || await hasPendingWorkoutWrite(handle, userId, 'set', set.id)) return;
+    const parent = await handle.getFirstAsync<{ id: number }>(
+      'SELECT id FROM workouts WHERE sync_id = ? AND user_id = ?',
+      workoutDocumentId,
+      userId,
+    );
+    if (!parent) throw new Error(`Synced workout ${workoutDocumentId} is missing locally.`);
+    if ('deletedAt' in set) {
+      await handle.runAsync(
+        `DELETE FROM workout_sets WHERE sync_id = ? AND user_id = ?`,
+        set.id, userId,
+      );
+      return;
+    }
+    if (set.measurementKind === 'reps' && set.reps === undefined) {
+      throw new Error(`Workout set ${set.id} is missing its repetition count.`);
+    }
+    if (set.measurementKind === 'timed' && set.durationSeconds === undefined) {
+      throw new Error(`Workout set ${set.id} is missing its timed duration.`);
+    }
+    const measurement = set.measurementKind === 'timed' ? set.durationSeconds! : set.reps!;
+    await handle.runAsync(
+      `INSERT INTO workout_sets
+        (workout_id, user_id, exercise, set_number, weight, reps, duration_ms, completed_at,
+         sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, sync_id) DO UPDATE SET
+         workout_id = excluded.workout_id,
+         user_id = excluded.user_id,
+         exercise = excluded.exercise,
+         set_number = excluded.set_number,
+         weight = excluded.weight,
+         reps = excluded.reps,
+         duration_ms = excluded.duration_ms,
+         completed_at = excluded.completed_at,
+         exercise_id = excluded.exercise_id,
+         exercise_order = excluded.exercise_order,
+         measurement_kind = excluded.measurement_kind,
+         duration_seconds = excluded.duration_seconds,
+         weight_unit = excluded.weight_unit,
+         updated_at = excluded.updated_at`,
+      parent.id,
+      userId,
+      set.exerciseNameSnapshot,
+      set.setNumber,
+      set.weight ?? 0,
+      measurement,
+      set.setDurationMs,
+      set.completedAt,
+      set.id,
+      set.exerciseId ?? null,
+      set.exerciseOrder,
+      set.measurementKind,
+      set.measurementKind === 'timed' ? measurement : null,
+      set.weightUnit ?? 'kg',
+      set.updatedAt,
+    );
+  });
 }
 
 export async function applyRemoteRoutine(
@@ -820,38 +852,43 @@ export async function applyRemoteRoutine(
   },
 ) {
   const handle = await db();
-  if (routine.deletedAt) {
-    await handle.runAsync('DELETE FROM routines WHERE sync_id = ? AND user_id = ?', routine.id, userId);
-    return;
-  }
-  const exercises: Exercise[] = routine.exercises.map((exercise) => ({
-    ...(typeof exercise.exerciseId === 'string' ? { id: exercise.exerciseId } : {}),
-    name: exercise.nameSnapshot,
-    sets: exercise.targetSets,
-    reps: exercise.targetReps,
-  }));
-  await handle.runAsync(
-    `INSERT INTO routines
-      (user_id, name, summary, session, exercises, created_at, sync_id, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(sync_id) DO UPDATE SET
-       user_id = excluded.user_id,
-       name = excluded.name,
-       summary = excluded.summary,
-       session = excluded.session,
-       exercises = excluded.exercises,
-       created_at = excluded.created_at,
-       updated_at = excluded.updated_at
-     WHERE excluded.updated_at > routines.updated_at`,
-    userId,
-    routine.name,
-    routine.summary ?? null,
-    routine.session,
-    JSON.stringify(exercises),
-    routine.createdAt,
-    routine.id,
-    routine.updatedAt,
-  );
+  await writeTransaction(handle, async () => {
+    if (activeUserId !== userId || await hasPendingWorkoutWrite(handle, userId, 'routine', routine.id)) return;
+    if (routine.deletedAt) {
+      await handle.runAsync(
+        `DELETE FROM routines WHERE sync_id = ? AND user_id = ?`,
+        routine.id, userId,
+      );
+      return;
+    }
+    const exercises: Exercise[] = routine.exercises.map((exercise) => ({
+      ...(typeof exercise.exerciseId === 'string' ? { id: exercise.exerciseId } : {}),
+      name: exercise.nameSnapshot,
+      sets: exercise.targetSets,
+      reps: exercise.targetReps,
+    }));
+    await handle.runAsync(
+      `INSERT INTO routines
+        (user_id, name, summary, session, exercises, created_at, sync_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, sync_id) DO UPDATE SET
+         user_id = excluded.user_id,
+         name = excluded.name,
+         summary = excluded.summary,
+         session = excluded.session,
+         exercises = excluded.exercises,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at`,
+      userId,
+      routine.name,
+      routine.summary ?? null,
+      routine.session,
+      JSON.stringify(exercises),
+      routine.createdAt,
+      routine.id,
+      routine.updatedAt,
+    );
+  });
 }
 
 export type LoggedSet = {
@@ -887,7 +924,7 @@ export async function startWorkout(
     targetReps: exercise.reps,
   }));
   let workoutId = 0;
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     const now = Date.now();
     const syncId = Crypto.randomUUID();
     const savedRoutine = /^saved-(\d+)$/.exec(routine.id);
@@ -926,7 +963,9 @@ export async function logSet(
 ) {
   const handle = await db();
   let setId = 0;
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
+    const workout = await handle.getFirstAsync('SELECT id FROM workouts WHERE id = ? AND user_id = ?', workoutId, userId);
+    if (!workout) throw new Error('This workout is no longer available for this account.');
     const updatedAt = Date.now();
     const result = await handle.runAsync(
       `INSERT INTO workout_sets
@@ -960,7 +999,7 @@ export async function logSet(
 export async function deleteSets(ids: number[], userId = activeUserId ?? LOCAL_USER_ID) {
   if (ids.length === 0) return;
   const handle = await db();
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     const rows = await handle.getAllAsync<{
       sync_id: string;
       workout_sync_id: string;
@@ -998,14 +1037,13 @@ export async function finishWorkout(
 ) {
   const handle = await db();
   const date = new Date(endedAt);
-  const localDayKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     await handle.runAsync(
       `UPDATE workouts SET ended_at = ?, timezone_at_completion = ?, local_day_key = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
       endedAt,
       Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      localDayKey,
+      localDayKey(date),
       Date.now(),
       workoutId,
       userId,
@@ -1018,8 +1056,8 @@ export async function finishWorkout(
 /** The most recent set of an exercise, to start the weight and reps where the user left off. */
 export async function lastSetOf(exercise: string, userId = activeUserId ?? LOCAL_USER_ID) {
   const handle = await db();
-  return handle.getFirstAsync<{ weight: number; reps: number; completed_at: number }>(
-    `SELECT weight, reps, completed_at FROM workout_sets
+  return handle.getFirstAsync<{ weight: number; weight_unit: 'kg' | 'lb'; reps: number; completed_at: number }>(
+    `SELECT weight, weight_unit, reps, completed_at FROM workout_sets
      WHERE user_id = ? AND exercise = ?
      ORDER BY completed_at DESC LIMIT 1`,
     userId,
@@ -1034,7 +1072,7 @@ export async function persistRoutine(
 ) {
   const handle = await db();
   let rowId = 0;
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     const now = Date.now();
     const result = await handle.runAsync(
       `INSERT INTO routines
@@ -1087,7 +1125,7 @@ export async function loadSavedRoutines(userId = activeUserId ?? LOCAL_USER_ID):
 /** Removes a stored routine by its row id (the number in a loaded routine's `saved-<id>`). */
 export async function deleteStoredRoutine(rowId: number, userId = activeUserId ?? LOCAL_USER_ID) {
   const handle = await db();
-  await handle.withTransactionAsync(async () => {
+  await writeTransaction(handle, async () => {
     const row = await handle.getFirstAsync<{ sync_id: string }>(
       'SELECT sync_id FROM routines WHERE id = ? AND user_id = ?',
       rowId,

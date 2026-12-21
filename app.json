@@ -40,20 +40,6 @@
         }
       ],
       "expo-web-browser",
-      [
-        "@appeeky/expo-healthkit",
-        {
-          "healthSharePermission": "Allow Upward to read workout sessions, body weight, height, active calories, and heart rate.",
-          "healthUpdatePermission": false,
-          "healthConnectPermissions": [
-            "READ_EXERCISE",
-            "READ_WEIGHT",
-            "READ_HEIGHT",
-            "READ_ACTIVE_CALORIES_BURNED",
-            "READ_HEART_RATE"
-          ]
-        }
-      ],
       "expo-sharing"
     ],
     "experiments": {

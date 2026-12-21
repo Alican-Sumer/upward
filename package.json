@@ -3,12 +3,11 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
-    "@appeeky/expo-healthkit": "^0.4.2",
     "@expo-google-fonts/inter": "^0.4.3",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "expo": "~58.1.4",
     "expo-apple-authentication": "~58.0.3",
-    "expo-auth-session": "~58.0.20",
     "expo-blur": "~58.0.7",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
@@ -59,7 +58,8 @@
     "build": "npm run typecheck && expo export --platform web",
     "test:unit": "vitest run tests/unit",
     "test:rules": "firebase emulators:exec --project demo-upward --only firestore \"vitest run tests/firestore.rules.test.ts\"",
-    "test": "npm run test:unit && npm run test:rules"
+    "test": "npm run test:unit && npm run test:rules",
+    "eas-build-post-install": "node scripts/validate-build-config.cjs"
   },
   "private": true,
   "engines": {

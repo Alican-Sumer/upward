@@ -83,7 +83,7 @@ function bestSet(exercise: PastExercise) {
 
 function useWorkoutHistory() {
   const { user, workoutSyncRevision } = useAuth();
-  const [workouts, setWorkouts] = useState<PastWorkout[]>([]);
+  const [history, setHistory] = useState<{ uid?: string; workouts: PastWorkout[] }>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const userId = user?.uid;
@@ -94,7 +94,7 @@ function useWorkoutHistory() {
     result
       .then((saved) => {
         if (active) {
-          setWorkouts(saved);
+          setHistory({ uid: userId, workouts: saved });
           setError(null);
         }
       })
@@ -116,7 +116,7 @@ function useWorkoutHistory() {
     };
   }, [userId, workoutSyncRevision]);
 
-  return { workouts, loading, error, userId };
+  return { workouts: history?.uid === userId ? history?.workouts ?? [] : [], loading, error, userId };
 }
 
 /** Content rises in as the screen opens, like the live workout screen. */

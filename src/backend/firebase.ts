@@ -70,6 +70,14 @@ function readFirebaseConfig(): FirebaseOptions {
     );
   }
 
+  const usesEmulators = process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATORS === 'true';
+  if (usesEmulators && process.env.EXPO_PUBLIC_UPWARD_ENV === 'production') {
+    throw new FirebaseConfigurationError('Production builds cannot use Firebase emulators.');
+  }
+  if (usesEmulators !== !!required.projectId?.startsWith('demo-')) {
+    throw new FirebaseConfigurationError('Use a demo Firebase project for emulators and an Upward cloud project for live services.');
+  }
+
   return {
     apiKey: required.apiKey,
     authDomain: required.authDomain,

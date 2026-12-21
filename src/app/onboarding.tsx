@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from 'firebase/functions';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,8 +21,6 @@ import { useTheme } from '../components/providers/ThemeProvider';
 import {
   validateOnboardingAnswers,
   type GenderChoice,
-  type HealthIntegrationInput,
-  type HealthScope,
   type HeightUnit,
   type OnboardingAnswers,
   type WeightUnit,
@@ -49,13 +48,7 @@ type Draft = {
 };
 
 const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'legs', 'core'];
-const ANDROID_PERMISSIONS: Record<HealthScope, string> = {
-  workoutSessions: 'android.permission.health.READ_EXERCISE',
-  bodyWeight: 'android.permission.health.READ_WEIGHT',
-  height: 'android.permission.health.READ_HEIGHT',
-  activeEnergy: 'android.permission.health.READ_ACTIVE_CALORIES_BURNED',
-  heartRate: 'android.permission.health.READ_HEART_RATE',
-};
+
 
 function defaultHeightUnit(): HeightUnit {
   const locale = Intl.NumberFormat().resolvedOptions().locale;
@@ -94,12 +87,6 @@ export default function OnboardingRoute() {
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [healthIntegration, setHealthIntegration] = useState<HealthIntegrationInput>(() => ({
-    platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
-    permissionStatus: 'notRequested',
-    consentStatus: 'notRequested',
-    grantedScopes: [],
-  }));
   const storageKey = `upward:onboarding:${user?.uid ?? 'unknown'}`;
 
   useEffect(() => {
@@ -142,81 +129,6 @@ export default function OnboardingRoute() {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
-  async function connectHealthData() {
-    setErrorMessage(null);
-    if (Platform.OS === 'web') {
-      setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const HealthKit = await import('@appeeky/expo-healthkit');
-      if (!HealthKit.isAvailable()) {
-        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
-        return;
-      }
-
-      const healthScopeTypes: { scope: HealthScope; type: string }[] = [
-        { scope: 'workoutSessions', type: HealthKit.WorkoutType.workout },
-        { scope: 'bodyWeight', type: HealthKit.QuantityType.bodyMass },
-        { scope: 'height', type: HealthKit.QuantityType.height },
-        { scope: 'activeEnergy', type: HealthKit.QuantityType.activeEnergyBurned },
-        { scope: 'heartRate', type: HealthKit.QuantityType.heartRate },
-      ];
-      const supportedTypes = new Set(HealthKit.getSupportedTypes());
-      const availableScopes = healthScopeTypes.filter(({ type }) => supportedTypes.has(type));
-      if (availableScopes.length === 0) {
-        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
-        return;
-      }
-
-      await HealthKit.requestAuthorization({
-        toRead: availableScopes.map(({ type }) => type),
-        toShare: [],
-      });
-      if (Platform.OS === 'android') {
-        const permissions = new Set(await HealthKit.getGrantedPermissions());
-        const grantedScopes = availableScopes
-          .filter(({ scope }) => permissions.has(ANDROID_PERMISSIONS[scope]))
-          .map(({ scope }) => scope);
-        setHealthIntegration((current) => ({
-          ...current,
-          permissionStatus:
-            grantedScopes.length === 0
-              ? 'denied'
-              : grantedScopes.length === availableScopes.length
-                ? 'granted'
-                : 'partial',
-          consentStatus: 'requested',
-          grantedScopes,
-        }));
-      } else {
-        setHealthIntegration((current) => ({
-          ...current,
-          permissionStatus: 'unknown',
-          consentStatus: 'requested',
-          grantedScopes: [],
-        }));
-      }
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("Cannot find native module 'ExpoHealthKit'")) {
-        setHealthIntegration((current) => ({ ...current, permissionStatus: 'unavailable' }));
-        return;
-      }
-      console.error('Could not request health permissions', error);
-      setHealthIntegration((current) => ({
-        ...current,
-        permissionStatus: 'unknown',
-        consentStatus: 'requested',
-        grantedScopes: [],
-      }));
-      setErrorMessage('Health access was not connected. You can still enter your measurements manually.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function submitOnboarding() {
     if (!user || busy) return;
     setBusy(true);
@@ -256,7 +168,6 @@ export default function OnboardingRoute() {
       await complete({
         answers,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        healthIntegration,
       });
       await AsyncStorage.removeItem(storageKey);
     } catch (error) {
@@ -407,36 +318,7 @@ export default function OnboardingRoute() {
           />
         </Section>
 
-        <Section title="Health data (optional)" styles={styles}>
-          <Text style={styles.help}>
-            We only request read access to workouts, weight, height, active calories, and heart rate.
-            You can continue with manual entry if you decline.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void connectHealthData()}
-            style={[styles.secondaryButton, busy && styles.disabled]}
-          >
-            <Text style={styles.secondaryText}>
-              {healthIntegration.permissionStatus === 'unavailable'
-                ? 'Health data unavailable'
-                : healthIntegration.consentStatus === 'requested'
-                ? healthIntegration.permissionStatus === 'unknown'
-                  ? 'Health access requested'
-                  : `Health access: ${healthIntegration.permissionStatus}`
-                : 'Connect health data'}
-            </Text>
-          </Pressable>
-          {healthIntegration.permissionStatus === 'unavailable' && (
-            <Text style={styles.help}>
-              {Platform.OS === 'web'
-                ? 'Health data connections are available in the iOS or Android app.'
-                : 'This app build does not include HealthKit or Health Connect. Use a development build to connect; you can still enter measurements manually.'}
-            </Text>
-          )}
-          <Text style={styles.help}>Your health information is private and is never shared socially.</Text>
-        </Section>
+
 
         {draftError && <Text accessibilityRole="alert" style={styles.error}>{draftError}</Text>}
         {errorMessage && <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text>}
@@ -448,6 +330,7 @@ export default function OnboardingRoute() {
         >
           {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>Save and continue</Text>}
         </Pressable>
+        <Link href="/account" style={styles.help}>Account settings</Link>
       </ScrollView>
     </KeyboardAvoidingView>
   );

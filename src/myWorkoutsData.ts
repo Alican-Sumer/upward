@@ -17,12 +17,13 @@ export type PastWorkout = {
   routine: string;
   session: string;
   startedAt: number;
+  localDayKey?: string;
   durationSec: number;
   exercises: PastExercise[];
 };
 
 export function workoutDate(workout: PastWorkout) {
-  return new Date(workout.startedAt);
+  return workout.localDayKey ? new Date(`${workout.localDayKey}T12:00:00`) : new Date(workout.startedAt);
 }
 
 export function workoutTotals(workout: PastWorkout) {

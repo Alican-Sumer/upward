@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import {
   getIdTokenResult,
   onIdTokenChanged,
@@ -18,10 +20,11 @@ import {
 
 import { getFirebaseServices, type FirebaseServices } from '../../backend/firebase';
 import { syncWorkoutData } from '../../backend/workoutSync';
-import { refreshSavedRoutines } from '../../savedRoutines';
+import { clearSavedRoutines, refreshSavedRoutines } from '../../savedRoutines';
 import {
   claimWorkoutDataForUser,
   clearWorkoutDataUser,
+  getWorkoutDataUser,
   setWorkoutDataUser,
   subscribeWorkoutDataChanges,
 } from '../../workoutHistory';
@@ -39,12 +42,16 @@ type AuthContextValue = {
   workoutSyncing: boolean;
   workoutSyncRevision: number;
   reloadProfile: () => Promise<void>;
-  refreshEntitlements: () => Promise<boolean>;
+  refreshEntitlements: (waitForDelivery?: boolean) => Promise<boolean>;
   retryWorkoutSync: () => Promise<void>;
 };
 
 const ENTITLEMENT_REFRESH_ATTEMPTS = 6;
 const ENTITLEMENT_REFRESH_DELAY_MS = 2_000;
+
+const syncByUser = new Map<string, Promise<void>>();
+
+export const accountCacheKey = (uid: string) => `upward:account:${uid}`;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -69,80 +76,133 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let stopProfile: (() => void) | null = null;
     let stopAuth: (() => void) | null = null;
     let identityGeneration = 0;
+    let cachedProfile: DocumentData | null = null;
+    let verifiedUntil = 0;
+    let entitlementRevision = 0;
+    let expirationTimer: ReturnType<typeof setTimeout> | undefined;
+
     void Promise.resolve()
       .then(getFirebaseServices)
       .then((firebase) => {
         if (!active) return;
         servicesRef.current = firebase;
         stopAuth = onIdTokenChanged(firebase.auth, async (currentUser) => {
-          const previousUid = activeUidRef.current;
-          activeUidRef.current = currentUser?.uid ?? null;
-          if (!currentUser || (previousUid && previousUid !== currentUser.uid)) {
-            clearWorkoutDataUser();
-          }
-          const generation = ++identityGeneration;
-          stopProfile?.();
-          stopProfile = null;
           if (!active) return;
-          setUser(currentUser);
-          setProfile(null);
-          setHasPremium(false);
-          setProfileError(null);
           setInitialized(true);
           setLoading(false);
-
-          if (!currentUser) {
+          const uid = currentUser?.uid ?? null;
+          const changed = activeUidRef.current !== uid;
+          const generation = changed ? ++identityGeneration : identityGeneration;
+          const current = () => active && identityGeneration === generation;
+          if (changed) {
+            activeUidRef.current = uid;
+            cachedProfile = null;
+            verifiedUntil = 0;
+            clearTimeout(expirationTimer);
+            stopProfile?.();
+            stopProfile = null;
             clearWorkoutDataUser();
-            setProfileLoading(false);
-            return;
+            clearSavedRoutines();
+            setUser(currentUser);
+            setProfile(null);
+            setHasPremium(false);
+            setProfileError(null);
+            setProfileLoading(uid !== null);
+          }
+          if (!currentUser) return;
+
+          const cacheKey = accountCacheKey(currentUser.uid);
+          const saveCache = () => AsyncStorage.setItem(cacheKey, JSON.stringify({
+            profile: cachedProfile,
+            verifiedUntil,
+          })).catch(() => {});
+          const revision = ++entitlementRevision;
+          const applyPremium = () => {
+            setHasPremium(verifiedUntil > Date.now());
+            clearTimeout(expirationTimer);
+            if (verifiedUntil > Date.now()) {
+              expirationTimer = setTimeout(() => {
+                if (!current()) return;
+                // An online session ordinarily refreshes its Firebase token before expiration.
+                setHasPremium(false);
+              }, verifiedUntil - Date.now());
+            }
+          };
+
+          if (changed) {
+            try {
+              const raw = await AsyncStorage.getItem(cacheKey);
+              if (!current()) return;
+              if (raw) {
+                const cached = JSON.parse(raw);
+                cachedProfile = cached.profile ?? null;
+                verifiedUntil = typeof cached.verifiedUntil === 'number' ? cached.verifiedUntil : 0;
+              }
+            } catch {
+              // A corrupt or inaccessible cache is handled like a fresh installation.
+            }
+            try {
+              await claimWorkoutDataForUser(currentUser.uid);
+              if (!current()) return;
+              setWorkoutDataUser(currentUser.uid);
+              await refreshSavedRoutines(currentUser.uid);
+              if (!current()) return;
+            } catch (error) {
+              if (!current()) return;
+              setProfileError(error instanceof Error ? error.message : 'Could not open local workout data.');
+              setProfileLoading(false);
+              return;
+            }
+            setProfile(cachedProfile);
+            if (revision === entitlementRevision) applyPremium();
+            if (cachedProfile) setProfileLoading(false);
+
+            stopProfile = onSnapshot(
+              doc(firebase.db, 'users', currentUser.uid),
+              { includeMetadataChanges: true },
+              (snapshot) => {
+                if (!current()) return;
+                if (snapshot.metadata.fromCache && !snapshot.exists()) return;
+                const data = snapshot.data();
+                cachedProfile = data ? {
+                  displayName: data.displayName,
+                  weightUnit: data.weightUnit,
+                  onboarding: { status: data.onboarding?.status },
+                } : null;
+                setProfile(data ?? null);
+                setProfileError(null);
+                setProfileLoading(false);
+                void saveCache();
+              },
+              () => {
+                if (!current()) return;
+                if (!cachedProfile) setProfileError('Your account profile could not be loaded. Check your connection and try again.');
+                setProfileLoading(false);
+              },
+            );
+
+            if (!cachedProfile) {
+              void Network.getNetworkStateAsync().then((network) => {
+                if (!current() || cachedProfile) return;
+                if (network.isConnected === false || network.isInternetReachable === false) {
+                  setProfileError('Connect to the internet to set up this account on this device.');
+                  setProfileLoading(false);
+                }
+              }).catch(() => {});
+            }
           }
 
-          setProfileLoading(true);
           try {
-            await claimWorkoutDataForUser(currentUser.uid);
-            if (!active || generation !== identityGeneration) return;
-            setWorkoutDataUser(currentUser.uid);
-          } catch (ownershipError) {
-            if (active && generation === identityGeneration) {
-              console.error('Could not link local workout data to the signed-in account', ownershipError);
-              setProfileError(
-                ownershipError instanceof Error
-                  ? ownershipError.message
-                  : 'Workout data could not be linked to this account.',
-              );
-              setProfileLoading(false);
-            }
-            return;
+            const token = await getIdTokenResult(currentUser);
+            if (!current() || revision !== entitlementRevision) return;
+            const entitlements = token.claims.revenueCatEntitlements;
+            verifiedUntil = Array.isArray(entitlements) && entitlements.includes('premium')
+              ? Date.parse(token.expirationTime) : 0;
+            applyPremium();
+            void saveCache();
+          } catch {
+            if (current() && revision === entitlementRevision) applyPremium();
           }
-          try {
-            const tokenResult = await getIdTokenResult(currentUser);
-            if (!active || generation !== identityGeneration) return;
-            const entitlements = tokenResult.claims.revenueCatEntitlements;
-            setHasPremium(Array.isArray(entitlements) && entitlements.includes('premium'));
-          } catch (tokenError) {
-            if (active && generation === identityGeneration) {
-              setProfileError(
-                tokenError instanceof Error
-                  ? `Could not read subscription status: ${tokenError.message}`
-                  : 'Could not read subscription status.',
-              );
-            }
-          }
-
-          stopProfile = onSnapshot(
-            doc(firebase.db, 'users', currentUser.uid),
-            (snapshot) => {
-              if (!active || generation !== identityGeneration) return;
-              setProfile(snapshot.exists() ? snapshot.data() : null);
-              setProfileLoading(false);
-            },
-            (profileError) => {
-              if (!active || generation !== identityGeneration) return;
-              console.error('Could not load the signed-in user profile', profileError);
-              setProfileError('Your account profile could not be loaded. Check your connection and try again.');
-              setProfileLoading(false);
-            },
-          );
         });
       })
       .catch((initializationError: unknown) => {
@@ -158,6 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      clearTimeout(expirationTimer);
       stopProfile?.();
       stopAuth?.();
     };
@@ -172,52 +233,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let active = true;
-    let running = false;
-    let rerunAfterCurrent = false;
+    let requested = false;
+    let wantsPull = false;
+    let wantsRun = false;
     const services = servicesRef.current;
-    const sync = async () => {
-      if (running) {
-        rerunAfterCurrent = true;
-        return;
-      }
-      running = true;
-      rerunAfterCurrent = false;
-      setWorkoutSyncing(true);
-      setWorkoutSyncError(null);
-      try {
-        const network = await Network.getNetworkStateAsync();
-        if (network.isConnected === false || network.isInternetReachable === false) return;
-        await syncWorkoutData(services.db, user.uid, hasPremium);
-        await refreshSavedRoutines(user.uid);
-      } catch (syncError) {
-        console.error('Workout data synchronization failed', syncError);
-        if (active) {
-          setWorkoutSyncError(
-            syncError instanceof Error
-              ? syncError.message
-              : 'Workout data could not be synchronized. It remains saved on this device.',
-          );
-        }
-      } finally {
-        running = false;
-        if (active) {
+    const uid = user.uid;
+    const current = () => active && services.auth.currentUser?.uid === uid && getWorkoutDataUser() === uid;
+    const sync = async (pull: boolean) => {
+      wantsPull ||= pull;
+      wantsRun = true;
+      if (requested) return;
+      requested = true;
+      const previous = syncByUser.get(uid);
+      const task = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
+        if (!current()) return;
+        setWorkoutSyncing(true);
+        setWorkoutSyncError(null);
+        do {
+          const fetchRemote = wantsPull;
+          wantsPull = false;
+          wantsRun = false;
+          const network = await Network.getNetworkStateAsync();
+          if (network.isConnected === false || network.isInternetReachable === false || !current()) return;
+          await syncWorkoutData(services.db, uid, hasPremium, fetchRemote, current);
+          if (current()) await refreshSavedRoutines(uid);
+        } while (wantsRun && current());
+      }).catch((error) => {
+        if (current()) setWorkoutSyncError(
+          error instanceof Error ? error.message : 'Workout synchronization failed. Your changes are saved on this device.',
+        );
+      }).finally(() => {
+        requested = false;
+        if (syncByUser.get(uid) === task) syncByUser.delete(uid);
+        if (current()) {
           setWorkoutSyncRevision((revision) => revision + 1);
           setWorkoutSyncing(false);
-          if (rerunAfterCurrent) void sync();
         }
-      }
+      });
+      syncByUser.set(uid, task);
+      await task;
     };
-    syncRunRef.current = sync;
-    void sync();
+    syncRunRef.current = () => sync(true);
+    void sync(true);
     const subscription = Network.addNetworkStateListener((state) => {
-      if (state.isConnected && state.isInternetReachable !== false) void sync();
+      if (state.isConnected && state.isInternetReachable !== false) void sync(true);
     });
-    const unsubscribeChanges = subscribeWorkoutDataChanges(() => void sync());
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void getIdTokenResult(user, true).catch(() => {});
+        void sync(true);
+      }
+    });
+    const unsubscribeChanges = subscribeWorkoutDataChanges(() => void sync(false));
 
     return () => {
       active = false;
       syncRunRef.current = null;
       subscription.remove();
+      foreground.remove();
       unsubscribeChanges();
     };
   }, [hasProfile, hasPremium, user]);
@@ -247,17 +320,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await syncRunRef.current?.();
   }, []);
 
-  const refreshEntitlements = useCallback(async () => {
+  const refreshEntitlements = useCallback(async (waitForDelivery = true) => {
     const currentUser = servicesRef.current?.auth.currentUser;
     if (!currentUser) throw new Error('Sign in before refreshing subscription access.');
 
-    for (let attempt = 0; attempt < ENTITLEMENT_REFRESH_ATTEMPTS; attempt += 1) {
+    const attempts = waitForDelivery ? ENTITLEMENT_REFRESH_ATTEMPTS : 1;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       const tokenResult = await getIdTokenResult(currentUser, true);
       const entitlements = tokenResult.claims.revenueCatEntitlements;
       const isPremium = Array.isArray(entitlements) && entitlements.includes('premium');
+      if (servicesRef.current?.auth.currentUser !== currentUser) return false;
       setHasPremium(isPremium);
       if (isPremium) return true;
-      if (attempt < ENTITLEMENT_REFRESH_ATTEMPTS - 1) {
+      if (attempt < attempts - 1) {
         await new Promise((resolve) => setTimeout(resolve, ENTITLEMENT_REFRESH_DELAY_MS));
       }
     }
