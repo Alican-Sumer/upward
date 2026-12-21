@@ -33,10 +33,19 @@ import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from '../../routines';
 import { saveRoutine } from '../../savedRoutines';
 import { Stepper } from './Stepper';
+import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
-import { deleteSets, finishWorkout, lastSetOf, logSet, startWorkout } from '../../workoutHistory';
+import {
+  deleteSets,
+  finishWorkout,
+  lastSetOf,
+  logSet,
+  LOCAL_USER_ID,
+  startWorkout,
+  type LoggedSet,
+} from '../../workoutHistory';
 
 const MAX_FONT_SCALE = 1.15;
 // A rough planning figure per remaining set, including rest.
@@ -47,9 +56,6 @@ const FREESTYLE_SETS_PER_ROW = 5;
 // A freestyle workout can use anything, so Add Exercise offers the whole library.
 const ALL_EQUIPMENT = new Set(EQUIPMENT.map((item) => item.id));
 
-// Weight is logged in one unit for now; switch both together to change it.
-const WEIGHT_UNIT = 'kg';
-const WEIGHT_STEP = 2.5;
 // An empty Olympic bar, for loaded lifts the user has never logged.
 const DEFAULT_WEIGHT = 20;
 // Moves that are usually done with just bodyweight start at zero ("BW").
@@ -91,16 +97,16 @@ function targetReps(exercise: Exercise) {
   return match ? Number(match[0]) : 10;
 }
 
-function startingWeight(exercise: Exercise, category: Routine['category']) {
+function startingWeight(exercise: Exercise, category: Routine['category'], unit: 'kg' | 'lb') {
   if (category === 'bodyweight') return 0;
   return BODYWEIGHT_MOVE.test(exercise.name) && !/weighted/i.test(exercise.name)
     ? 0
-    : DEFAULT_WEIGHT;
+    : unit === 'lb' ? 45 : DEFAULT_WEIGHT;
 }
 
-function formatWeight(weight: number) {
+function formatWeight(weight: number, unit: 'kg' | 'lb') {
   if (weight === 0) return 'BW';
-  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${WEIGHT_UNIT}`;
+  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${unit}`;
 }
 
 /** The rep count the user did most often, as a saved routine's target. */
@@ -122,6 +128,9 @@ type Props = {
 
 /** The live workout: a running clock up top, then the exercise and set you're on. */
 export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
+  const { user, profile } = useAuth();
+  const [userId] = useState(user?.uid ?? LOCAL_USER_ID);
+  const [weightUnit] = useState<'kg' | 'lb'>(profile?.weightUnit === 'lb' ? 'lb' : 'kg');
   const { colors } = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -145,7 +154,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
 
   // What the user actually lifted on the set they're about to complete.
   const [weight, setWeight] = useState(() =>
-    exercises[0] ? startingWeight(exercises[0], routine.category) : DEFAULT_WEIGHT,
+    exercises[0] ? startingWeight(exercises[0], routine.category, weightUnit) : 0,
   );
   const [reps, setReps] = useState(() => (exercises[0] ? targetReps(exercises[0]) : 10));
   // The most recent time this exercise was done, from the saved history.
@@ -154,9 +163,9 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   // The workout row is created up front so each set can be saved the moment it's done.
   const workoutId = useRef<Promise<number> | null>(null);
   useEffect(() => {
-    workoutId.current ??= startWorkout(routine, startedAt);
+    workoutId.current ??= startWorkout(routine, startedAt, userId);
     workoutId.current.catch((error) => console.warn('Could not save the workout', error));
-  }, [routine, startedAt]);
+  }, [routine, startedAt, userId]);
 
   const current = exercises[exerciseIndex];
   const logged = sessionLog[exerciseIndex] ?? [];
@@ -173,11 +182,14 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   useEffect(() => {
     if (!current) return;
     let cancelled = false;
-    lastSetOf(current.name)
+    lastSetOf(current.name, userId)
       .then((previous) => {
         if (cancelled) return;
-        setLastTime(previous ? { weight: previous.weight, reps: previous.reps } : null);
-        setWeight(previous ? previous.weight : startingWeight(current, routine.category));
+        const lastWeight = previous
+          ? Math.round(previous.weight * (previous.weight_unit === weightUnit ? 1 : weightUnit === 'kg' ? 0.45359237 : 2.20462262) * 10) / 10
+          : null;
+        setLastTime(previous && lastWeight !== null ? { weight: lastWeight, reps: previous.reps } : null);
+        setWeight(lastWeight ?? startingWeight(current, routine.category, weightUnit));
         // A planned routine sets its own rep target; freestyle picks up where you left off.
         if (freestyle && previous) setReps(previous.reps);
       })
@@ -185,7 +197,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [current, routine.category, freestyle]);
+  }, [current, routine.category, freestyle, userId, weightUnit]);
 
   // Freestyle's set bars are sized so five fill a row, like a typical planned exercise.
   const [trackWidth, setTrackWidth] = useState(0);
@@ -211,16 +223,20 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       }));
     }
     const finishedAt = Date.now();
-    const set = {
+    const set: LoggedSet = {
       exercise: current.name,
       setNumber: setIndex + 1,
       weight,
       reps,
       durationMs: finishedAt - setStartedAt,
       completedAt: finishedAt,
+      exerciseId: current.id,
+      exerciseOrder: exerciseIndex,
+      measurementKind: isTimed(current) ? 'timed' : 'reps',
+      weightUnit,
     };
     const id = workoutId.current
-      ?.then((workout) => logSet(workout, set))
+      ?.then((workout) => logSet(workout, set, userId))
       .catch((error) => {
         console.warn('Could not save the set', error);
         return undefined;
@@ -242,7 +258,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
       setLastTime(null);
       if (next) {
         setReps(targetReps(next));
-        setWeight(startingWeight(next, routine.category));
+        setWeight(startingWeight(next, routine.category, weightUnit));
       }
     }
   };
@@ -259,7 +275,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     setSetIndex(log[index]?.length ?? 0);
     setLastTime(null);
     setReps(targetReps(exercise));
-    setWeight(startingWeight(exercise, routine.category));
+    setWeight(startingWeight(exercise, routine.category, weightUnit));
     setSetStartedAt(Date.now());
   };
   // Freestyle: each exercise has an ✕ that removes it (and its logged sets) after a confirm.
@@ -267,7 +283,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   const removeExercise = (index: number) => {
     const ids = (sessionLog[index] ?? []).map((set) => set.id);
     Promise.all(ids)
-      .then((saved) => deleteSets(saved.filter((id): id is number => id !== undefined)))
+      .then((saved) => deleteSets(saved.filter((id): id is number => id !== undefined), userId))
       .catch((error) => console.warn('Could not delete the sets', error));
 
     const list = exercises.filter((_, i) => i !== index);
@@ -294,6 +310,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
     if (picked.length === 0) return;
     // Each library exercise brings a sensible starting prescription (e.g. 3 × 10, 2 × 30 s).
     const added: Exercise[] = picked.map((item) => ({
+      id: item.id,
       name: item.name,
       sets: item.sets,
       reps: item.reps,
@@ -353,7 +370,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
   const endWorkout = () => {
     const endedAt = Date.now();
     workoutId.current
-      ?.then((id) => finishWorkout(id, endedAt))
+      ?.then((id) => finishWorkout(id, endedAt, userId))
       .catch((error) => console.warn('Could not save the workout', error));
     if (freestyle && setsDone > 0) {
       // A freestyle session has no last planned set, so it celebrates here instead.
@@ -475,7 +492,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                   <View style={styles.statDivider} />
                   <Stat label="Exercises" value={String(loggedExercises.length)} />
                   <View style={styles.statDivider} />
-                  <Stat label="Volume" value={`${formatNumber(volume)} ${WEIGHT_UNIT}`} />
+                  <Stat label="Volume" value={`${formatNumber(volume)} ${weightUnit}`} />
                 </>
               ) : (
                 <>
@@ -530,11 +547,11 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                 <Text style={styles.exerciseTarget} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                   {freestyle
                     ? lastTime
-                      ? `Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                      ? `Last time ${formatWeight(lastTime.weight, weightUnit)} × ${lastTime.reps}`
                       : `Suggested ${current.sets} × ${target(current)} · log as many as you like`
                     : `${current.sets} sets · ${target(current)}${
                         lastTime
-                          ? ` · Last time ${formatWeight(lastTime.weight)} × ${lastTime.reps}`
+                          ? ` · Last time ${formatWeight(lastTime.weight, weightUnit)} × ${lastTime.reps}`
                           : ''
                       }`}
                 </Text>
@@ -561,9 +578,9 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                     label="Weight"
                     value={weight}
                     onChange={setWeight}
-                    step={WEIGHT_STEP}
+                    step={weightUnit === 'lb' ? 5 : 2.5}
                     max={1000}
-                    unit={WEIGHT_UNIT}
+                    unit={weightUnit}
                     format={(value) => (value === 0 ? 'BW' : null)}
                   />
                   <Stepper
@@ -677,7 +694,7 @@ export function ActiveWorkoutScreen({ routine, onFinish }: Props) {
                     index={i + 1}
                     name={exercise.name}
                     detail={`${sets.length} ${sets.length === 1 ? 'set' : 'sets'} · top ${formatWeight(
-                      Math.max(...sets.map((set) => set.weight)),
+                      Math.max(...sets.map((set) => set.weight)), weightUnit,
                     )}`}
                     onPress={() => goToExercise(i)}
                     onRemove={() => setPendingRemoval(i)}

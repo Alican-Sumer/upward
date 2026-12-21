@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -51,6 +51,8 @@ export default function SettingsRoute() {
         </Text>
         <View style={styles.headerSpacer} />
       </View>
+
+      <Link href="/account" style={styles.sectionTitle}>Account and subscription</Link>
 
       <Text style={styles.sectionTitle}>Appearance</Text>
       <Text style={styles.sectionDescription}>Choose how Upward looks on this device.</Text>

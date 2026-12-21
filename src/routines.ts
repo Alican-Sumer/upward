@@ -2,6 +2,7 @@
 // session; "Your Routines" is mock data until saved routines exist.
 
 export type Exercise = {
+  id?: string;
   name: string;
   sets: number;
   /** Target per set, as lifters write it: "5", "8–12", "AMRAP", "45 s". */

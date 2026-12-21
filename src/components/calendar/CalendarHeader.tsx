@@ -12,7 +12,9 @@ import {
 } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronRightIcon, ProfileIcon } from '../common/icons';
-import { CURRENT_STREAK, isStreakDay } from '../../streakData';
+import { localDayKey, workoutStreak } from '../../workoutDays';
+import { useAuth } from '../providers/AuthProvider';
+import { useWorkoutDays } from '../providers/useWorkoutDays';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, shadows, type ThemeColors } from '../../theme';
 
@@ -48,7 +50,7 @@ export const CALENDAR_CLOSED_HEIGHT =
 
 type Day = { date: Date; inMonth: boolean; isToday: boolean; isStreak: boolean };
 
-function buildMonth(today: Date) {
+function buildMonth(today: Date, workoutDays?: ReadonlySet<string>) {
   const year = today.getFullYear();
   const month = today.getMonth();
   const offset = new Date(year, month, 1).getDay();
@@ -63,7 +65,7 @@ function buildMonth(today: Date) {
         date,
         inMonth: date.getMonth() === month,
         isToday: date.toDateString() === today.toDateString(),
-        isStreak: isStreakDay(date, today),
+        isStreak: workoutDays?.has(localDayKey(date)) ?? false,
       });
     }
     rows.push(row);
@@ -87,7 +89,10 @@ type Props = {
 export function CalendarHeader({ topInset, progress, expanded, onExpandedChange }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const month = useMemo(() => buildMonth(new Date()), []);
+  const { profile } = useAuth();
+  const summary = useWorkoutDays();
+  const month = useMemo(() => buildMonth(new Date(), summary?.days), [summary]);
+  const streak = summary ? workoutStreak(summary.days, new Date()) : 0;
   const dragDistance = MONTH_ROW + (month.rows.length - 1) * DATE_ROW;
 
   const panResponder = useMemo(() => {
@@ -140,7 +145,7 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
             <View style={styles.profile}>
               <HapticPressable
                 accessibilityRole="button"
-                accessibilityLabel="Your profile, level 1"
+                accessibilityLabel="Your profile"
                 hitSlop={6}
                 style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
               >
@@ -148,23 +153,20 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
               </HapticPressable>
               <View style={styles.level}>
                 <Text style={styles.levelText} maxFontSizeMultiplier={1}>
-                  Lv.1
+                  {profile?.displayName || 'Your training'}
                 </Text>
-                <View style={styles.xpTrack}>
-                  <View style={styles.xpFill} />
-                </View>
               </View>
             </View>
 
             <HapticPressable
               accessibilityRole="button"
-              accessibilityLabel={`${CURRENT_STREAK} day streak`}
+              accessibilityLabel={`${streak} day streak`}
               hitSlop={6}
               style={({ pressed }) => [styles.streak, pressed && styles.pressed]}
             >
               <FlameIcon size={15} />
               <Text style={styles.streakText} maxFontSizeMultiplier={1}>
-                {CURRENT_STREAK}
+                {streak}
               </Text>
             </HapticPressable>
           </View>
@@ -208,7 +210,7 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
                     <View
                       key={date.toISOString()}
                       style={styles.dateCell}
-                      accessibilityLabel={`${date.toDateString()}${isStreak ? ', streak day' : ''}`}
+                      accessibilityLabel={`${date.toDateString()}${isStreak ? ', workout logged' : ''}`}
                     >
                       <View style={styles.dateBox}>
                         {isStreak ? (

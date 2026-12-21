@@ -8,6 +8,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "usesAppleSignIn": true,
       "supportsTablet": true
     },
     "android": {
@@ -27,13 +28,19 @@
       "expo-splash-screen",
       "expo-image",
       "expo-sqlite",
+      "expo-apple-authentication",
       [
         "expo-router",
         {
-          "root": "src/app"
+          "root": "src/app",
+          "headers": {
+            "Cross-Origin-Embedder-Policy": "credentialless",
+            "Cross-Origin-Opener-Policy": "same-origin"
+          }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

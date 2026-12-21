@@ -4,24 +4,34 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "expo": "~58.1.4",
+    "expo-apple-authentication": "~58.0.3",
     "expo-blur": "~58.0.7",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.23",
+    "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
     "expo-glass-effect": "~58.0.6",
     "expo-haptics": "~58.0.8",
     "expo-image": "~58.0.19",
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.17",
+    "expo-network": "~58.0.6",
     "expo-router": "~58.1.1",
+    "expo-sharing": "~58.0.24",
     "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.19",
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
+    "firebase": "^13.5.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-pager-view": "9.0.7",
+    "react-native-purchases": "^12.4.0",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
     "react-native-svg": "15.16.0",
@@ -29,17 +39,33 @@
     "react-native-web": "^0.21.4"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
-    "typescript": "~6.0.3"
+    "firebase-tools": "^15.40.0",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "typecheck": "tsc --noEmit && npm run build --prefix functions",
+    "build:functions": "npm run build --prefix functions",
+    "build": "npm run typecheck && expo export --platform web",
+    "test:unit": "vitest run tests/unit",
+    "test:rules": "firebase emulators:exec --project demo-upward --only firestore \"vitest run tests/firestore.rules.test.ts\"",
+    "test": "npm run test:unit && npm run test:rules",
+    "eas-build-post-install": "node scripts/validate-build-config.cjs",
+    "dev:spark": "node scripts/start-firebase-dev.cjs spark",
+    "dev:emulator": "node scripts/start-firebase-dev.cjs emulator",
+    "emulators": "npm run build:functions && firebase emulators:start --project demo-upward --only auth,firestore,functions"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

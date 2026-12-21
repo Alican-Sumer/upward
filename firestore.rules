@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/deletingAccounts/$(uid));
+    }
+
+    function canSync(uid) {
+      return owns(uid)
+        && request.auth.token.revenueCatEntitlements is list
+        && request.auth.token.revenueCatEntitlements.hasAny(['premium'])
+        && get(/databases/$(database)/documents/users/$(uid)).data.onboarding.status == 'complete';
+    }
+
+    function text(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function nullableText(value, max) {
+      return value == null || text(value, max);
+    }
+
+    function measurement(value, max) {
+      return value is number && value >= 0 && value <= max;
+    }
+
+    function tombstone(data, id) {
+      return data.keys().hasOnly(['id', 'deletedAt', 'updatedAt'])
+        && data.id == id && data.deletedAt is timestamp && data.updatedAt == data.deletedAt;
+    }
+
+    function validWorkout(data, uid, id) {
+      return data.keys().hasOnly([
+        'id', 'ownerUid', 'routineId', 'routineNameSnapshot', 'sessionNameSnapshot', 'status',
+        'startedAt', 'endedAt', 'durationMs', 'timezoneAtCompletion', 'localDayKey',
+        'exercisePlanSnapshot', 'createdAt', 'updatedAt'
+      ])
+        && data.id == id && data.ownerUid == uid
+        && text(data.routineId, 200) && text(data.routineNameSnapshot, 200)
+        && text(data.sessionNameSnapshot, 200)
+        && data.startedAt is timestamp && data.createdAt is timestamp && data.updatedAt is timestamp
+        && measurement(data.durationMs, 31536000000)
+        && nullableText(data.timezoneAtCompletion, 100)
+        && (data.localDayKey == null || (data.localDayKey is string && data.localDayKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
+        && data.exercisePlanSnapshot is list && data.exercisePlanSnapshot.size() <= 100
+        && ((data.status == 'inProgress' && !('endedAt' in data) && data.durationMs == 0)
+          || (data.status == 'completed' && data.endedAt is timestamp && data.endedAt >= data.startedAt));
+    }
+
+    function validSet(data, id) {
+      return data.keys().hasOnly([
+        'id', 'exerciseId', 'exerciseNameSnapshot', 'exerciseOrder', 'setNumber',
+        'measurementKind', 'reps', 'durationSeconds', 'weight', 'weightUnit',
+        'setDurationMs', 'completedAt', 'updatedAt'
+      ])
+        && data.id == id && text(data.exerciseNameSnapshot, 200)
+        && (!('exerciseId' in data) || text(data.exerciseId, 200))
+        && data.exerciseOrder is int && measurement(data.exerciseOrder, 1000)
+        && data.setNumber is int && data.setNumber >= 1 && data.setNumber <= 1000
+        && measurement(data.setDurationMs, 31536000000)
+        && data.completedAt is timestamp && data.updatedAt is timestamp
+        && ((!('weight' in data) && !('weightUnit' in data))
+          || (measurement(data.weight, 10000) && data.weightUnit in ['kg', 'lb']))
+        && ((data.measurementKind == 'reps' && data.reps is int && measurement(data.reps, 10000)
+            && !('durationSeconds' in data))
+          || (data.measurementKind == 'timed' && measurement(data.durationSeconds, 86400)
+            && !('reps' in data)));
+    }
+
+    function validRoutine(data, id) {
+      return data.keys().hasOnly(['id', 'name', 'summary', 'session', 'createdAt', 'updatedAt', 'exercises'])
+        && data.id == id && text(data.name, 200) && text(data.session, 200)
+        && nullableText(data.summary, 1000)
+        && data.createdAt is timestamp && data.updatedAt is timestamp
+        && data.exercises is list && data.exercises.size() <= 100;
+    }
+
+    match /users/{uid} {
+      allow read: if owns(uid);
+
+      match /routines/{routineId} {
+        allow read: if canSync(uid);
+        allow create, update: if canSync(uid)
+          && (tombstone(request.resource.data, routineId)
+            || (validRoutine(request.resource.data, routineId)
+              && (resource == null || !('deletedAt' in resource.data))));
+      }
+
+      match /workouts/{workoutId} {
+        allow read: if owns(uid);
+        allow create, update: if canSync(uid) && validWorkout(request.resource.data, uid, workoutId);
+
+        match /sets/{setId} {
+          allow read: if owns(uid);
+          allow create, update: if canSync(uid)
+            && existsAfter(/databases/$(database)/documents/users/$(uid)/workouts/$(workoutId))
+            && (tombstone(request.resource.data, setId)
+              || (validSet(request.resource.data, setId)
+                && (resource == null || !('deletedAt' in resource.data))));
+        }
+      }
+
+      match /bodyMetrics/{metricId} {
+        allow read: if owns(uid);
+      }
+    }
+  }
+}

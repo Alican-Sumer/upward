@@ -6,9 +6,11 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { SPARK_PREVIEW } from '../backend/firebase';
+import { AuthProvider, useAuth } from '../components/providers/AuthProvider';
 import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
 import { loadThemePreference } from '../workoutHistory';
 import type { ThemePreference } from '../theme';
@@ -54,7 +56,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider initialPreference={preference}>
-        <AppNavigator />
+        <AuthProvider>
+          <AppNavigator />
+        </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -63,17 +67,46 @@ export default function RootLayout() {
 function AppNavigator() {
   const pathname = usePathname();
   const { colors, isDark } = useTheme();
-  const neutralScreen = pathname === '/settings';
+  const { user, profile, hasPremium, loading, profileLoading, initializationError, profileError } = useAuth();
+  const ready = !loading && !profileLoading && !initializationError && !profileError;
+  const onboarded = !SPARK_PREVIEW && ready && !!user && profile?.onboarding?.status === 'complete';
+  const [startedNavigator, setStartedNavigator] = useState(false);
+  const startupSettled = !loading && !profileLoading;
+  if (startupSettled && !startedNavigator) setStartedNavigator(true);
+
+  if (!startedNavigator && !startupSettled) {
+    return (
+      <View style={[styles.startup, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <StatusBar style={isDark || !neutralScreen ? 'light' : 'dark'} />
+      <StatusBar style={isDark || pathname !== '/settings' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="settings" />
-        <Stack.Screen name="my-workouts/index" />
-        <Stack.Screen name="my-workouts/[id]" />
+        <Stack.Protected guard={ready && !user} redirectTo="index">
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user} redirectTo="index">
+          <Stack.Screen name="account" />
+        </Stack.Protected>
+        <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user && !onboarded} redirectTo="index">
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
+        <Stack.Protected guard={onboarded} redirectTo="index">
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="my-workouts/index" />
+          <Stack.Screen name="my-workouts/[id]" />
+        </Stack.Protected>
+        <Stack.Protected guard={onboarded && !hasPremium} redirectTo="index">
+          <Stack.Screen name="paywall" />
+        </Stack.Protected>
+        <Stack.Protected guard={onboarded && hasPremium} redirectTo="index">
+          <Stack.Screen name="(tabs)" />
+        </Stack.Protected>
       </Stack>
     </View>
   );
@@ -81,4 +114,5 @@ function AppNavigator() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  startup: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
