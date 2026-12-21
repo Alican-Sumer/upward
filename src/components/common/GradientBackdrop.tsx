@@ -3,7 +3,6 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Svg, {
   Circle,
   Defs,
-  Line,
   LinearGradient as SvgGradient,
   Mask,
   Path,
@@ -42,7 +41,7 @@ function Cross({
 
 /**
  * The full-screen brand gradient with quiet linework over it: a fading dot grid, rings off
- * one corner, a couple of orbit lines and registration marks. `mirror` flips the composition
+ * one corner, a couple of orbit lines and a few small marks. `mirror` flips the composition
  * so two screens using it don't look identical.
  */
 export function GradientBackdrop({ mirror = false }: { mirror?: boolean }) {
@@ -104,29 +103,6 @@ export function GradientBackdrop({ mirror = false }: { mirror?: boolean }) {
           strokeWidth={1}
           strokeDasharray="3 7"
         />
-
-        {/* A faint diagonal and a short measuring tick row. */}
-        <Line
-          x1={flip(w * 0.08)}
-          y1={h * 0.95}
-          x2={flip(w * 0.42)}
-          y2={h * 0.62}
-          stroke={WHITE}
-          strokeOpacity={0.08}
-          strokeWidth={1}
-        />
-        {Array.from({ length: 9 }, (_, i) => (
-          <Line
-            key={i}
-            x1={flip(24 + i * 9)}
-            y1={h * 0.2}
-            x2={flip(24 + i * 9)}
-            y2={h * 0.2 + (i % 4 === 0 ? 10 : 5)}
-            stroke={WHITE}
-            strokeOpacity={0.28}
-            strokeWidth={1}
-          />
-        ))}
 
         <Cross x={flip(w * 0.84)} y={h * 0.42} />
         <Cross x={flip(w * 0.1)} y={h * 0.74} size={8} opacity={0.28} />
