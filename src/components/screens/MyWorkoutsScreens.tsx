@@ -26,6 +26,7 @@ import { deleteWorkout, loadWorkoutHistory } from '../../workoutHistory';
 import { dayKeyDate, workoutsOnDay } from '../../workoutDayLinks';
 import { deleteWorkoutPost } from '../../backend/social';
 import { useMemberPhoto } from '../../backend/profile';
+import { nameKey, useFriendsByName } from '../../backend/useSocial';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -270,6 +271,7 @@ export function MyWorkoutsScreen() {
   const insets = useSafeAreaInsets();
   const rise = useRise();
   const { workouts, loading, error, userId } = useWorkoutHistory();
+  const friends = useFriendsByName(needsNames(workouts));
   const { workoutSyncError, workoutSyncing, retryWorkoutSync } = useAuth();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -394,7 +396,7 @@ export function MyWorkoutsScreen() {
                 {group.month}
               </Text>
               {group.workouts.map((workout) => (
-                <WorkoutRow key={workout.id} workout={workout} />
+                <WorkoutRow key={workout.id} workout={workout} friends={friends} />
               ))}
             </View>
           ))}
@@ -405,7 +407,27 @@ export function MyWorkoutsScreen() {
 }
 
 /** One workout in a list: its date, name, length and sets. Opens the workout's page. */
-function WorkoutRow({ workout }: { workout: PastWorkout }) {
+/**
+ * A workout's party, each with their uid where it's known. Workouts saved before uids were kept
+ * have only names: those are matched to the people you follow, so their photos show too.
+ */
+function partyOf(workout: PastWorkout, friends: Map<string, string>): PartyMember[] {
+  const members = workout.partyMembers ?? (workout.party ?? []).map((name) => ({ uid: null, name }));
+  return members.map((member) =>
+    member.uid ? member : { ...member, uid: friends.get(nameKey(member.name)) ?? null },
+  );
+}
+
+/** Whether any of these workouts has a party friend known only by name. */
+function needsNames(workouts: PastWorkout[]) {
+  return workouts.some(
+    (workout) =>
+      (workout.party?.length ?? 0) > 0 &&
+      (!workout.partyMembers || workout.partyMembers.some((member) => !member.uid)),
+  );
+}
+
+function WorkoutRow({ workout, friends }: { workout: PastWorkout; friends: Map<string, string> }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const totals = workoutTotals(workout);
@@ -458,9 +480,7 @@ function WorkoutRow({ workout }: { workout: PastWorkout }) {
         </Text>
       </View>
       {workout.party?.length ? (
-        <FriendStack
-          members={workout.partyMembers ?? workout.party.map((name) => ({ uid: null, name }))}
-        />
+        <FriendStack members={partyOf(workout, friends)} />
       ) : null}
       <ChevronRightIcon color={colors.onPrimary} />
     </HapticPressable>
@@ -473,6 +493,7 @@ export function WorkoutDayScreen({ dayKey }: { dayKey: string }) {
   const insets = useSafeAreaInsets();
   const rise = useRise();
   const { workouts, loading, error } = useWorkoutHistory();
+  const friends = useFriendsByName(needsNames(workouts));
   const { workoutSyncing } = useAuth();
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(dayKey ?? '');
   const day = valid ? workoutsOnDay(workouts, dayKey) : [];
@@ -532,7 +553,7 @@ export function WorkoutDayScreen({ dayKey }: { dayKey: string }) {
           {day.length > 0 && (
             <View style={styles.section}>
               {day.map((workout) => (
-                <WorkoutRow key={workout.id} workout={workout} />
+                <WorkoutRow key={workout.id} workout={workout} friends={friends} />
               ))}
             </View>
           )}

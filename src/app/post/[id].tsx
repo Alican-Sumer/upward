@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -21,14 +21,18 @@ import {
   subscribeComments,
   subscribePost,
 } from '../../backend/social';
-import { useBlocks } from '../../backend/useSocial';
-import { MoreIcon } from '../../components/screens/DiscoverScreen';
+import { useBlocks, useKudos } from '../../backend/useSocial';
+import {
+  MilestoneCard,
+  postLinks,
+  toCard,
+  WorkoutCard,
+} from '../../components/screens/DiscoverScreen';
 import { PostOptionsSheet, ReportSheet } from '../../components/social/SocialSheets';
 import { ChevronLeftIcon } from '../../components/common/icons';
 import { BrandFill } from '../../components/common/BrandFill';
 import { HapticPressable } from '../../components/common/HapticPressable';
 import { MemberAvatar } from '../../components/common/MemberAvatar';
-import { PostedCard } from '../../components/social/PostedCard';
 import { useAuth } from '../../components/providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
@@ -43,7 +47,36 @@ function timeAgo(date: Date, now: number) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** A post's comments, with a box to add one. */
+/** The post itself, drawn as it is on Discover: stats, exercises or card, and kudos. */
+function PostDetails({
+  post,
+  myUid,
+  openedAt,
+  ...actions
+}: {
+  post: Post;
+  myUid: string;
+  openedAt: number;
+  given: boolean;
+  onKudos: () => void;
+  onComments: () => void;
+  onMore: () => void;
+  mine: boolean;
+}) {
+  const card = toCard({
+    ...post,
+    minutesAgo: Math.max(0, Math.round((openedAt - post.createdAt.getTime()) / 60000)),
+  });
+  // Already on the post: the card doesn't open it again, and Comments goes to the box below.
+  const { onProfile } = postLinks(post, myUid);
+  return card.kind === 'workout' ? (
+    <WorkoutCard post={card} {...actions} onProfile={onProfile} />
+  ) : (
+    <MilestoneCard post={card} {...actions} onProfile={onProfile} />
+  );
+}
+
+/** A post, its comments, and a box to add one. */
 export default function PostRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -63,6 +96,10 @@ export default function PostRoute() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const { blocked } = useBlocks();
+  const kudos = useKudos(useMemo(() => (id ? [id] : []), [id]));
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  // "5m ago" on the post is as of opening it, like the feed's.
+  const [openedAt] = useState(() => Date.now());
 
   useEffect(() => {
     if (!id) return;
@@ -131,7 +168,7 @@ export default function PostRoute() {
           <ChevronLeftIcon color={colors.text} />
         </HapticPressable>
         <Text accessibilityRole="header" style={styles.title}>
-          Comments
+          Post
         </Text>
         <View style={styles.headerSpacer} />
       </View>
@@ -147,41 +184,16 @@ export default function PostRoute() {
         ) : post === null ? (
           <Text style={styles.empty}>This post isn’t available anymore.</Text>
         ) : (
-          <View style={styles.postCard}>
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel={ownsPost ? 'Options for your post' : `Options for ${post.ownerName}'s post`}
-              hitSlop={10}
-              onPress={() => setMenuOpen(true)}
-              style={({ pressed }) => [styles.postMore, pressed && styles.pressed]}
-            >
-              <MoreIcon color={colors.icon} />
-            </HapticPressable>
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel={`${post.ownerName}'s profile`}
-              hitSlop={6}
-              onPress={() =>
-                post.ownerUid === uid
-                  ? router.navigate('/profile')
-                  : router.push({ pathname: '/user/[uid]', params: { uid: post.ownerUid } })
-              }
-              style={({ pressed }) => [styles.ownerLink, pressed && styles.pressed]}
-            >
-              <MemberAvatar uid={post.ownerUid} name={post.ownerName} size={24} accessible={false} />
-              <Text style={styles.postOwner}>{post.ownerName}</Text>
-            </HapticPressable>
-            <Text style={styles.postTitle}>{post.kind === 'milestone' ? post.headline : post.title}</Text>
-            {post.caption ? <Text style={styles.postCaption}>{post.caption}</Text> : null}
-            {post.card ? (
-              <PostedCard
-                card={post.card}
-                ownerUid={post.ownerUid}
-                ownerName={post.ownerName}
-                style={styles.postedCard}
-              />
-            ) : null}
-          </View>
+          <PostDetails
+            post={post}
+            given={kudos.given.has(post.id)}
+            onKudos={() => kudos.toggle(post.id)}
+            onComments={() => input.current?.focus()}
+            onMore={() => setMenuOpen(true)}
+            mine={ownsPost}
+            myUid={uid}
+            openedAt={openedAt}
+          />
         )}
 
         {comments === null ? null : shownComments.length === 0 ? (
@@ -278,6 +290,7 @@ export default function PostRoute() {
             placeholderTextColor={colors.iconFaint}
             maxLength={MAX_COMMENT}
             multiline
+            ref={input}
             accessibilityLabel="Comment"
             style={styles.input}
           />
@@ -340,27 +353,7 @@ function createStyles(colors: ThemeColors) {
     listContent: { padding: 20, gap: 12 },
     loading: { marginTop: 24 },
     empty: { fontFamily: fonts.medium, fontSize: 14, color: colors.icon, textAlign: 'center' },
-    postCard: {
-      padding: 16,
-      paddingRight: 44,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-      backgroundColor: colors.surface,
-      gap: 4,
-    },
-    ownerLink: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8 },
-    postOwner: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.icon },
-    postTitle: {
-      fontFamily: fonts.display,
-      fontSize: 22,
-      letterSpacing: -0.5,
-      paddingRight: 4,
-      color: colors.text,
-    },
-    postCaption: { fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, color: colors.text },
     // Past the room kept for the options button, so the card sits centred in the box.
-    postedCard: { marginTop: 6, width: undefined, alignSelf: 'stretch', marginRight: -28 },
     comment: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 },
     commentAvatar: { marginTop: 1 },
     commentBody: { flex: 1, gap: 3 },
@@ -370,17 +363,6 @@ function createStyles(colors: ThemeColors) {
     delete: { marginLeft: 'auto' },
     deleteText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.danger },
     reportText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
-    postMore: {
-      position: 'absolute',
-      top: 8,
-      right: 8,
-      zIndex: 1,
-      width: 36,
-      height: 36,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 18,
-    },
     confirm: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6 },
     confirmText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.text },
     confirmButton: {

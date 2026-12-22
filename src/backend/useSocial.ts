@@ -4,6 +4,7 @@ import { useAuth } from '../components/providers/AuthProvider';
 import {
   type Follow,
   loadMyKudos,
+  loadProfile,
   type Post,
   type Presence,
   type PublicProfile,
@@ -290,4 +291,58 @@ export function useProfileCounts(uid: string | null | undefined): ProfileCounts 
     // server recounts them, which the first look at the profile asks for.
     loaded: !!state && state.uid === uid && !!profile?.hasCounts,
   };
+}
+
+const NO_NAMES = new Map<string, string>();
+
+/** How an older record's friend name is matched to a profile: case and spacing don't count. */
+export function nameKey(name: string) {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * The people you follow or who follow you, uid by display name (see nameKey). For older records
+ * that kept only a friend's name. A name two of them share matches neither. Loads only while
+ * `wanted`, so screens without such records read nothing.
+ */
+export function useFriendsByName(wanted: boolean): Map<string, string> {
+  const follows = useFollows();
+  const key = useMemo(
+    () =>
+      [...new Set([...follows.following, ...follows.followers.map((f) => f.followerUid)])]
+        .sort()
+        .join(','),
+    [follows.following, follows.followers],
+  );
+  const [state, setState] = useState<{ key: string; names: Map<string, string> } | null>(null);
+
+  useEffect(() => {
+    if (!wanted || !key) return;
+    let active = true;
+    Promise.all(
+      key.split(',').map((uid) =>
+        loadProfile(uid).catch((cause) => {
+          console.warn('Could not load a friend’s profile', cause);
+          return null;
+        }),
+      ),
+    ).then((profiles) => {
+      if (!active) return;
+      const names = new Map<string, string>();
+      const shared = new Set<string>();
+      for (const profile of profiles) {
+        if (!profile?.displayName) continue;
+        const name = nameKey(profile.displayName);
+        if (names.has(name)) shared.add(name);
+        names.set(name, profile.uid);
+      }
+      for (const name of shared) names.delete(name);
+      setState({ key, names });
+    });
+    return () => {
+      active = false;
+    };
+  }, [wanted, key]);
+
+  return state && state.key === key && wanted ? state.names : NO_NAMES;
 }
