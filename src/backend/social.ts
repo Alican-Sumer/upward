@@ -162,23 +162,83 @@ function toDate(value: unknown) {
 
 // --- People and follows -----------------------------------------------------------------------
 
-/** Members whose name starts with `text`, for Find friends. */
-export async function searchProfiles(text: string, myUid: string): Promise<PublicProfile[]> {
-  const prefix = text.trim().toLowerCase();
-  if (prefix.length < 2) return [];
-  const snapshot = await getDocs(
-    query(
-      collection(db(), 'profiles'),
-      where('nameLower', '>=', prefix),
-      where('nameLower', '<=', `${prefix}`),
-      orderBy('nameLower'),
-      limit(20),
-    ),
-  );
-  return snapshot.docs
-    .map((item) => readProfile(item.id, item.data()))
+/** A Find friends result: a public profile plus the member's @username (null if none). */
+export type SearchProfile = PublicProfile & { handle: string | null };
+
+const SEARCH_LIMIT = 20;
+const SEARCH_MIN_LENGTH = 2;
+// Sorts after every character a name or handle can hold, so `<= prefix + END` is a prefix match.
+const PREFIX_END = '\uf8ff';
+
+/**
+ * What a Find friends query searches for: trimmed, lowercased, without a leading "@". Null when
+ * too short to search (fewer than 2 characters once the "@" is gone).
+ */
+export function normalizeSearchText(text: string): string | null {
+  const prefix = text.trim().toLowerCase().replace(/^@+/, '').trim();
+  return prefix.length >= SEARCH_MIN_LENGTH ? prefix : null;
+}
+
+/** A profile document's lowercase handle, or null. */
+function readHandle(data: Record<string, unknown>) {
+  return typeof data.handle === 'string' && data.handle ? data.handle.toLowerCase() : null;
+}
+
+/**
+ * Merges the name and handle matches for `prefix`: drops duplicates, yourself, members with no
+ * name or with social off, then puts exact handle or name matches first (each list keeps its
+ * query order) and caps the list.
+ */
+export function mergeSearchResults(
+  prefix: string,
+  byName: SearchProfile[],
+  byHandle: SearchProfile[],
+  myUid: string,
+  max = SEARCH_LIMIT,
+): SearchProfile[] {
+  const seen = new Set<string>();
+  const exact: SearchProfile[] = [];
+  const partial: SearchProfile[] = [];
+  // Alternate username and name hits, so a common prefix in one can't crowd out the other.
+  const longest = Math.max(byHandle.length, byName.length);
+  const interleaved: SearchProfile[] = [];
+  for (let i = 0; i < longest; i++) {
+    if (byHandle[i]) interleaved.push(byHandle[i]);
+    if (byName[i]) interleaved.push(byName[i]);
+  }
+  for (const profile of interleaved) {
+    if (seen.has(profile.uid)) continue;
+    seen.add(profile.uid);
     // People with social turned off don't show up in search.
-    .filter((profile) => profile.uid !== myUid && profile.displayName && profile.socialEnabled);
+    if (profile.uid === myUid || !profile.displayName || !profile.socialEnabled) continue;
+    const isExact = profile.handle === prefix || profile.displayName.trim().toLowerCase() === prefix;
+    (isExact ? exact : partial).push(profile);
+  }
+  return [...exact, ...partial].slice(0, max);
+}
+
+/** Members whose name or @username starts with `text`, for Find friends. */
+export async function searchProfiles(text: string, myUid: string): Promise<SearchProfile[]> {
+  const prefix = normalizeSearchText(text);
+  if (!prefix) return [];
+  // Single-field range + orderBy on the same field: no composite index needed.
+  const byField = async (field: 'nameLower' | 'handle') => {
+    const snapshot = await getDocs(
+      query(
+        collection(db(), 'profiles'),
+        where(field, '>=', prefix),
+        where(field, '<=', `${prefix}${PREFIX_END}`),
+        orderBy(field),
+        limit(SEARCH_LIMIT),
+      ),
+    );
+    return snapshot.docs.map((item) => ({
+      ...readProfile(item.id, item.data()),
+      handle: readHandle(item.data()),
+    }));
+  };
+  const [byName, byHandle] = await Promise.all([byField('nameLower'), byField('handle')]);
+  return mergeSearchResults(prefix, byName, byHandle, myUid);
 }
 
 export function readProfile(uid: string, data: Record<string, unknown>): PublicProfile {

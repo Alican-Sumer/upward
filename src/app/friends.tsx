@@ -6,9 +6,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   acceptFollower,
   loadProfile,
-  type PublicProfile,
+  normalizeSearchText,
   removeFollower,
   requestFollow,
+  type SearchProfile,
   searchProfiles,
   unblockUser,
   unfollow,
@@ -45,6 +46,8 @@ function useNames(uids: string[]) {
   return names;
 }
 
+const SEARCH_ERROR = 'Could not search right now.';
+
 export default function FriendsRoute() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -54,22 +57,28 @@ export default function FriendsRoute() {
   const follows = useFollows();
   const blocks = useBlocks();
   const [text, setText] = useState('');
-  const [results, setResults] = useState<{ text: string; people: PublicProfile[] } | null>(null);
+  const [results, setResults] = useState<{ text: string; people: SearchProfile[] } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const query = text.trim();
+  // Trimmed, lowercased, no leading "@"; null while too short to search.
+  const query = normalizeSearchText(text);
   useEffect(() => {
-    if (query.length < 2 || !uid) return;
+    if (!query || !uid) return;
     let active = true;
     const timer = setTimeout(() => {
       searchProfiles(query, uid)
         .then((people) => {
-          if (active) setResults({ text: query, people });
+          if (!active) return;
+          setResults({ text: query, people });
+          setError((current) => (current === SEARCH_ERROR ? null : current));
         })
         .catch((cause) => {
           console.warn('Could not search people', cause);
-          if (active) setError('Could not search right now.');
+          if (!active) return;
+          // Settle this query so the spinner stops; the error says why it's empty.
+          setResults({ text: query, people: [] });
+          setError(SEARCH_ERROR);
         });
     }, 250);
     return () => {
@@ -107,9 +116,9 @@ export default function FriendsRoute() {
     }
   }
 
-  const searching = query.length >= 2;
+  const searching = query !== null;
   const shown =
-    searching && results?.text === query
+    query && results?.text === query
       ? visible(results.people, (person) => person.uid)
       : null;
 
@@ -135,12 +144,12 @@ export default function FriendsRoute() {
         <TextInput
           value={text}
           onChangeText={setText}
-          placeholder="Search by name"
+          placeholder="Search by name or username"
           placeholderTextColor={colors.iconFaint}
-          autoCapitalize="words"
+          autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          accessibilityLabel="Search people by name"
+          accessibilityLabel="Search people by name or username"
           style={styles.searchInput}
         />
       </View>
@@ -162,7 +171,7 @@ export default function FriendsRoute() {
             {shown === null ? (
               <ActivityIndicator color={colors.primary} style={styles.loading} />
             ) : shown.length === 0 ? (
-              <Text style={styles.emptyText}>No one by that name yet.</Text>
+              <Text style={styles.emptyText}>No one by that name or username yet.</Text>
             ) : (
               shown.map((person) => {
                 const status = outgoing.get(person.uid);
@@ -171,6 +180,7 @@ export default function FriendsRoute() {
                     key={person.uid}
                     uid={person.uid}
                     name={person.displayName}
+                    handle={person.handle}
                     detail={
                       status === 'accepted' ? 'Following' : status === 'pending' ? 'Requested' : ''
                     }
