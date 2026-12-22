@@ -1,5 +1,3 @@
-import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
@@ -23,6 +21,7 @@ import { MemberAvatar } from '../common/MemberAvatar';
 import { ChevronRightIcon, SettingsIcon } from '../common/icons';
 import { useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
+import { HeroBackdrop, useHeroBanner } from '../profile/ProfileBanner';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
@@ -64,8 +63,7 @@ export function ProfileScreen() {
   // The hero picture sits behind the scroll view (so the iOS refresh spinner stays on top of
   // it) and follows the hero: it scrolls up with it, and when pulled down it stretches from the
   // top so the gap above the hero is the same picture, with no seam.
-  const [scrollY] = useState(() => new Animated.Value(0));
-  const [heroHeight, setHeroHeight] = useState(insets.top + 330);
+  const hero = useHeroBanner(insets.top + 330);
 
   // Who they are and how they've trained, from their account and workout history.
   const { user, profile } = useAuth();
@@ -92,57 +90,15 @@ export function ProfileScreen() {
 
   return (
     <View style={styles.screen}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.heroBackdrop,
-          {
-            height: heroHeight,
-            transform: [
-              {
-                translateY: scrollY.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, -1],
-                  extrapolateLeft: 'clamp',
-                }),
-              },
-              {
-                // Pulled down by d, it grows to heroHeight + d, its bottom edge staying with the hero's.
-                scale: scrollY.interpolate({
-                  inputRange: [-heroHeight, 0],
-                  outputRange: [2, 1],
-                  extrapolateRight: 'clamp',
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
-        <Image
-          source={require('../../../assets/backgrounds/profile-hero.jpg')}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          contentPosition="top"
-          accessible={false}
-        />
-      </Animated.View>
+      <HeroBackdrop scrollY={hero.scrollY} height={hero.height} />
       <Animated.ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={refreshControl}
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-          useNativeDriver: true,
-        })}
+        onScroll={hero.onScroll}
         contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarBottom + TAB_BAR_HEIGHT + 24 }}
       >
-        <View
-          style={styles.sheet}
-          onLayout={(event) => {
-            const height = Math.round(event.nativeEvent.layout.height);
-            if (height > 0 && height !== heroHeight) setHeroHeight(height);
-          }}
-        >
+        <View style={styles.sheet} onLayout={hero.onLayout}>
           <View style={[styles.sheetContent, { paddingTop: insets.top + 8 }]}>
             <View style={styles.topRow}>
               <HapticPressable
@@ -266,28 +222,33 @@ export function ProfileScreen() {
             <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
               Personal records
             </Text>
-            <View style={styles.prGrid}>
-              {PERSONAL_RECORDS.map((record) => (
+            <View style={styles.prList}>
+              {PERSONAL_RECORDS.map((record, i) => (
                 <View
                   key={record.lift}
-                  style={styles.prTile}
+                  style={[styles.prRow, i > 0 && styles.prRowDivided]}
                   accessible
                   accessibilityLabel={`${record.lift}, ${record.weight} kilograms for ${record.reps}, ${prWhen(record.daysAgo)}`}
                 >
-                  <Text style={styles.prLift} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {record.lift}
-                  </Text>
+                  <PrMark />
+                  <View style={styles.prCopy}>
+                    <Text style={styles.prLift} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                      {record.lift}
+                    </Text>
+                    <Text style={styles.prMeta} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                      {record.reps} {record.reps === 1 ? 'rep' : 'reps'}
+                      {' · '}
+                      <Text style={styles.prWhen}>{prWhen(record.daysAgo)}</Text>
+                    </Text>
+                  </View>
                   <View style={styles.prValueRow}>
                     <Text style={styles.prValue} maxFontSizeMultiplier={1}>
                       {record.weight}
                     </Text>
                     <Text style={styles.prUnit} maxFontSizeMultiplier={1}>
-                      kg × {record.reps}
+                      kg
                     </Text>
                   </View>
-                  <Text style={styles.prWhen} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {prWhen(record.daysAgo)}
-                  </Text>
                 </View>
               ))}
             </View>
@@ -439,6 +400,30 @@ function GradientDumbbell({ size }: { size: number }) {
   );
 }
 
+/** A personal best's mark: the app's upward chevrons, stroked in the brand gradient. */
+function PrMark() {
+  const { colors } = useTheme();
+  const [from, via, to] = colors.brandGradient;
+  return (
+    <Svg width={26} height={26} viewBox="0 0 24 24" fill="none">
+      <Defs>
+        <SvgGradient id="prMarkStroke" x1="0" y1="1" x2="1" y2="0">
+          <Stop offset="0" stopColor={from} />
+          <Stop offset="0.55" stopColor={via} />
+          <Stop offset="1" stopColor={to ?? via} />
+        </SvgGradient>
+      </Defs>
+      <Path
+        d="M5 12.5 12 5.5l7 7M5 19l7-7 7 7"
+        stroke="url(#prMarkStroke)"
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 /**
  * The way into My Workouts: a large gradient line dumbbell set at an angle,
  * the session count, and a round gradient arrow.
@@ -573,17 +558,6 @@ function createStyles(colors: ThemeColors) {
       borderBottomRightRadius: 32,
       borderCurve: 'continuous',
       boxShadow: colors.brandShadow,
-    },
-    heroBackdrop: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      overflow: 'hidden',
-      borderBottomLeftRadius: 32,
-      borderBottomRightRadius: 32,
-      borderCurve: 'continuous',
-      transformOrigin: 'top center',
     },
     sheetContent: { paddingHorizontal: 20, paddingBottom: 20 },
     topRow: { flexDirection: 'row', justifyContent: 'flex-end', minHeight: 44 },
@@ -778,27 +752,26 @@ function createStyles(colors: ThemeColors) {
     dayNumberToday: { color: '#0045F5' },
     weekHint: { marginTop: 12, fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
 
-    prGrid: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-    prTile: {
-      flexGrow: 1,
-      flexBasis: '45%',
-      padding: 14,
-      borderRadius: 20,
-      borderCurve: 'continuous',
-      backgroundColor: colors.tile,
-    },
-    prLift: { fontFamily: fonts.semiBold, fontSize: 13.5, color: colors.icon },
-    prValueRow: { marginTop: 4, flexDirection: 'row', alignItems: 'baseline', gap: 5 },
+    // A plain list on the card: no tiles, hairlines between the lifts.
+    prList: { marginTop: 6, marginBottom: -8 },
+    prRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
+    prRowDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.inputRule },
+    prCopy: { flex: 1, gap: 2 },
+    prLift: { fontFamily: fonts.semiBold, fontSize: 15.5, letterSpacing: -0.2, color: colors.text },
+    prMeta: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
+    prWhen: { fontFamily: fonts.semiBold, color: colors.brandAccent },
+    prValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
     prValue: {
-      paddingRight: 2,
+      // The black italic leans past its own box; padding keeps the last digit whole.
+      paddingRight: 3,
       fontFamily: fonts.display,
-      fontSize: 30,
-      lineHeight: 36,
+      fontSize: 28,
+      lineHeight: 34,
       letterSpacing: -1,
       color: colors.text,
+      fontVariant: ['tabular-nums'],
     },
-    prUnit: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
-    prWhen: { marginTop: 2, fontFamily: fonts.medium, fontSize: 12, color: colors.brandAccent },
+    prUnit: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.icon },
 
     seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2 },
 

@@ -63,9 +63,6 @@ function BadgeTile({ status }: { status: BadgeStatus }) {
       >
         {badge.name}
       </Text>
-      <Text style={styles.detail} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {badge.detail}
-      </Text>
       {earned ? (
         <Text style={styles.when} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {earnedOn(earnedAt)}
@@ -88,7 +85,7 @@ function BadgeTile({ status }: { status: BadgeStatus }) {
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    grid: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', rowGap: 18 },
+    grid: { marginTop: 18, flexDirection: 'row', flexWrap: 'wrap', rowGap: 22 },
     tile: { width: '33.33%', alignItems: 'center', paddingHorizontal: 4 },
     name: {
       marginTop: 10,
@@ -98,22 +95,13 @@ function createStyles(colors: ThemeColors) {
       textAlign: 'center',
     },
     nameLocked: { color: colors.icon },
-    detail: {
-      marginTop: 1,
-      minHeight: 30,
-      fontFamily: fonts.medium,
-      fontSize: 11.5,
-      lineHeight: 15,
-      color: colors.iconFaint,
-      textAlign: 'center',
-    },
     when: {
-      marginTop: 4,
+      marginTop: 3,
       fontFamily: fonts.semiBold,
       fontSize: 11,
       color: colors.brandAccent,
     },
-    progress: { marginTop: 6, width: '78%', alignItems: 'center', gap: 4 },
+    progress: { marginTop: 7, width: '72%', alignItems: 'center', gap: 4 },
     track: {
       alignSelf: 'stretch',
       height: 5,

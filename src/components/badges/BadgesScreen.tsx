@@ -1,15 +1,16 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BadgeCarousel, BadgeDetailSheet, ProgressBar } from './BadgeCards';
 import { BadgeMedal, TIER_NAMES } from './BadgeMedal';
 import { BADGE_CATEGORIES, type BadgeMetric, type BadgeTier } from '../../badges/definitions';
 import { type BadgeStatus, useBadges } from '../../badges/store';
-import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronLeftIcon } from '../common/icons';
+import { useBrandRefresh } from '../common/PullRefresh';
+import { HERO_RADIUS, HeroBackdrop, useHeroBanner } from '../profile/ProfileBanner';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 
@@ -58,6 +59,9 @@ export function BadgesView({
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const [open, setOpen] = useState<BadgeStatus | null>(null);
+  // Same pull as the Profile page: the hero picture stretches down behind a white spinner.
+  const { refreshControl } = useBrandRefresh();
+  const hero = useHeroBanner(insets.top + 250);
 
   const earned = badges.filter((status) => status.earnedAt !== null);
   const recent = [...earned].sort((a, b) => b.earnedAt! - a.earnedAt!).slice(0, 8);
@@ -76,13 +80,16 @@ export function BadgesView({
 
   return (
     <View style={styles.screen}>
-      <ScrollView
+      {/* The Profile hero, behind the scroll view so the refresh spinner stays on top. */}
+      <HeroBackdrop scrollY={hero.scrollY} height={hero.height} />
+      <Animated.ScrollView
         showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+        scrollEventThrottle={16}
+        onScroll={hero.onScroll}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 36 }]}
       >
-        <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-          {/* Reaches above the top, so pulling down past it still shows blue. */}
-          <BrandFill style={styles.headerFill} />
+        <View style={[styles.header, { paddingTop: insets.top + 8 }]} onLayout={hero.onLayout}>
           <View style={styles.topBar}>
             <HapticPressable
               accessibilityRole="button"
@@ -168,7 +175,7 @@ export function BadgesView({
             </>
           )}
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
       <BadgeDetailSheet status={open} onClose={() => setOpen(null)} />
     </View>
   );
@@ -178,8 +185,15 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.background },
     content: { flexGrow: 1 },
-    header: { paddingHorizontal: 18, paddingBottom: 54 },
-    headerFill: { position: 'absolute', top: -800, left: 0, right: 0, bottom: 0 },
+    // Transparent, shaped like the Profile hero: the picture comes from HeroBackdrop behind.
+    header: {
+      paddingHorizontal: 18,
+      paddingBottom: 22,
+      borderBottomLeftRadius: HERO_RADIUS,
+      borderBottomRightRadius: HERO_RADIUS,
+      borderCurve: 'continuous',
+      boxShadow: colors.brandShadow,
+    },
     topBar: {
       width: '100%',
       maxWidth: 520,
@@ -247,15 +261,7 @@ function createStyles(colors: ThemeColors) {
       color: colors.onPrimary,
     },
     tierName: { fontFamily: fonts.medium, fontSize: 10.5, color: colors.onPrimaryMuted },
-    sheet: {
-      flexGrow: 1,
-      marginTop: -30,
-      paddingTop: 4,
-      borderTopLeftRadius: 32,
-      borderTopRightRadius: 32,
-      borderCurve: 'continuous',
-      backgroundColor: colors.background,
-    },
+    sheet: { flexGrow: 1, paddingTop: 6 },
     loading: { marginTop: 48 },
   });
 }

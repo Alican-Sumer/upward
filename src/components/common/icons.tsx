@@ -266,3 +266,12 @@ export function ImageIcon({ color, size = 20 }: IconProps) {
     </StrokeIcon>
   );
 }
+
+export function ClockIcon({ color, size = 16 }: IconProps) {
+  return (
+    <StrokeIcon color={color} width={size} height={size} viewBox="0 0 16 16" strokeWidth={1.7}>
+      <Circle cx={8} cy={8} r={6.2} />
+      <Path d="M8 4.6V8L10.3 9.5" />
+    </StrokeIcon>
+  );
+}

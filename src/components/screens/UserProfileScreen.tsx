@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -28,7 +28,7 @@ import { HapticPressable } from '../common/HapticPressable';
 import { useMemberHandle } from '../../backend/memberHandle';
 import { useMemberPhoto } from '../../backend/profile';
 import { useProfileLevel } from '../../backend/useXp';
-import { ChevronLeftIcon } from '../common/icons';
+import { ChevronLeftIcon, ClockIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
@@ -86,6 +86,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
   const mine = follows.outgoing.find((follow) => follow.followeeUid === theirUid);
   const theirs = follows.incoming.find((follow) => follow.followerUid === theirUid);
   const following = mine?.status === 'accepted';
+  const requested = mine?.status === 'pending';
   const { posts: items, loading, error: postsError } = useUserPosts(
     theirUid,
     following,
@@ -110,15 +111,15 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
 
   const name = person?.displayName ?? '';
   const first = name.split(' ')[0];
+  // Only real news goes above the button. "Follows you" is told by Follow back and the
+  // note under the button, so there's no filler line when there's nothing to say.
   const status = blocked
     ? 'Blocked'
     : training
-    ? `Training ${training.doing} now`
-    : theirs?.status === 'accepted'
-      ? 'Follows you'
+      ? `Training ${training.doing} now`
       : theirs?.status === 'pending'
         ? 'Wants to follow you'
-        : 'Upward member';
+        : '';
 
   const back = (
     <HapticPressable
@@ -126,9 +127,9 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
       accessibilityLabel="Back"
       hitSlop={8}
       onPress={() => (router.canGoBack() ? router.back() : router.navigate('/discover'))}
-      style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
     >
-      <ChevronLeftIcon color={colors.onPrimary} />
+      <ChevronLeftIcon color={colors.onPrimary} size={22} />
     </HapticPressable>
   );
 
@@ -181,7 +182,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 accessibilityHint={`Block or report ${name}`}
                 hitSlop={8}
                 onPress={() => setMenuOpen(true)}
-                style={({ pressed }) => [styles.back, styles.more, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.more, pressed && styles.backPressed]}
               >
                 <MoreIcon color={colors.onPrimary} />
               </HapticPressable>
@@ -324,10 +325,12 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                   filled
                   onPress={() => void act(() => requestFollow(myUid, theirUid))}
                 />
-              ) : mine.status === 'pending' ? (
+              ) : requested ? (
                 <PillButton
-                  label="Requested · Cancel"
-                  a11y={`Cancel follow request to ${name}`}
+                  label="Requested"
+                  a11y={`Follow request sent to ${name}. Tap to cancel the request`}
+                  soft
+                  icon={<ClockIcon color={colors.onPrimary} size={15} />}
                   onPress={() => void act(() => unfollow(myUid, theirUid))}
                 />
               ) : confirmUnfollow ? (
@@ -358,6 +361,26 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 You follow each other
               </Text>
             )}
+            {/* They follow you and you don't follow back yet. */}
+            {!busy && !blocked && theirs?.status === 'accepted' && !mine && (
+              <Text style={styles.mutual} maxFontSizeMultiplier={1.1}>
+                Follows you
+              </Text>
+            )}
+            {/* A sent request: one quiet line saying what happens next, and that the pill undoes it. */}
+            {!busy && !blocked && requested && (
+              <Text
+                style={styles.mutual}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.1}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+              >
+                {theirs?.status === 'accepted'
+                  ? `Follows you · Waiting for ${first} to accept`
+                  : `Waiting for ${first} to accept · Tap to cancel`}
+              </Text>
+            )}
           </View>
         </View>
 
@@ -386,11 +409,16 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 <ActivityIndicator color={colors.primary} style={styles.loading} />
               ) : posts.length === 0 ? (
                 <View style={styles.emptyCard}>
+                  {requested && (
+                    <View style={styles.requestBadge}>
+                      <ClockIcon color={colors.primary} size={20} />
+                    </View>
+                  )}
                   <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                     {following
                       ? 'Nothing shared yet'
-                      : mine
-                        ? `Waiting for ${first} to accept`
+                      : requested
+                        ? 'Request sent'
                         : `Follow ${first} to see their workouts`}
                   </Text>
                   <Text style={styles.emptyBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
@@ -422,7 +450,9 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
               )}
               {!following && posts.length > 0 && (
                 <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  Follow {first} to see the workouts they share with followers.
+                  {requested
+                    ? `Once ${first} accepts, you’ll also see what they share with followers.`
+                    : `Follow ${first} to see the workouts they share with followers.`}
                 </Text>
               )}
             </>
@@ -447,12 +477,17 @@ function PillButton({
   a11y,
   filled,
   danger,
+  soft,
+  icon,
   onPress,
 }: {
   label: string;
   a11y: string;
   filled?: boolean;
   danger?: boolean;
+  /** A waiting state: dimmer glass than Following, so it reads as "not yet". */
+  soft?: boolean;
+  icon?: ReactNode;
   onPress: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -465,9 +500,11 @@ function PillButton({
         styles.pill,
         filled && styles.pillFilled,
         danger && styles.pillDanger,
+        soft && styles.pillSoft,
         pressed && styles.pressed,
       ]}
     >
+      {icon}
       <Text
         style={[styles.pillText, filled && styles.pillTextFilled, danger && styles.pillTextDanger]}
         maxFontSizeMultiplier={1.1}
@@ -491,19 +528,24 @@ function createStyles(colors: ThemeColors) {
     sheetEmpty: { minHeight: 140 },
     sheetContent: { paddingHorizontal: 20, paddingBottom: 22 },
     back: {
-      width: 42,
-      height: 42,
-      marginLeft: -4,
-      alignItems: 'center',
+      width: 40,
+      height: 40,
+      alignItems: 'flex-start',
       justifyContent: 'center',
-      borderRadius: 21,
-      backgroundColor: 'rgba(255, 255, 255, 0.18)',
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.3)',
+      // A bare chevron, lined up with the content edge; the tap area stays 40pt.
+      marginLeft: -4,
     },
+    backPressed: { opacity: 0.5 },
     pressed: { opacity: 0.7 },
     topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    more: { marginLeft: 0, marginRight: -4 },
+    // The dots sit bare too, mirroring the chevron at the right edge.
+    more: {
+      width: 40,
+      height: 40,
+      alignItems: 'flex-end',
+      justifyContent: 'center',
+      marginRight: -4,
+    },
     // The same header as your own profile: name, @username, then plain counts.
     handle: { marginTop: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimaryMuted },
     counts: { marginTop: 14, flexDirection: 'row', alignSelf: 'flex-start', gap: 18 },
@@ -546,6 +588,8 @@ function createStyles(colors: ThemeColors) {
     pill: {
       flex: 1,
       height: 44,
+      flexDirection: 'row',
+      gap: 7,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 22,
@@ -555,6 +599,7 @@ function createStyles(colors: ThemeColors) {
     },
     pillFilled: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
     pillDanger: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+    pillSoft: { backgroundColor: 'rgba(255, 255, 255, 0.08)', borderColor: 'rgba(255, 255, 255, 0.38)' },
     pillText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.onPrimary },
     pillTextFilled: { color: '#0045F5' },
     pillTextDanger: { color: colors.danger },
@@ -584,6 +629,17 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
+    },
+    // A small brand-tinted clock over "Request sent".
+    requestBadge: {
+      alignSelf: 'center',
+      width: 40,
+      height: 40,
+      marginBottom: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 20,
+      backgroundColor: 'rgba(0, 69, 245, 0.08)',
     },
     emptyTitle: {
       fontFamily: fonts.semiBold,
