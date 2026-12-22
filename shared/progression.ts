@@ -652,6 +652,124 @@ export function evaluateSystemicFatigue(params: {
   };
 }
 
+// ── Milestone 3: Layoff Easing, Sleep Shield, Tier Graduation & RIR Calibration ─────────────
+
+export type LayoffAdjustment = {
+  daysSinceLast: number;
+  reductionPct: number;
+  adjustedWeight: number;
+  headline: string;
+  reason: string;
+};
+
+/**
+ * Return-from-layoff load easing: after >14 days away from a lift, gently eases working
+ * weight by 5–15% snapped to equipment so lifters come back smooth and injury-free.
+ */
+export function evaluateLayoffEasing(params: {
+  lastCompletedAt: number | null;
+  nowMs: number;
+  weight: number;
+  equipment?: string;
+  unit: WeightUnit;
+  location?: TrainingLocation;
+  equipmentProfile?: Partial<EquipmentStepProfile>;
+}): LayoffAdjustment | null {
+  const { lastCompletedAt, nowMs, weight, equipment, unit, location, equipmentProfile } = params;
+  if (!lastCompletedAt || weight <= 0) return null;
+  const daysSinceLast = Math.floor((nowMs - lastCompletedAt) / (24 * 60 * 60 * 1000));
+  if (daysSinceLast <= 14) return null;
+
+  const pct = daysSinceLast <= 21 ? 0.05 : daysSinceLast <= 35 ? 0.1 : 0.15;
+  const step = stepForEquipment(equipment, unit, equipmentProfile, location);
+  const raw = weight * (1 - pct);
+  const adjustedWeight = step > 0 ? floorToStep(raw, step) : Math.round(raw * 10) / 10;
+  if (adjustedWeight <= 0 || adjustedWeight >= weight) return null;
+
+  const actualPct = Math.round(((weight - adjustedWeight) / weight) * 100);
+  return {
+    daysSinceLast,
+    reductionPct: actualPct,
+    adjustedWeight,
+    headline: `Welcome back · ${fmtWeight(adjustedWeight, unit)}`,
+    reason: `It’s been ${daysSinceLast} days — easing −${actualPct}% keeps your return smooth.`,
+  };
+}
+
+export type SleepReadiness = {
+  lowReadiness: boolean;
+  shortNights: number;
+  note: string | null;
+};
+
+/**
+ * Passive sleep "Bad Day" shield (Knowles et al., 2018): consecutive nights <6h sleep
+ * temporarily depress multi-joint compound force output, so we protect the EWMA baseline
+ * and hold load steady rather than cutting weight.
+ */
+export function evaluateSleepReadiness(recentSleepHours: number[] | null): SleepReadiness {
+  if (!recentSleepHours || recentSleepHours.length === 0) {
+    return { lowReadiness: false, shortNights: 0, note: null };
+  }
+  const shortNights = recentSleepHours.slice(-3).filter((h) => Number.isFinite(h) && h < 6).length;
+  if (shortNights >= 2) {
+    return {
+      lowReadiness: true,
+      shortNights,
+      note: 'Short sleep lately — holding steady today protects your progress.',
+    };
+  }
+  return { lowReadiness: false, shortNights, note: null };
+}
+
+/**
+ * Behavioral tier graduation: upgrades a lifter's effective progression tier based on
+ * real stalling/velocity data rather than relying solely on self-reported experience.
+ */
+export function evaluateTierGraduation(params: {
+  currentTier: ExperienceTier;
+  /** Number of load-jump stalls recorded in the last 4 weeks. */
+  recentStallsIn4Weeks: number;
+  /** Rolling 12-week EWMA growth rate expressed as % per month. */
+  monthlyGrowthPct12W: number | null;
+  /** Completed / planned session adherence in [0, 1]. */
+  adherenceRatio: number;
+}): ExperienceTier {
+  const { currentTier, recentStallsIn4Weeks, monthlyGrowthPct12W, adherenceRatio } = params;
+  if (currentTier === 'beginner' && recentStallsIn4Weeks >= 2) {
+    return 'intermediate';
+  }
+  if (
+    currentTier === 'intermediate' &&
+    adherenceRatio >= 0.8 &&
+    monthlyGrowthPct12W !== null &&
+    monthlyGrowthPct12W < 1.5
+  ) {
+    return 'advanced';
+  }
+  return currentTier;
+}
+
+/**
+ * Suggests an optional single AMRAP effort calibration set every 4–6 weeks on safe
+ * isolation/machine movements to offset average ~1-rep RIR underprediction.
+ */
+export function shouldPromptRirCalibration(params: {
+  exerciseName: string;
+  equipment?: string;
+  lastCalibrationAt: number | null;
+  nowMs: number;
+  sessionsWithRir: number;
+}): boolean {
+  const { exerciseName, equipment, lastCalibrationAt, nowMs, sessionsWithRir } = params;
+  if (sessionsWithRir < 4) return false;
+  const isSafe = !isCompoundExercise(exerciseName) || equipment === 'machine' || equipment === 'cable';
+  if (!isSafe) return false;
+  if (!lastCalibrationAt) return true;
+  const days = (nowMs - lastCalibrationAt) / (24 * 60 * 60 * 1000);
+  return days >= 28;
+}
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }

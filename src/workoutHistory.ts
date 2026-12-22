@@ -21,6 +21,7 @@ import {
   isCompoundExercise,
   type MuscleGroupKey,
 } from '../shared/exerciseMeta';
+import { parseWorkoutCsv } from '../shared/csvImport';
 
 /**
  * Workout history, stored on the device with SQLite. Every row carries a user id so the same
@@ -1390,6 +1391,62 @@ export async function loadDeloadCheck(
     })),
   );
   return evaluateSystemicFatigue({ compoundHistories, unit, tier });
+}
+
+/**
+ * Imports Strong or Hevy CSV workout history directly into local SQLite and queues rows
+ * for sync, immediately seeding EWMA trends and weekly volume baselines.
+ */
+export async function importWorkoutsFromCsv(
+  csvText: string,
+  userId = activeUserId ?? LOCAL_USER_ID,
+  defaultUnit: 'kg' | 'lb' = 'lb',
+): Promise<{ workoutsImported: number; setsImported: number }> {
+  const parsed = parseWorkoutCsv(csvText, defaultUnit);
+  let workoutsImported = 0;
+  let setsImported = 0;
+
+  for (const w of parsed) {
+    if (w.sets.length === 0) continue;
+    const startedAt = w.startedAt || Date.now();
+    const endedAt = startedAt + w.durationMs;
+    const workoutId = await startWorkout(
+      { id: `csv-${startedAt}-${workoutsImported}`, name: w.name, session: 'Imported' },
+      startedAt,
+      userId,
+    );
+    const orderByExercise = new Map<string, number>();
+    for (const s of w.sets) {
+      let order = orderByExercise.get(s.exercise);
+      if (order === undefined) {
+        order = orderByExercise.size;
+        orderByExercise.set(s.exercise, order);
+      }
+      await logSet(
+        workoutId,
+        {
+          exercise: s.exercise,
+          setNumber: s.setNumber,
+          weight: s.weight,
+          reps: s.reps,
+          durationMs: 0,
+          completedAt: startedAt,
+          exerciseId: exercisesByName.get(s.exercise.toLowerCase())?.id,
+          exerciseOrder: order,
+          measurementKind: s.durationSec !== null && s.durationSec > 0 ? 'timed' : 'reps',
+          weightUnit: s.weightUnit,
+          rir: s.rir,
+          isWarmup: s.isWarmup,
+        },
+        userId,
+      );
+      setsImported += 1;
+    }
+    await finishWorkout(workoutId, endedAt, userId);
+    workoutsImported += 1;
+  }
+
+  return { workoutsImported, setsImported };
 }
 
 /** Stores a routine (from Create a Routine or a saved freestyle workout) on the device. */

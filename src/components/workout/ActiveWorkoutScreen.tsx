@@ -36,14 +36,18 @@ import { stepForEquipment, type TrainingLocation } from '../../../shared/equipme
 import {
   beatTarget,
   evaluateIntraSessionBackOff,
+  evaluateLayoffEasing,
+  evaluateSleepReadiness,
   type ExperienceTier,
   type HistoricalSession,
   type IntraSessionBackOff,
+  type LayoffAdjustment,
   parseRepRange,
   type ProgressionRecommendation,
   recommendNextSet,
   type TrainingGoal,
 } from '../../../shared/progression';
+import { loadRecentSleepHours } from '../../onboarding/health';
 import type { PartyMember } from '../../myWorkoutsData';
 import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from '../../routines';
@@ -239,7 +243,24 @@ export function ActiveWorkoutScreen({
   // Recent prior sessions for the current exercise, powering Dynamic Double Progression per set.
   const [recentSessions, setRecentSessions] = useState<HistoricalSession[]>([]);
   const [backOff, setBackOff] = useState<IntraSessionBackOff | null>(null);
+  const [layoffNote, setLayoffNote] = useState<LayoffAdjustment | null>(null);
+  const [sleepNote, setSleepNote] = useState<string | null>(null);
   const [resolvedWorkoutId, setResolvedWorkoutId] = useState<number | undefined>(undefined);
+
+  // Passive sleep "Bad Day" shield (runs once per workout; no-op in Expo Go).
+  useEffect(() => {
+    let active = true;
+    loadRecentSleepHours()
+      .then((hours) => {
+        if (!active) return;
+        const status = evaluateSleepReadiness(hours);
+        setSleepNote(status.lowReadiness ? status.note : null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // User profile hints for automatic progression mode & equipment step selection.
   const tier: ExperienceTier = profile?.experienceLevel ?? 'beginner';
@@ -340,6 +361,7 @@ export function ActiveWorkoutScreen({
         if (cancelled) return;
         setWhyOpen(false);
         setBackOff(null);
+        setLayoffNote(null);
         setRir(null);
         const lastWeight = previous
           ? Math.round(previous.weight * (previous.weight_unit === weightUnit ? 1 : weightUnit === 'kg' ? 0.45359237 : 2.20462262) * 10) / 10
@@ -347,10 +369,11 @@ export function ActiveWorkoutScreen({
         setLastTime(previous && lastWeight !== null ? { weight: lastWeight, reps: previous.reps } : null);
         setRecentSessions(sessions);
         if (!isTimed(current) && sessions.length > 0) {
+          const equipment = (current.id ? EXERCISES_BY_ID.get(current.id) : undefined)?.equipment ??
+            EXERCISES_BY_NAME.get(current.name.toLowerCase())?.equipment;
           const rec = recommendNextSet({
             exerciseName: current.name,
-            equipment: (current.id ? EXERCISES_BY_ID.get(current.id) : undefined)?.equipment ??
-              EXERCISES_BY_NAME.get(current.name.toLowerCase())?.equipment,
+            equipment,
             repRange: parseRepRange(current.reps),
             setNumber: 1,
             sessions,
@@ -360,9 +383,18 @@ export function ActiveWorkoutScreen({
             location,
             defaultWeight: startingWeight(current, routine.category, weightUnit),
           });
-          setWeight(rec.weight);
-          if (freestyle) setReps(rec.reps);
-          else setReps(rec.reps);
+          // Return-from-layoff easing: gently lighten after >14 days away from this lift.
+          const layoff = evaluateLayoffEasing({
+            lastCompletedAt: previous?.completed_at ?? null,
+            nowMs: Date.now(),
+            weight: rec.weight,
+            equipment,
+            unit: weightUnit,
+            location,
+          });
+          setLayoffNote(layoff);
+          setWeight(layoff ? layoff.adjustedWeight : rec.weight);
+          setReps(rec.reps);
         } else {
           setWeight(lastWeight ?? startingWeight(current, routine.category, weightUnit));
           if (freestyle && previous) setReps(previous.reps);
@@ -882,28 +914,28 @@ export function ActiveWorkoutScreen({
                   <View style={styles.targetWrap}>
                     <HapticPressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${recommendation.headline}. Tap for why.`}
+                      accessibilityLabel={`${layoffNote ? layoffNote.headline : recommendation.headline}. Tap for why.`}
                       hitSlop={4}
                       onPress={() => setWhyOpen((open) => !open)}
                       style={({ pressed }) => [
                         styles.targetPill,
-                        recommendation.celebrate && styles.targetPillHighlight,
+                        !layoffNote && recommendation.celebrate && styles.targetPillHighlight,
                         pressed && styles.targetPillPressed,
                       ]}
                     >
                       <Text
                         style={[
                           styles.targetPillText,
-                          recommendation.celebrate && styles.targetPillTextHighlight,
+                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
                         ]}
                         maxFontSizeMultiplier={MAX_FONT_SCALE}
                       >
-                        {recommendation.headline}
+                        {layoffNote ? layoffNote.headline : recommendation.headline}
                       </Text>
                       <Text
                         style={[
                           styles.targetWhyHint,
-                          recommendation.celebrate && styles.targetPillTextHighlight,
+                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
                         ]}
                         maxFontSizeMultiplier={MAX_FONT_SCALE}
                       >
@@ -912,7 +944,7 @@ export function ActiveWorkoutScreen({
                     </HapticPressable>
                     {whyOpen && (
                       <Text style={styles.targetReason} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        {recommendation.reason}
+                        {layoffNote ? layoffNote.reason : (sleepNote ?? recommendation.reason)}
                       </Text>
                     )}
                   </View>
