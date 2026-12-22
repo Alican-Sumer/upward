@@ -2,6 +2,7 @@
 // so the countdown stays right while the app is in the background.
 
 import { EXERCISES, type ExerciseCategory } from './exerciseLibrary';
+import { isCompoundExercise } from '../shared/exerciseMeta';
 import type { Exercise } from './routines';
 
 export const REST_STEP_SECONDS = 15;
@@ -22,12 +23,6 @@ export type RestState = {
 
 const byName = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
 const byId = new Map(EXERCISES.map((item) => [item.id, item]));
-
-// Big multi-joint lifts get the longest rest; small single-joint moves the shortest.
-const ACCESSORY =
-  /curl|raise|fly|flye|crossover|butterfly|extension|pushdown|kickback|shrug|crunch|calf|face pull|pullover|wrist|lateral|reverse fly|sit-up|plank|twist|abductor|adductor/i;
-const COMPOUND =
-  /squat|deadlift|bench|press|row|pull-?up|chin-?up|pulldown|\bdip|clean|snatch|jerk|lunge|thrust|good morning|push-?up|carry|yoke/i;
 
 function clampSeconds(seconds: number) {
   return Math.min(MAX_REST_SECONDS, Math.max(MIN_REST_SECONDS, seconds));
@@ -65,7 +60,7 @@ export function defaultRestSeconds(exercise: Pick<Exercise, 'id' | 'name' | 'rep
   if (category === 'olympic' || category === 'strongman') return 180;
   if (isTimedTarget(exercise.reps)) return category === 'plyometrics' ? 90 : 60;
 
-  const compound = COMPOUND.test(exercise.name) && !ACCESSORY.test(exercise.name);
+  const compound = isCompoundExercise(exercise.name);
   const reps = lowReps(exercise.reps);
   // AMRAP-style sets without a number go to failure: rest like a heavy set.
   if (reps === null) return compound ? 150 : 90;

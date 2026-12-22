@@ -14,3 +14,12 @@ export const HEALTH_SOURCE = Platform.OS === 'android' ? 'Health Connect' : 'App
 export async function requestHealthProfile(): Promise<HealthProfile | null> {
   return null;
 }
+
+/**
+ * Returns the user's sleep duration in hours for the last 3 nights (oldest → newest),
+ * powering the passive "Bad Day" readiness shield for compound lifts.
+ * Returns null in Expo Go or when sleep permission isn't granted.
+ */
+export async function loadRecentSleepHours(): Promise<number[] | null> {
+  return null;
+}

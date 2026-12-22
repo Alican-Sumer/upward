@@ -31,7 +31,23 @@ import { ExerciseDemo } from './ExerciseDemo';
 import { HapticPressable, successHaptic } from '../common/HapticPressable';
 import { CloseIcon, PlayIcon, PlusIcon } from '../common/icons';
 import { EQUIPMENT } from '../../equipment';
-import type { LibraryExercise } from '../../exerciseLibrary';
+import { EXERCISES, type LibraryExercise } from '../../exerciseLibrary';
+import { stepForEquipment, type TrainingLocation } from '../../../shared/equipmentSteps';
+import {
+  beatTarget,
+  evaluateIntraSessionBackOff,
+  evaluateLayoffEasing,
+  evaluateSleepReadiness,
+  type ExperienceTier,
+  type HistoricalSession,
+  type IntraSessionBackOff,
+  type LayoffAdjustment,
+  parseRepRange,
+  type ProgressionRecommendation,
+  recommendNextSet,
+  type TrainingGoal,
+} from '../../../shared/progression';
+import { loadRecentSleepHours } from '../../onboarding/health';
 import type { PartyMember } from '../../myWorkoutsData';
 import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from '../../routines';
@@ -49,7 +65,7 @@ import { textProblem } from '../../../shared/moderation';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
-import { Cheer, type CheerMessage, Confetti, nextCheer } from './WorkoutCelebration';
+import { Cheer, type CheerMessage, Confetti, nextCheer, nextLevelUpCheer } from './WorkoutCelebration';
 import {
   deleteSets,
   finishWorkout,
@@ -58,6 +74,7 @@ import {
   logSet,
   loadPreference,
   LOCAL_USER_ID,
+  recentWorkingSetsOf,
   savePreference,
   startWorkout,
   type LoggedSet,
@@ -92,6 +109,15 @@ const ALL_EQUIPMENT = new Set(EQUIPMENT.map((item) => item.id));
 const DEFAULT_WEIGHT = 20;
 // Moves that are usually done with just bodyweight start at zero ("BW").
 const BODYWEIGHT_MOVE = /pull-up|push-up|chin-up|\bdip\b|plank|leg raise|inverted row|bodyweight/i;
+const EXERCISES_BY_ID = new Map(EXERCISES.map((item) => [item.id, item]));
+const EXERCISES_BY_NAME = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
+const RIR_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: 'Max' },
+  { value: 1, label: 'Tough' },
+  { value: 2, label: 'Sweet' },
+  { value: 3, label: 'Smooth' },
+];
+const RIR_LABEL_BY_VALUE = new Map(RIR_OPTIONS.map((option) => [option.value, option.label]));
 
 type SetEntry = {
   weight: number;
@@ -208,8 +234,38 @@ export function ActiveWorkoutScreen({
     exercises[0] ? startingWeight(exercises[0], routine.category, weightUnit) : 0,
   );
   const [reps, setReps] = useState(() => (exercises[0] ? targetReps(exercises[0]) : 10));
+  // Optional effort rating ("reps left in the tank"), collapsed behind a toggle to keep logging calm.
+  const [rir, setRir] = useState<number | null>(null);
+  const [rirOpen, setRirOpen] = useState(false);
+  const [whyOpen, setWhyOpen] = useState(false);
   // The most recent time this exercise was done, from the saved history.
   const [lastTime, setLastTime] = useState<SetEntry | null>(null);
+  // Recent prior sessions for the current exercise, powering Dynamic Double Progression per set.
+  const [recentSessions, setRecentSessions] = useState<HistoricalSession[]>([]);
+  const [backOff, setBackOff] = useState<IntraSessionBackOff | null>(null);
+  const [layoffNote, setLayoffNote] = useState<LayoffAdjustment | null>(null);
+  const [sleepNote, setSleepNote] = useState<string | null>(null);
+  const [resolvedWorkoutId, setResolvedWorkoutId] = useState<number | undefined>(undefined);
+
+  // Passive sleep "Bad Day" shield (runs once per workout; no-op in Expo Go).
+  useEffect(() => {
+    let active = true;
+    loadRecentSleepHours()
+      .then((hours) => {
+        if (!active) return;
+        const status = evaluateSleepReadiness(hours);
+        setSleepNote(status.lowReadiness ? status.note : null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // User profile hints for automatic progression mode & equipment step selection.
+  const tier: ExperienceTier = profile?.experienceLevel ?? 'beginner';
+  const goal: TrainingGoal = profile?.goal ?? 'buildMuscle';
+  const location: TrainingLocation | undefined = profile?.trainingLocation;
 
   // The workout row is created up front so each set can be saved the moment it's done.
   const workoutId = useRef<Promise<number> | null>(null);
@@ -217,7 +273,9 @@ export function ActiveWorkoutScreen({
   const [partyNames] = useState(partyWith);
   useEffect(() => {
     workoutId.current ??= startWorkout(routine, startedAt, userId, partyNames);
-    workoutId.current.catch((error) => console.warn('Could not save the workout', error));
+    workoutId.current
+      .then((id) => setResolvedWorkoutId(id))
+      .catch((error) => console.warn('Could not save the workout', error));
   }, [routine, startedAt, userId, partyNames]);
 
   // Followers see "training now" for as long as this screen is open, unless sharing is off.
@@ -266,26 +324,87 @@ export function ActiveWorkoutScreen({
     exerciseIndex === exercises.length - 1 &&
     setIndex === current.sets - 1;
 
-  // Each new exercise starts from what the user did last time, or a sensible default.
+  const currentLibrary = current
+    ? (current.id ? EXERCISES_BY_ID.get(current.id) : undefined) ??
+      EXERCISES_BY_NAME.get(current.name.toLowerCase())
+    : undefined;
+  const currentEquipment = currentLibrary?.equipment;
+  const weightStep = Math.max(
+    weightUnit === 'lb' ? 2.5 : 1,
+    stepForEquipment(currentEquipment, weightUnit, undefined, location) || (weightUnit === 'lb' ? 5 : 2.5),
+  );
+  const recommendation: ProgressionRecommendation | null =
+    current && !isTimed(current)
+      ? recommendNextSet({
+          exerciseName: current.name,
+          equipment: currentEquipment,
+          repRange: parseRepRange(current.reps),
+          setNumber: setIndex + 1,
+          sessions: recentSessions,
+          tier,
+          goal,
+          unit: weightUnit,
+          location,
+          defaultWeight: startingWeight(current, routine.category, weightUnit),
+        })
+      : null;
+
+  // Each new exercise loads its recent working history so Dynamic Double Progression can tailor each set.
   useEffect(() => {
     if (!current) return;
     let cancelled = false;
-    lastSetOf(current.name, userId)
-      .then((previous) => {
+    Promise.all([
+      lastSetOf(current.name, userId),
+      recentWorkingSetsOf(current.name, userId, 6, resolvedWorkoutId),
+    ])
+      .then(([previous, sessions]) => {
         if (cancelled) return;
+        setWhyOpen(false);
+        setBackOff(null);
+        setLayoffNote(null);
+        setRir(null);
         const lastWeight = previous
           ? Math.round(previous.weight * (previous.weight_unit === weightUnit ? 1 : weightUnit === 'kg' ? 0.45359237 : 2.20462262) * 10) / 10
           : null;
         setLastTime(previous && lastWeight !== null ? { weight: lastWeight, reps: previous.reps } : null);
-        setWeight(lastWeight ?? startingWeight(current, routine.category, weightUnit));
-        // A planned routine sets its own rep target; freestyle picks up where you left off.
-        if (freestyle && previous) setReps(previous.reps);
+        setRecentSessions(sessions);
+        if (!isTimed(current) && sessions.length > 0) {
+          const equipment = (current.id ? EXERCISES_BY_ID.get(current.id) : undefined)?.equipment ??
+            EXERCISES_BY_NAME.get(current.name.toLowerCase())?.equipment;
+          const rec = recommendNextSet({
+            exerciseName: current.name,
+            equipment,
+            repRange: parseRepRange(current.reps),
+            setNumber: 1,
+            sessions,
+            tier,
+            goal,
+            unit: weightUnit,
+            location,
+            defaultWeight: startingWeight(current, routine.category, weightUnit),
+          });
+          // Return-from-layoff easing: gently lighten after >14 days away from this lift.
+          const layoff = evaluateLayoffEasing({
+            lastCompletedAt: previous?.completed_at ?? null,
+            nowMs: Date.now(),
+            weight: rec.weight,
+            equipment,
+            unit: weightUnit,
+            location,
+          });
+          setLayoffNote(layoff);
+          setWeight(layoff ? layoff.adjustedWeight : rec.weight);
+          setReps(rec.reps);
+        } else {
+          setWeight(lastWeight ?? startingWeight(current, routine.category, weightUnit));
+          if (freestyle && previous) setReps(previous.reps);
+        }
       })
       .catch((error) => console.warn('Could not read workout history', error));
     return () => {
       cancelled = true;
     };
-  }, [current, routine.category, freestyle, userId, weightUnit]);
+  }, [current, routine.category, freestyle, userId, weightUnit, resolvedWorkoutId, tier, goal, location]);
 
   // Freestyle's set bars are sized so five fill a row, like a typical planned exercise.
   const [trackWidth, setTrackWidth] = useState(0);
@@ -357,14 +476,20 @@ export function ActiveWorkoutScreen({
 
   const completeSet = () => {
     if (!current) return;
-    if (isLastSet) {
-      // The last set gets confetti over the "All sets done" message instead of a cheer.
-      setConfetti((burst) => burst + 1);
+    const hitLevelUp = recommendation !== null && beatTarget({ weight, reps }, recommendation);
+    if (isLastSet || hitLevelUp) {
+      // Final set and milestone level-ups get confetti; regular sets get an upbeat cheer.
+      if (isLastSet || recommendation?.action === 'increaseLoad') {
+        setConfetti((burst) => burst + 1);
+      }
       successHaptic();
-    } else {
+    }
+    if (!isLastSet) {
       setCheer((previous) => ({
         id: (previous?.id ?? 0) + 1,
-        text: nextCheer(previous?.text ?? null),
+        text: hitLevelUp
+          ? nextLevelUpCheer(previous?.text ?? null)
+          : nextCheer(previous?.text ?? null),
       }));
     }
     const finishedAt = Date.now();
@@ -379,6 +504,7 @@ export function ActiveWorkoutScreen({
       exerciseOrder: exerciseIndex,
       measurementKind: isTimed(current) ? 'timed' : 'reps',
       weightUnit,
+      rir,
     };
     const id = workoutId.current
       ?.then((workout) => logSet(workout, set, userId))
@@ -387,13 +513,15 @@ export function ActiveWorkoutScreen({
         return undefined;
       });
 
+    const updatedExerciseLog = [...(sessionLog[exerciseIndex] ?? []), { weight, reps, id }];
     setSessionLog((log) => {
       const next = [...log];
-      next[exerciseIndex] = [...(next[exerciseIndex] ?? []), { weight, reps, id }];
+      next[exerciseIndex] = updatedExerciseLog;
       return next;
     });
     setLastSetMs(finishedAt - setStartedAt);
     setSetStartedAt(finishedAt);
+    setRir(null);
     // Completing a set during rest ends it; a new one starts unless that was the last set.
     setRest(
       restOn && !isLastSet
@@ -401,12 +529,48 @@ export function ActiveWorkoutScreen({
         : null,
     );
     if (freestyle || setIndex + 1 < current.sets) {
+      const nextSetNumber = setIndex + 2;
       setSetIndex(setIndex + 1);
+      // Intra-session fatigue collapse check after Set 1+.
+      if (!isTimed(current) && updatedExerciseLog.length >= 2) {
+        const drop = evaluateIntraSessionBackOff({
+          firstSetReps: updatedExerciseLog[0].reps,
+          lastSetReps: reps,
+          lastSetWeight: weight,
+          repRange: parseRepRange(current.reps),
+          equipment: currentEquipment,
+          unit: weightUnit,
+          location,
+        });
+        setBackOff(drop);
+      } else {
+        setBackOff(null);
+      }
+      // Dynamic Double Progression: preview the next set's target load/reps if prior history exists.
+      if (!isTimed(current) && recentSessions.length > 0) {
+        const nextRec = recommendNextSet({
+          exerciseName: current.name,
+          equipment: currentEquipment,
+          repRange: parseRepRange(current.reps),
+          setNumber: nextSetNumber,
+          sessions: recentSessions,
+          tier,
+          goal,
+          unit: weightUnit,
+          location,
+          defaultWeight: weight,
+        });
+        setWeight(nextRec.weight);
+        setReps(nextRec.reps);
+      }
     } else {
       const next = exercises[exerciseIndex + 1];
       setExerciseIndex(exerciseIndex + 1);
       setSetIndex(0);
       setLastTime(null);
+      setRecentSessions([]);
+      setBackOff(null);
+      setWhyOpen(false);
       if (next) {
         setReps(targetReps(next));
         setWeight(startingWeight(next, routine.category, weightUnit));
@@ -425,6 +589,10 @@ export function ActiveWorkoutScreen({
     setExerciseIndex(index);
     setSetIndex(log[index]?.length ?? 0);
     setLastTime(null);
+    setRecentSessions([]);
+    setBackOff(null);
+    setWhyOpen(false);
+    setRir(null);
     setReps(targetReps(exercise));
     setWeight(startingWeight(exercise, routine.category, weightUnit));
     setSetStartedAt(Date.now());
@@ -742,6 +910,46 @@ export function ActiveWorkoutScreen({
                       }`}
                 </Text>
 
+                {recommendation && recommendation.action !== 'firstTime' && (
+                  <View style={styles.targetWrap}>
+                    <HapticPressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${layoffNote ? layoffNote.headline : recommendation.headline}. Tap for why.`}
+                      hitSlop={4}
+                      onPress={() => setWhyOpen((open) => !open)}
+                      style={({ pressed }) => [
+                        styles.targetPill,
+                        !layoffNote && recommendation.celebrate && styles.targetPillHighlight,
+                        pressed && styles.targetPillPressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.targetPillText,
+                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
+                        ]}
+                        maxFontSizeMultiplier={MAX_FONT_SCALE}
+                      >
+                        {layoffNote ? layoffNote.headline : recommendation.headline}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.targetWhyHint,
+                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
+                        ]}
+                        maxFontSizeMultiplier={MAX_FONT_SCALE}
+                      >
+                        {whyOpen ? 'Hide' : 'Why?'}
+                      </Text>
+                    </HapticPressable>
+                    {whyOpen && (
+                      <Text style={styles.targetReason} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        {layoffNote ? layoffNote.reason : (sleepNote ?? recommendation.reason)}
+                      </Text>
+                    )}
+                  </View>
+                )}
+
                 {/* Planned sets fill in left to right. Freestyle has no plan, so a new square
                     appears with each set: the ones done, then the one you're on. */}
                 <View
@@ -764,7 +972,7 @@ export function ActiveWorkoutScreen({
                     label="Weight"
                     value={weight}
                     onChange={setWeight}
-                    step={weightUnit === 'lb' ? 5 : 2.5}
+                    step={weightStep}
                     max={1000}
                     unit={weightUnit}
                     format={(value) => (value === 0 ? 'BW' : null)}
@@ -779,6 +987,54 @@ export function ActiveWorkoutScreen({
                   />
                 </View>
 
+                {!isTimed(current) && (
+                  <View style={styles.rirSection}>
+                    <HapticPressable
+                      accessibilityRole="button"
+                      accessibilityLabel={rirOpen ? 'Hide effort rating' : 'Log reps left in the tank'}
+                      hitSlop={6}
+                      onPress={() => setRirOpen((open) => !open)}
+                      style={({ pressed }) => [styles.rirToggle, pressed && styles.restOffPressed]}
+                    >
+                      <Text style={styles.rirToggleText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        {rir !== null
+                          ? `Effort: ${RIR_LABEL_BY_VALUE.get(rir) ?? 'Logged'} · Edit`
+                          : rirOpen
+                            ? 'Hide effort'
+                            : '+ Add effort (optional)'}
+                      </Text>
+                    </HapticPressable>
+                    {rirOpen && (
+                      <View style={styles.rirRow}>
+                        {RIR_OPTIONS.map((option) => {
+                          const selected = rir === option.value;
+                          return (
+                            <HapticPressable
+                              key={option.value}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected }}
+                              accessibilityLabel={`Effort ${option.label}`}
+                              onPress={() => setRir(selected ? null : option.value)}
+                              style={({ pressed }) => [
+                                styles.rirPill,
+                                selected && styles.rirPillSelected,
+                                pressed && styles.targetPillPressed,
+                              ]}
+                            >
+                              <Text
+                                style={[styles.rirValue, selected && styles.rirValueSelected]}
+                                maxFontSizeMultiplier={MAX_FONT_SCALE}
+                              >
+                                {option.label}
+                              </Text>
+                            </HapticPressable>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+                )}
+
                 <View style={styles.timers}>
                   <Timer label="Set time" value={formatClock(now - setStartedAt)} />
                   <Timer
@@ -786,6 +1042,34 @@ export function ActiveWorkoutScreen({
                     value={lastSetMs === null ? '–' : formatClock(lastSetMs)}
                   />
                 </View>
+
+                {backOff && (
+                  <View style={styles.backOffBanner}>
+                    <View style={styles.backOffCopy}>
+                      <Text style={styles.backOffTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        {backOff.headline}
+                      </Text>
+                      <Text style={styles.backOffReason} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        {backOff.reason}
+                      </Text>
+                    </View>
+                    <HapticPressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setWeight(backOff.suggestedWeight);
+                        if (rest && !isRestOver(rest, Date.now())) {
+                          changeRest(backOff.suggestedRestBumpSeconds);
+                        }
+                        setBackOff(null);
+                      }}
+                      style={({ pressed }) => [styles.backOffApply, pressed && styles.targetPillPressed]}
+                    >
+                      <Text style={styles.backOffApplyText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                        Apply
+                      </Text>
+                    </HapticPressable>
+                  </View>
+                )}
 
                 {restOn && rest && restShown ? (
                   <RestPanel
@@ -1671,6 +1955,112 @@ function createStyles(colors: ThemeColors) {
     fontSize: 15,
     lineHeight: 21,
     color: colors.icon,
+  },
+  targetWrap: { marginTop: 10, gap: 6 },
+  targetPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: colors.tile,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  targetPillHighlight: {
+    backgroundColor: colors.goldTint,
+    borderColor: colors.goldBorder,
+    boxShadow: colors.goldShadow,
+  },
+  targetPillPressed: { opacity: 0.72, transform: [{ scale: 0.98 }] },
+  targetPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13.5,
+    color: colors.text,
+  },
+  targetPillTextHighlight: { color: colors.goldText },
+  targetWhyHint: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.icon,
+  },
+  targetReason: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.icon,
+    paddingHorizontal: 2,
+  },
+  rirSection: { marginTop: 8, gap: 6 },
+  rirToggle: {
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  rirToggleText: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    color: colors.icon,
+  },
+  rirRow: { flexDirection: 'row', gap: 6 },
+  rirPill: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    backgroundColor: colors.tile,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  rirPillSelected: {
+    backgroundColor: colors.brandTint,
+    borderColor: colors.brandBorder,
+  },
+  rirValue: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  rirValueSelected: { color: colors.brandAccent },
+  backOffBanner: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    backgroundColor: colors.brandTint,
+    borderWidth: 1,
+    borderColor: colors.brandBorder,
+  },
+  backOffCopy: { flex: 1, gap: 2 },
+  backOffTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  backOffReason: {
+    fontFamily: fonts.medium,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.icon,
+  },
+  backOffApply: {
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+  },
+  backOffApplyText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    color: colors.onPrimary,
   },
   setTrack: { marginTop: 16, flexDirection: 'row', gap: SET_GAP },
   setSegment: {

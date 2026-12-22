@@ -57,6 +57,13 @@ export const lightColors = {
   success: '#16C26B',
   successPressed: '#10A95C',
 
+  // Gold highlight for progressive overload level-up targets.
+  gold: '#D99100',
+  goldText: '#8A5A00',
+  goldTint: 'rgba(245, 179, 1, 0.14)',
+  goldBorder: 'rgba(217, 145, 0, 0.5)',
+  goldShadow: '0 6px 18px rgba(245, 179, 1, 0.28)',
+
   // Depth for cards and floating controls. Light mode lifts white off white with a soft blue
   // shadow; dark mode swaps in a lit top rim and a deeper glow, so cards still read as raised.
   cardShadow: '0 14px 36px rgba(40, 78, 128, 0.14), 0 2px 6px rgba(40, 78, 128, 0.05)',
@@ -83,6 +90,11 @@ export const darkColors: typeof lightColors = {
   inputRule: '#22325E',
 
   brandAccent: '#7DB6FF',
+  gold: '#FFC83D',
+  goldText: '#FFD966',
+  goldTint: 'rgba(255, 200, 61, 0.16)',
+  goldBorder: 'rgba(255, 200, 61, 0.52)',
+  goldShadow: '0 6px 20px rgba(255, 196, 0, 0.3)',
   brandBorder: 'rgba(90, 160, 255, 0.4)',
   brandDashed: 'rgba(110, 170, 255, 0.5)',
   brandTint: 'rgba(30, 110, 255, 0.1)',

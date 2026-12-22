@@ -26,6 +26,20 @@ export function nextCheer(previous: string | null) {
   return options[Math.floor(Math.random() * options.length)];
 }
 
+/** Special cheers shown when a set beats its progressive overload target. */
+export const LEVEL_UP_CHEERS = [
+  'Level up!',
+  'New weight unlocked!',
+  'Stronger than last time!',
+  'New peak!',
+  'Target crushed!',
+];
+
+export function nextLevelUpCheer(previous: string | null) {
+  const options = LEVEL_UP_CHEERS.filter((cheer) => cheer !== previous);
+  return options[Math.floor(Math.random() * options.length)];
+}
+
 export type CheerMessage = { id: number; text: string };
 
 const CHEER_IN_MS = 150;

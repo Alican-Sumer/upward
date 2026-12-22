@@ -13,6 +13,7 @@ import { useAuth } from '../providers/AuthProvider';
 import type { ShareStats } from '../share/ShareCards';
 import { ShareSheet } from '../share/ShareSheet';
 import { PostWorkoutSection } from '../social/PostWorkout';
+import { ProgressionInsights } from '../workout/ProgressionInsights';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import {
   type PartyMember,
@@ -276,7 +277,7 @@ export function MyWorkoutsScreen() {
   const rise = useRise();
   const { workouts, loading, error, userId } = useWorkoutHistory();
   const friends = useFriendsByName(needsNames(workouts));
-  const { workoutSyncError, workoutSyncing, retryWorkoutSync } = useAuth();
+  const { profile, workoutSyncError, workoutSyncing, retryWorkoutSync } = useAuth();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -378,6 +379,15 @@ export function MyWorkoutsScreen() {
               { label: 'Volume', value: formatVolume(monthVolume) },
             ]}
           />
+
+          {userId && (
+            <ProgressionInsights
+              userId={userId}
+              tier={profile?.experienceLevel ?? 'beginner'}
+              goal={profile?.goal ?? 'buildMuscle'}
+              unit={profile?.weightUnit === 'lb' ? 'lb' : 'kg'}
+            />
+          )}
 
           {!loading && !workoutSyncing && workouts.length === 0 && !error && (
             <View style={styles.empty}>
