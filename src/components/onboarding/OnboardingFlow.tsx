@@ -65,7 +65,7 @@ import {
   WEEKDAYS,
   WORKOUT_STYLES,
 } from '../../onboarding/answers';
-import { HEALTH_SOURCE, requestHealthProfile } from '../../onboarding/health';
+import { HEALTH_SOURCE, requestHealthProfile, type HealthProfile } from '../../onboarding/health';
 import { enableWorkoutPreviews } from '../../onboarding/notifications';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
@@ -86,6 +86,10 @@ import { PreparingScreen } from './PreparingScreen';
 import { RulerPicker } from './RulerPicker';
 import { StartScreen } from './StartScreen';
 import { UsernameField, useUsernameCheck } from './UsernameField';
+
+// The answers Apple Health can fill in, for the "Filled in from" notes.
+type HealthField = keyof HealthProfile;
+const HEALTH_FIELDS: HealthField[] = ['gender', 'birthday', 'weightKg', 'heightCm'];
 
 // The questions, in order. The last stretch gets the "almost done" bar.
 const QUESTIONS = [
@@ -171,7 +175,7 @@ export function OnboardingFlow() {
 
   const [step, setStep] = useState<Step>('start');
   const [answers, setAnswers] = useState<Answers>(DEFAULT_ANSWERS);
-  const [fromHealth, setFromHealth] = useState<Set<'gender' | 'birthday'>>(new Set());
+  const [fromHealth, setFromHealth] = useState<Set<HealthField>>(new Set());
   // Which way the last move went, so the next screen slides in from the matching side.
   const [direction, setDirection] = useState<1 | -1>(1);
   const history = useRef<Step[]>([]);
@@ -422,10 +426,9 @@ export function OnboardingFlow() {
                 ...(healthProfile.weightKg && { weightKg: healthProfile.weightKg }),
                 ...(healthProfile.heightCm && { heightCm: healthProfile.heightCm }),
               });
-              const prefilled = new Set<'gender' | 'birthday'>();
-              if (healthProfile.gender) prefilled.add('gender');
-              if (healthProfile.birthday) prefilled.add('birthday');
-              setFromHealth(prefilled);
+              setFromHealth(
+                new Set(HEALTH_FIELDS.filter((field) => healthProfile[field] !== undefined)),
+              );
             }
             nextQuestion();
           }}
@@ -544,7 +547,7 @@ function StepTransition({ direction, children }: { direction: 1 | -1; children: 
 type QuestionProps = {
   step: Question;
   answers: Answers;
-  fromHealth: Set<'gender' | 'birthday'>;
+  fromHealth: Set<HealthField>;
   set: (patch: Partial<Answers>) => void;
   next: () => void;
   username: ReturnType<typeof useUsernameCheck>;
@@ -697,7 +700,7 @@ function questionContent({
             <HealthAppIcon />
             <StepTitle
               title={`Connect ${HEALTH_SOURCE}`}
-              subtitle={`Upward can read your sex, birthday, height and weight from ${HEALTH_SOURCE} to set things up faster, and save your workouts back to it.`}
+              subtitle={`Upward can read your sex, birthday, height and weight from ${HEALTH_SOURCE} to set things up faster.`}
             />
           </View>
         ),
@@ -773,13 +776,13 @@ function questionContent({
     case 'weight':
       return {
         scroll: false,
-        content: <WeightPicker answers={answers} set={set} />,
+        content: <WeightPicker answers={answers} set={set} fromHealth={fromHealth.has('weightKg')} />,
         footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'height':
       return {
         scroll: false,
-        content: <HeightPicker answers={answers} set={set} />,
+        content: <HeightPicker answers={answers} set={set} fromHealth={fromHealth.has('heightCm')} />,
         footer: <PrimaryButton label="Next" onPress={next} />,
       };
     case 'location':
@@ -1070,12 +1073,22 @@ function BirthdayPicker({
 
 // --- Weight and height ----------------------------------------------------------------------
 
-function WeightPicker({ answers, set }: { answers: Answers; set: (patch: Partial<Answers>) => void }) {
+const FROM_HEALTH = `Filled in from ${HEALTH_SOURCE}. Change it if it’s not right.`;
+
+function WeightPicker({
+  answers,
+  set,
+  fromHealth,
+}: {
+  answers: Answers;
+  set: (patch: Partial<Answers>) => void;
+  fromHealth: boolean;
+}) {
   const lb = answers.weightUnit === 'lb';
   const shown = lb ? Math.round(answers.weightKg * LB_PER_KG) : Math.round(answers.weightKg * 2) / 2;
   return (
     <>
-      <StepTitle title="What’s your weight?" subtitle="Slide the scale to set it." />
+      <StepTitle title="What’s your weight?" subtitle={fromHealth ? FROM_HEALTH : 'Slide the scale to set it.'} />
       <UnitToggle
         options={[
           { id: 'lb', label: 'lbs' },
@@ -1108,13 +1121,21 @@ function WeightPicker({ answers, set }: { answers: Answers; set: (patch: Partial
   );
 }
 
-function HeightPicker({ answers, set }: { answers: Answers; set: (patch: Partial<Answers>) => void }) {
+function HeightPicker({
+  answers,
+  set,
+  fromHealth,
+}: {
+  answers: Answers;
+  set: (patch: Partial<Answers>) => void;
+  fromHealth: boolean;
+}) {
   const cm = answers.heightUnit === 'cm';
   const inches = Math.round(answers.heightCm / CM_PER_IN);
   const shown = cm ? Math.round(answers.heightCm) : inches;
   return (
     <>
-      <StepTitle title="How tall are you?" subtitle="Slide the scale to set it." />
+      <StepTitle title="How tall are you?" subtitle={fromHealth ? FROM_HEALTH : 'Slide the scale to set it.'} />
       <UnitToggle
         options={[
           { id: 'ftin', label: 'ft / in' },
