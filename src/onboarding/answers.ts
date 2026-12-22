@@ -31,7 +31,8 @@ export type Answers = {
   experience?: Experience;
   workoutStyle?: WorkoutStyle;
   healthConnected: boolean;
-  displayName: string;
+  /** The username as typed (no @, capitals kept). It's their display name until they change it. */
+  username: string;
   gender?: Gender;
   /** Only for "Self-describe". */
   genderSelfDescription: string;
@@ -59,7 +60,7 @@ export type Answers = {
 
 export const DEFAULT_ANSWERS: Answers = {
   healthConnected: false,
-  displayName: '',
+  username: '',
   genderSelfDescription: '',
   weightKg: 75,
   weightUnit: 'lb',
@@ -474,11 +475,19 @@ export function buildProgram(answers: Answers): Program {
 
 const ANSWERS_KEY = 'onboardingAnswers';
 
-/** The answers in the shape the backend's `completeOnboarding` takes. */
+/** The username field's text as it's sent: no spaces, no leading @, capitals kept. */
+export function typedUsername(text: string) {
+  return text.replace(/\s/g, '').replace(/^@+/, '');
+}
+
+/**
+ * The answers in the shape the backend's `completeOnboarding` takes. The username goes
+ * alongside them as `handle`; the display name starts out as the username as typed.
+ */
 export function toBackendAnswers(answers: Answers): OnboardingAnswers {
   const lb = answers.weightUnit === 'lb';
   return {
-    displayName: answers.displayName.trim(),
+    displayName: typedUsername(answers.username),
     gender: answers.gender ?? 'preferNotToSay',
     ...(answers.gender === 'selfDescribed'
       ? { genderSelfDescription: answers.genderSelfDescription.trim() }

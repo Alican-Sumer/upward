@@ -14,6 +14,7 @@ import {
   onDocumentUpdated,
   onDocumentWritten,
 } from 'firebase-functions/v2/firestore';
+import { censorText } from '../../shared/moderation';
 
 const REGION = 'us-east4';
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -207,7 +208,7 @@ export const notifyComment = onDocumentCreated(
       const name = typeof comment.authorName === 'string' && comment.authorName.trim()
         ? clip(comment.authorName, 60)
         : await displayName(authorUid);
-      const text = typeof comment.text === 'string' ? clip(comment.text, 120) : '';
+      const text = typeof comment.text === 'string' ? clip(censorText(comment.text), 120) : '';
       await notify(ownerUid, authorUid, {
         type: 'comments',
         title: 'New comment',
@@ -232,7 +233,7 @@ export const notifyKudos = onDocumentCreated(
         type: 'kudos',
         title: 'Kudos',
         body: typeof title === 'string' && title.trim()
-          ? `${name} gave you kudos on ${clip(title, 60)}`
+          ? `${name} gave you kudos on ${clip(censorText(title), 60)}`
           : `${name} gave you kudos`,
         url: `upward://post/${encodeURIComponent(postId)}`,
       });

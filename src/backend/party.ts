@@ -19,6 +19,7 @@ import {
 } from 'firebase/firestore';
 
 import type { Routine } from '../routines';
+import { censorText } from '../../shared/moderation';
 import { getFirebaseServices } from './firebase';
 
 /** How many friends can join one party, besides the leader. */
@@ -204,7 +205,7 @@ export function confirmRoutine(partyId: string, routine: PartyRoutine, version: 
   return updateDoc(doc(db(), 'parties', partyId), {
     routine: {
       id: routine.id,
-      name: routine.name,
+      name: censorText(routine.name),
       session: routine.session,
       summary: routine.summary,
       exercises: routine.exercises.map((exercise) => ({

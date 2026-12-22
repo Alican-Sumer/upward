@@ -11,6 +11,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { parseHandle, type ProfileUpdate, type WeightUnit } from '../../shared/profile';
 import { getFirebaseServices } from './firebase';
 
+export { BLOCKED_HANDLE_MESSAGE, handleProblem } from '../../shared/moderation';
+
 export {
   DISPLAY_NAME_MAX,
   DISPLAY_NAME_MIN,
@@ -62,6 +64,21 @@ export async function checkHandle(value: string, myUid: string): Promise<HandleS
   const snapshot = await getDoc(doc(getFirebaseServices().db, 'handles', handle));
   if (!snapshot.exists()) return 'available';
   return snapshot.data()?.uid === myUid ? 'yours' : 'taken';
+}
+
+/**
+ * The same check for the onboarding username step, which runs before the account exists (or
+ * before it's a member), so it asks the `checkHandleAvailability` callable instead of reading
+ * handles/{handle}. Advisory too: completeOnboarding makes the final call.
+ */
+export async function checkHandleForSignup(value: string): Promise<HandleStatus> {
+  if (!parseHandle(value)) return 'invalid';
+  const response = await httpsCallable<{ handle: string }, { status: HandleStatus }>(
+    getFirebaseServices().functions,
+    'checkHandleAvailability',
+  )({ handle: value });
+  const { status } = response.data;
+  return status === 'available' || status === 'taken' || status === 'yours' ? status : 'invalid';
 }
 
 // --- Member photos ---------------------------------------------------------------------------

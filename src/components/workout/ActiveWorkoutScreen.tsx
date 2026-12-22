@@ -45,6 +45,7 @@ import {
   shareLatestWorkout,
   startPresence,
 } from '../../backend/social';
+import { textProblem } from '../../../shared/moderation';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
@@ -507,6 +508,7 @@ export function ActiveWorkoutScreen({
   const [finishOpen, setFinishOpen] = useState(false);
   const [finishStage, setFinishStage] = useState<'confirm' | 'save'>('confirm');
   const [routineName, setRoutineName] = useState('');
+  const [routineNameProblem, setRoutineNameProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [leaving, setLeaving] = useState(false);
@@ -562,6 +564,9 @@ export function ActiveWorkoutScreen({
     .filter(({ sets }) => sets.length > 0);
   const saveAsRoutine = () => {
     if (saving) return;
+    const problem = textProblem(routineName.trim());
+    setRoutineNameProblem(problem);
+    if (problem) return;
     setSaving(true);
     const plan = {
       name: routineName.trim() || defaultRoutineName(startedAt),
@@ -1005,7 +1010,10 @@ export function ActiveWorkoutScreen({
 
             <TextInput
               value={routineName}
-              onChangeText={setRoutineName}
+              onChangeText={(text) => {
+                setRoutineName(text);
+                setRoutineNameProblem(null);
+              }}
               placeholder="Routine name"
               placeholderTextColor={colors.icon}
               returnKeyType="done"
@@ -1015,6 +1023,11 @@ export function ActiveWorkoutScreen({
               maxFontSizeMultiplier={1.2}
               accessibilityLabel="Routine name"
             />
+            {routineNameProblem ? (
+              <Text style={styles.nameProblem} accessibilityRole="alert" maxFontSizeMultiplier={1.2}>
+                {routineNameProblem}
+              </Text>
+            ) : null}
 
             <HapticPressable
               accessibilityRole="button"
@@ -1527,6 +1540,7 @@ function createStyles(colors: ThemeColors) {
     color: colors.text,
   },
   nameField: { marginTop: 20 },
+  nameProblem: { marginTop: 8, fontFamily: fonts.semiBold, fontSize: 14, textAlign: 'center', color: '#FFFFFF' },
   suggestions: { alignSelf: 'stretch', marginTop: 10, flexGrow: 0 },
   suggestionsContent: { gap: 6 },
   suggestion: {

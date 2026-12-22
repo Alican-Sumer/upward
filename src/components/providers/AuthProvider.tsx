@@ -20,6 +20,7 @@ import {
 
 import { getFirebaseServices, SPARK_PREVIEW, type FirebaseServices } from '../../backend/firebase';
 import { syncWorkoutData } from '../../backend/workoutSync';
+import { syncXp } from '../../backend/xpSync';
 import { clearSavedRoutines, refreshSavedRoutines } from '../../savedRoutines';
 import {
   claimWorkoutDataForUser,
@@ -269,6 +270,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           wantsRun = false;
           const network = await Network.getNetworkStateAsync();
           if (network.isConnected === false || network.isInternetReachable === false || !current()) return;
+          // XP goes up for every member, premium or not; a failure there never blocks workout sync.
+          await syncXp(services.db, services.functions, uid, current).catch((error) =>
+            console.warn('Could not sync XP', error),
+          );
           await syncWorkoutData(services.db, uid, hasPremium, fetchRemote, current);
           if (current()) await refreshSavedRoutines(uid);
         } while (wantsRun && current());

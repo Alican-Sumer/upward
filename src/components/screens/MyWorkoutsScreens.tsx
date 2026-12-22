@@ -5,6 +5,7 @@ import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenBackdrop } from '../common/ScreenBackdrop';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronLeftIcon, ChevronRightIcon, ShareIcon } from '../common/icons';
@@ -27,6 +28,7 @@ import { dayKeyDate, workoutsOnDay } from '../../workoutDayLinks';
 import { deleteWorkoutPost } from '../../backend/social';
 import { useMemberPhoto } from '../../backend/profile';
 import { nameKey, useFriendsByName } from '../../backend/useSocial';
+import { useWorkoutXp } from '../../backend/useXp';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -655,6 +657,8 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // What it earned, once the server has awarded it.
+  const earnedXp = useWorkoutXp(workout?.id);
 
   async function remove(id: string) {
     setDeleting(true);
@@ -722,6 +726,7 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
           <Text style={styles.when} maxFontSizeMultiplier={MAX_FONT_SCALE}>
             {dayLabel(workout)} · {timeLabel(workout)}
             {workout.party?.length ? ` · with ${listNames(workout.party)}` : ''}
+            {earnedXp ? ` · +${earnedXp} XP` : ''}
           </Text>
 
           <View
@@ -752,60 +757,36 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
             <ExerciseCard key={`${exercise.name}-${i}`} exercise={exercise} index={i} />
           ))}
 
-          {confirmDelete ? (
-            <View style={styles.deleteConfirm}>
-              <Text style={styles.deleteTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                Delete this workout?
-              </Text>
-              <Text style={styles.deleteBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                It’s removed from your history, streak and any post you shared. This can’t be
-                undone.
-              </Text>
-              {deleteError && (
-                <Text accessibilityRole="alert" style={styles.deleteError}>
-                  {deleteError}
-                </Text>
-              )}
-              <View style={styles.deleteButtons}>
-                <HapticPressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Keep workout"
-                  disabled={deleting}
-                  onPress={() => setConfirmDelete(false)}
-                  style={({ pressed }) => [styles.deleteCancel, pressed && styles.backPressed]}
-                >
-                  <Text style={styles.deleteCancelText} maxFontSizeMultiplier={1.1}>
-                    Cancel
-                  </Text>
-                </HapticPressable>
-                <HapticPressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Confirm delete workout"
-                  disabled={deleting}
-                  onPress={() => void remove(workout.id)}
-                  style={({ pressed }) => [styles.deleteGo, pressed && styles.backPressed]}
-                >
-                  <Text style={styles.deleteGoText} maxFontSizeMultiplier={1.1}>
-                    {deleting ? 'Deleting…' : 'Delete'}
-                  </Text>
-                </HapticPressable>
-              </View>
-            </View>
-          ) : (
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel="Delete workout"
-              onPress={() => setConfirmDelete(true)}
-              style={({ pressed }) => [styles.deleteLink, pressed && styles.backPressed]}
-            >
-              <Text style={styles.deleteLinkText} maxFontSizeMultiplier={1.1}>
-                Delete workout
-              </Text>
-            </HapticPressable>
+          {deleteError && (
+            <Text accessibilityRole="alert" style={styles.deleteError}>
+              {deleteError}
+            </Text>
           )}
+          <HapticPressable
+            accessibilityRole="button"
+            accessibilityLabel="Delete workout"
+            disabled={deleting}
+            onPress={() => setConfirmDelete(true)}
+            style={({ pressed }) => [styles.deleteLink, pressed && styles.backPressed]}
+          >
+            <Text style={styles.deleteLinkText} maxFontSizeMultiplier={1.1}>
+              {deleting ? 'Deleting…' : 'Delete workout'}
+            </Text>
+          </HapticPressable>
         </Animated.View>
       </ScrollView>
 
+      <ConfirmDialog
+        visible={confirmDelete}
+        title="Delete this workout?"
+        detail="It’s removed from your history, streak, XP and any post you shared. This can’t be undone."
+        confirmLabel="Delete"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          void remove(workout.id);
+        }}
+      />
       <ShareSheet
         visible={sharing}
         stats={shareStatsOf(workout)}
@@ -912,37 +893,7 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: 'rgba(255, 255, 255, 0.12)',
     },
     deleteLinkText: { fontFamily: fonts.semiBold, fontSize: 14.5, color: '#FFFFFF' },
-    deleteConfirm: {
-      marginTop: 22,
-      padding: 18,
-      gap: 8,
-      borderRadius: 24,
-      backgroundColor: colors.surface,
-      boxShadow: colors.cardShadow,
-    },
-    deleteTitle: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.text },
-    deleteBody: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, color: colors.icon },
     deleteError: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.danger },
-    deleteButtons: { marginTop: 6, flexDirection: 'row', gap: 10 },
-    deleteCancel: {
-      flex: 1,
-      height: 46,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 23,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-    },
-    deleteCancelText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.text },
-    deleteGo: {
-      flex: 1,
-      height: 46,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 23,
-      backgroundColor: colors.danger,
-    },
-    deleteGoText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
     backPressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
     titles: { flex: 1, gap: 1 },
     eyebrow: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },

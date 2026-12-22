@@ -30,6 +30,7 @@ import {
   unblockUser,
   updatePost,
   type Visibility,
+  BlockedTextError,
 } from '../../backend/social';
 import { BrandFill } from '../common/BrandFill';
 import { CheckIcon } from '../common/icons';
@@ -424,7 +425,7 @@ function EditPostForm({ post, onClose }: { post: SheetPost; onClose: () => void 
       onClose();
     } catch (cause) {
       console.warn('Could not save the post', cause);
-      setError('Your changes didn’t save. Please try again.');
+      setError(cause instanceof BlockedTextError ? cause.message : 'Your changes didn’t save. Please try again.');
       setBusy(false);
     }
   };
@@ -560,6 +561,28 @@ export function PostOptionsSheet({
   return (
     <Sheet visible={!!post} onClose={onClose}>
       {post && <PostOptions key={post.id} post={post} myUid={myUid} onClose={onClose} onDeleted={onDeleted} />}
+    </Sheet>
+  );
+}
+
+/**
+ * A plain "•••" menu in the same sheet: a title, the options and Cancel. Options close the sheet
+ * themselves when they need to (for example to open a confirmation). `visible` false hides it.
+ */
+export function OptionsSheet({
+  visible,
+  title,
+  options,
+  onClose,
+}: {
+  visible: boolean;
+  title?: string;
+  options: Option[];
+  onClose: () => void;
+}) {
+  return (
+    <Sheet visible={visible} onClose={onClose}>
+      {visible && <Menu title={title} options={options} onClose={onClose} />}
     </Sheet>
   );
 }

@@ -1,5 +1,6 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import * as AppleAuthentication from 'expo-apple-authentication';
+import { FirebaseError } from 'firebase/app';
 import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { httpsCallable } from 'firebase/functions';
@@ -27,8 +28,10 @@ import {
   signInWithProvider,
   signOutAccount,
 } from '../../backend/auth';
+import { readableMessage } from '../../backend/callableError';
 import { getFirebaseServices } from '../../backend/firebase';
 import { googleConfigured } from '../../backend/googleCredential';
+import { saveNewMemberPostMode } from '../../backend/social';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon } from '../common/icons';
@@ -57,6 +60,7 @@ import {
   defaultTrainingDays,
   saveAnswersLocally,
   toBackendAnswers,
+  typedUsername,
   type Weekday,
   WEEKDAYS,
   WORKOUT_STYLES,
@@ -81,6 +85,7 @@ import {
 import { PreparingScreen } from './PreparingScreen';
 import { RulerPicker } from './RulerPicker';
 import { StartScreen } from './StartScreen';
+import { UsernameField, useUsernameCheck } from './UsernameField';
 
 // The questions, in order. The last stretch gets the "almost done" bar.
 const QUESTIONS = [
@@ -179,6 +184,10 @@ export function OnboardingFlow() {
   // Set after a log-in, until the account's profile has loaded.
   const [awaitingLogin, setAwaitingLogin] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
+  // The username, looked up live while its step is showing.
+  const username = useUsernameCheck(answers.username, step === 'name');
+  // Set when saving found the username taken: the username step then saves straight away.
+  const [fixingUsername, setFixingUsername] = useState(false);
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
@@ -234,18 +243,38 @@ export function OnboardingFlow() {
     setAuthError(null);
     try {
       const { functions } = getFirebaseServices();
+      const handle = typedUsername(answers.username);
       await httpsCallable(functions, 'completeOnboarding')({
         answers: toBackendAnswers(answers),
+        // Claimed on the server; their display name starts out as it, capitals kept.
+        ...(handle ? { handle } : {}),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       });
       if (answers.location) rememberSetup(LOCATION_SETUP[answers.location]);
+      // New members choose each workout to post; existing installs keep what they had.
+      await saveNewMemberPostMode().catch((error) =>
+        console.warn('Could not save the posting setting', error),
+      );
       await saveAnswersLocally(answers).catch((error) =>
         console.warn('Could not keep the onboarding answers on this device', error),
       );
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Your program couldn’t be saved. Try again.');
       setAuthBusy(null);
+      // Someone claimed the username since it was checked: back to that step to pick another.
+      if (error instanceof FirebaseError && error.code === 'functions/already-exists') {
+        if (username.handle) username.markTaken(username.handle);
+        setFixingUsername(true);
+        go('name');
+        return;
+      }
+      setAuthError(error instanceof Error ? readableMessage(error.message) : 'Your program couldn’t be saved. Try again.');
     }
+  };
+  /** After picking a new username (the first was taken while saving), save again. */
+  const finishUsername = () => {
+    setFixingUsername(false);
+    go('account');
+    void saveProgram();
   };
 
   /** Runs a sign-in, then saves the program (joining) or waits for the profile (logging in). */
@@ -380,7 +409,9 @@ export function OnboardingFlow() {
           answers={answers}
           fromHealth={fromHealth}
           set={set}
-          next={nextQuestion}
+          next={step === 'name' && fixingUsername ? finishUsername : nextQuestion}
+          username={username}
+          fixingUsername={fixingUsername}
           onHealth={async () => {
             const healthProfile = await requestHealthProfile().catch(() => null);
             if (healthProfile) {
@@ -516,6 +547,8 @@ type QuestionProps = {
   fromHealth: Set<'gender' | 'birthday'>;
   set: (patch: Partial<Answers>) => void;
   next: () => void;
+  username: ReturnType<typeof useUsernameCheck>;
+  fixingUsername: boolean;
   onHealth: () => void;
   header: React.ReactNode;
   insetsTop: number;
@@ -553,6 +586,8 @@ function questionContent({
   fromHealth,
   set,
   next,
+  username,
+  fixingUsername,
   onHealth,
 }: QuestionProps): { content: React.ReactNode; footer?: React.ReactNode; scroll?: boolean } {
   switch (step) {
@@ -626,27 +661,29 @@ function questionContent({
       return {
         scroll: false,
         footer: (
-          <PrimaryButton label="Next" onPress={next} disabled={!answers.displayName.trim()} />
+          <PrimaryButton
+            label={fixingUsername ? 'Save my program' : 'Next'}
+            onPress={next}
+            disabled={!username.usable}
+          />
         ),
         content: (
           <>
             <StepTitle
-              title="What should we call you?"
-              subtitle="This is how friends will see you on Upward."
+              title="Pick a username"
+              subtitle={
+                fixingUsername
+                  ? 'Someone just took that one. Pick another to finish.'
+                  : 'Friends find you by it, and it’s your name on Upward. You can change both later.'
+              }
             />
             <View style={styles.nameField}>
-              <GlassInput
-                label="Your name"
-                value={answers.displayName}
-                onChangeText={(displayName) => set({ displayName })}
-                placeholder="First name or nickname"
-                autoCapitalize="words"
-                autoComplete="name"
-                textContentType="name"
-                maxLength={80}
-                returnKeyType="next"
-                onSubmitEditing={() => answers.displayName.trim() && next()}
-                autoFocus
+              <UsernameField
+                value={answers.username}
+                onChangeText={(text) => set({ username: text })}
+                handle={username.handle}
+                status={username.status}
+                onSubmitEditing={() => username.usable && next()}
               />
             </View>
           </>

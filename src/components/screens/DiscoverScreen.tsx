@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -8,6 +8,7 @@ import Svg, { Path } from 'react-native-svg';
 import { BrandFill } from '../common/BrandFill';
 import { GradientBackdrop } from '../common/GradientBackdrop';
 import { FlameIcon } from '../common/Flame';
+import { HEART_RED, KudosHeart, type KudosHeartHandle } from '../social/KudosHeart';
 import { HapticPressable } from '../common/HapticPressable';
 import { MemberAvatar } from '../common/MemberAvatar';
 import { useMemberPhoto } from '../../backend/profile';
@@ -868,15 +869,18 @@ function Actions({
   const styles = useStyles();
   const { colors } = useTheme();
   const reduced = useReducedMotion();
-  const [pop] = useState(() => new Animated.Value(1));
+  const heart = useRef<KudosHeartHandle>(null);
   const [float] = useState(() => new Animated.Value(0));
 
   const toggle = () => {
     const next = !given;
     onKudos();
-    if (!next || reduced) return;
-    pop.setValue(0.6);
-    Animated.spring(pop, { toValue: 1, speed: 18, bounciness: 18, useNativeDriver: true }).start();
+    if (!next) {
+      heart.current?.release();
+      return;
+    }
+    heart.current?.celebrate();
+    if (reduced) return;
     float.setValue(0);
     Animated.timing(float, {
       toValue: 1,
@@ -887,7 +891,7 @@ function Actions({
   };
 
   const idle = onBrand ? colors.onPrimary : colors.icon;
-  const lit = onBrand ? colors.onPrimary : colors.brandAccent;
+  const lit = onBrand ? colors.onPrimary : HEART_RED;
   // The post's count already includes the user's kudos once the write lands locally.
   const count = kudos;
 
@@ -905,16 +909,7 @@ function Actions({
           pressed && styles.actionPressed,
         ]}
       >
-        <Animated.View style={{ transform: [{ scale: pop }] }}>
-          {given && !onBrand ? (
-            <View style={styles.kudosLit}>
-              <BrandFill style={StyleSheet.absoluteFill} />
-              <FlameIcon size={11} />
-            </View>
-          ) : (
-            <FlameIcon size={14} color={given ? lit : idle} />
-          )}
-        </Animated.View>
+        <KudosHeart ref={heart} given={given} size={17} idleColor={idle} litColor={lit} reducedMotion={reduced} />
         <Text
           style={[
             styles.actionText,
@@ -1222,22 +1217,14 @@ function createStyles(colors: ThemeColors) {
       color: colors.icon,
       fontVariant: ['tabular-nums'],
     },
-    actionTextLit: { color: colors.brandAccent },
-    kudosLit: {
-      width: 22,
-      height: 22,
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-      borderRadius: 11,
-    },
+    actionTextLit: { color: HEART_RED },
     plusOne: {
       position: 'absolute',
       left: 14,
       top: -4,
       fontFamily: fonts.display,
       fontSize: 14,
-      color: colors.brandAccent,
+      color: HEART_RED,
     },
 
     milestone: { borderWidth: 0, boxShadow: colors.brandShadow },

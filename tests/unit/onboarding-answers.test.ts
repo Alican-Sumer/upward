@@ -11,6 +11,7 @@ import {
   GOALS,
   LOCATIONS,
   toBackendAnswers,
+  typedUsername,
 } from '../../src/onboarding/answers';
 
 const filled: Answers = {
@@ -18,7 +19,7 @@ const filled: Answers = {
   goal: 'buildMuscle',
   experience: 'beginner',
   workoutStyle: 'guided',
-  displayName: '  Sam Rivera ',
+  username: 'SamRivera',
   gender: 'preferNotToSay',
   birthday: '1998-06-02',
   location: 'commercialGym',
@@ -52,7 +53,7 @@ describe('onboarding answers to the backend', () => {
     expect([...sent.muscleGroupEmphasis].sort()).toEqual([...MUSCLE_GROUPS].sort());
   });
 
-  it('keeps training days, cardio, birthday and the trimmed name', () => {
+  it('keeps training days, cardio, birthday and the username as the name', () => {
     const sent = validateOnboardingAnswers(
       toBackendAnswers({
         ...filled,
@@ -65,7 +66,7 @@ describe('onboarding answers to the backend', () => {
       }),
     );
     expect(sent).toMatchObject({
-      displayName: 'Sam Rivera',
+      displayName: 'SamRivera',
       birthDate: '1998-06-02',
       sessionsPerWeek: 4,
       trainingDays: ['Mon', 'Tue', 'Thu', 'Sat'],
@@ -73,5 +74,14 @@ describe('onboarding answers to the backend', () => {
       muscleGroupEmphasis: ['chest', 'arms'],
       referralSource: 'friend',
     });
+  });
+});
+
+describe('the onboarding username', () => {
+  it('drops spaces and a typed @ but keeps capitals', () => {
+    expect(typedUsername('  @JnnyFitness ')).toBe('JnnyFitness');
+    expect(typedUsername('Jnny Fitness')).toBe('JnnyFitness');
+    expect(typedUsername('')).toBe('');
+    expect(toBackendAnswers({ ...filled, username: '@Sam_R' }).displayName).toBe('Sam_R');
   });
 });

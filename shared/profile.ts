@@ -2,6 +2,7 @@
 // `updateProfile` Cloud Function.
 
 import { normalizeHandle } from './contracts';
+import { nameProblem } from './moderation';
 
 export const DISPLAY_NAME_MIN = 2;
 export const DISPLAY_NAME_MAX = 40;
@@ -48,7 +49,7 @@ export function displayNameProblem(name: string): string | null {
   if (name.length > DISPLAY_NAME_MAX) return `Keep your name to ${DISPLAY_NAME_MAX} characters or fewer.`;
   // Control characters (newlines, tabs) never belong in a name.
   if (/[\u0000-\u001F\u007F]/.test(name)) return 'Your name has characters that can’t be used.';
-  return null;
+  return nameProblem(name);
 }
 
 /** Why a photo can't be used, or null when it's fine. */

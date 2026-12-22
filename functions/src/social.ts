@@ -160,3 +160,105 @@ export const onAccountDeleting = onDocumentWritten(
     await writer.close();
   },
 );
+
+// Most people one list call returns. Lists past this are cut short and say so.
+const FOLLOW_LIST_LIMIT = 500;
+const UID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+export type FollowListPerson = { uid: string; displayName: string; handle: string | null };
+
+/**
+ * A member's accepted followers or following, for their profile's Followers and Following
+ * lists. Follow docs are only readable by the two people in them (see firestore.rules), so
+ * other members' lists come through here, filtered for the caller:
+ *  - only set-up members (onboarded, not mid-deletion) can ask;
+ *  - a member with social turned off, or one the caller has blocked or is blocked by, shows no
+ *    lists (`hidden`);
+ *  - people the caller has blocked or is blocked by, people with social off, and accounts that
+ *    are gone or being deleted are left out of the list.
+ * Only names and usernames are returned, the same fields any member already reads on profiles.
+ */
+export const listFollows = onCall({ region: REGION }, async (request) => {
+  const caller = request.auth?.uid;
+  if (!caller) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  const data = (request.data ?? {}) as { uid?: unknown; list?: unknown };
+  if (typeof data.uid !== 'string' || !UID_PATTERN.test(data.uid)) {
+    throw new HttpsError('invalid-argument', 'That member could not be found.');
+  }
+  if (data.list !== 'followers' && data.list !== 'following') {
+    throw new HttpsError('invalid-argument', 'Ask for followers or following.');
+  }
+  const uid = data.uid;
+  const list = data.list;
+  try {
+    const [me, meDeleting, profile, deleting, block, blockedBy] = await db.getAll(
+      db.doc(`users/${caller}`),
+      db.doc(`deletingAccounts/${caller}`),
+      db.doc(`profiles/${uid}`),
+      db.doc(`deletingAccounts/${uid}`),
+      db.doc(`blocks/${caller}_${uid}`),
+      db.doc(`blocks/${uid}_${caller}`),
+    );
+    if (me.get('onboarding.status') !== 'complete' || meDeleting.exists) {
+      throw new HttpsError('permission-denied', 'Finish setting up your account first.');
+    }
+    if (!profile.exists || deleting.exists) {
+      throw new HttpsError('not-found', 'That member could not be found.');
+    }
+    const self = uid === caller;
+    if (!self && (profile.get('socialEnabled') === false || block.exists || blockedBy.exists)) {
+      return { hidden: true, people: [] as FollowListPerson[], truncated: false };
+    }
+
+    const [follows, blocked, blockers] = await Promise.all([
+      db
+        .collection('follows')
+        .where(list === 'followers' ? 'followeeUid' : 'followerUid', '==', uid)
+        .where('status', '==', 'accepted')
+        .limit(FOLLOW_LIST_LIMIT + 1)
+        .get(),
+      db.collection('blocks').where('blockerUid', '==', caller).get(),
+      db.collection('blocks').where('blockedUid', '==', caller).get(),
+    ]);
+    const hide = new Set<string>([
+      ...blocked.docs.map((item) => String(item.get('blockedUid'))),
+      ...blockers.docs.map((item) => String(item.get('blockerUid'))),
+    ]);
+    const truncated = follows.size > FOLLOW_LIST_LIMIT;
+    const others = [
+      ...new Set(
+        follows.docs
+          .slice(0, FOLLOW_LIST_LIMIT)
+          .map((item) => String(item.get(list === 'followers' ? 'followerUid' : 'followeeUid'))),
+      ),
+    ].filter((other) => UID_PATTERN.test(other) && !hide.has(other));
+    if (others.length === 0) return { hidden: false, people: [] as FollowListPerson[], truncated };
+
+    const snapshots = await db.getAll(
+      ...others.map((other) => db.doc(`profiles/${other}`)),
+      ...others.map((other) => db.doc(`deletingAccounts/${other}`)),
+    );
+    const people: FollowListPerson[] = [];
+    others.forEach((other, index) => {
+      const person = snapshots[index];
+      const gone = snapshots[others.length + index].exists;
+      const displayName = person.get('displayName');
+      if (!person.exists || gone || typeof displayName !== 'string' || !displayName) return;
+      // People who turned social off don't appear in anyone else's lists (they're out of search
+      // too). The caller always sees themselves.
+      if (other !== caller && person.get('socialEnabled') === false) return;
+      const handle = person.get('handle');
+      people.push({
+        uid: other,
+        displayName,
+        handle: typeof handle === 'string' && handle ? handle : null,
+      });
+    });
+    people.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return { hidden: false, people, truncated };
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    console.error('Callable listFollows failed', error);
+    throw new HttpsError('internal', 'The request could not be completed. Please try again.');
+  }
+});

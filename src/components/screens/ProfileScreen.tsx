@@ -26,8 +26,9 @@ import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
-// Level, XP and records are still mock until the backend tracks them.
-import { PERSONAL_RECORDS, PROFILE } from '../../profileData';
+import { useProfileLevel } from '../../backend/useXp';
+// Records are still mock until the backend tracks them.
+import { PERSONAL_RECORDS } from '../../profileData';
 import { localDayKey, workoutStreak } from '../../workoutDays';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
@@ -66,12 +67,13 @@ export function ProfileScreen() {
   const [scrollY] = useState(() => new Animated.Value(0));
   const [heroHeight, setHeroHeight] = useState(insets.top + 330);
 
-  const xpShare = Math.min(1, PROFILE.xp / PROFILE.xpToNext);
-
   // Who they are and how they've trained, from their account and workout history.
   const { user, profile } = useAuth();
   const summary = useWorkoutDays();
   const badges = useBadges();
+  // Level and XP are kept by the server from finished workouts (shared/xp.ts).
+  const level = useProfileLevel(user?.uid);
+  const xpShare = level.loaded ? Math.min(1, level.into / level.span) : 0;
   const name: string = profile?.displayName || user?.displayName || 'You';
   const created = user?.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
   const joined = created
@@ -186,18 +188,31 @@ export function ProfileScreen() {
               </Text>
             )}
 
-            {social === true && counts && (
-              <HapticPressable
-                accessibilityRole="button"
-                accessibilityLabel={`${formatNumber(counts.following)} following, ${formatNumber(counts.followers)} followers`}
-                accessibilityHint="Opens Friends"
-                hitSlop={8}
-                onPress={() => router.push('/friends')}
-                style={({ pressed }) => [styles.follows, pressed && styles.followsPressed]}
-              >
-                <FollowCount label="Following" value={counts.following} />
-                <FollowCount label="Followers" value={counts.followers} />
-              </HapticPressable>
+            {social === true && counts && user && (
+              <View style={styles.follows}>
+                {(['following', 'followers'] as const).map((tab) => (
+                  <HapticPressable
+                    key={tab}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      tab === 'following'
+                        ? `${formatNumber(counts.following)} following`
+                        : `${formatNumber(counts.followers)} followers`
+                    }
+                    accessibilityHint={tab === 'following' ? 'Opens who you follow' : 'Opens your followers'}
+                    hitSlop={8}
+                    onPress={() =>
+                      router.push({ pathname: '/follows/[uid]', params: { uid: user.uid, tab } })
+                    }
+                    style={({ pressed }) => pressed && styles.followsPressed}
+                  >
+                    <FollowCount
+                      label={tab === 'following' ? 'Following' : 'Followers'}
+                      value={tab === 'following' ? counts.following : counts.followers}
+                    />
+                  </HapticPressable>
+                ))}
+              </View>
             )}
 
             <View style={styles.meta}>
@@ -210,19 +225,27 @@ export function ProfileScreen() {
             <View
               style={styles.level}
               accessible
-              accessibilityLabel={`Level ${PROFILE.level}, ${PROFILE.xp} of ${PROFILE.xpToNext} XP`}
+              accessibilityLabel={
+                level.loaded
+                  ? `Level ${level.level}, ${level.into} of ${level.span} XP`
+                  : 'Level loading'
+              }
             >
               <View style={styles.levelRow}>
                 <Text style={styles.levelTitle} maxFontSizeMultiplier={1}>
-                  Level {PROFILE.level}
+                  {level.loaded ? `Level ${level.level}` : 'Level'}
                 </Text>
-                <Text style={styles.levelXp} maxFontSizeMultiplier={1}>
-                  {formatNumber(PROFILE.xp)} / {formatNumber(PROFILE.xpToNext)} XP
-                </Text>
+                {level.loaded && (
+                  <Text style={styles.levelXp} maxFontSizeMultiplier={1}>
+                    {formatNumber(level.into)} / {formatNumber(level.span)} XP
+                  </Text>
+                )}
               </View>
               <XpBar share={xpShare} />
               <Text style={styles.levelHint} maxFontSizeMultiplier={1.1}>
-                {formatNumber(PROFILE.xpToNext - PROFILE.xp)} XP to Level {PROFILE.level + 1}
+                {level.loaded
+                  ? `${formatNumber(level.toNext)} XP to Level ${level.level + 1}`
+                  : 'Counting your XP…'}
               </Text>
             </View>
 
@@ -321,7 +344,7 @@ function FollowCount({ label, value }: { label: string; value: number }) {
   );
 }
 
-function CalendarIcon({ color }: { color: string }) {
+export function CalendarIcon({ color }: { color: string }) {
   return (
     <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
       <Rect x={3.5} y={5} width={17} height={15.5} rx={3} stroke={color} strokeWidth={2} />

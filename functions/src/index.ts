@@ -9,11 +9,15 @@ import {
 } from '../../shared/contracts';
 import { handleCandidates } from '../../shared/autoHandle';
 import { defaultAvatarFor } from '../../shared/defaultAvatars';
-import { parseHandle } from '../../shared/profile';
+import { HANDLE_FORMAT_MESSAGE, HANDLE_TAKEN_MESSAGE, parseHandle } from '../../shared/profile';
+import { handleProblem, nameProblem } from '../../shared/moderation';
 
 export * from './social';
 export * from './notifications';
+export * from './moderation';
+export * from './imageSafety';
 export * from './profile';
+export * from './xp';
 
 const FUNCTIONS_REGION = 'us-east4';
 const MIN_RECENT_AUTH_SECONDS = 5 * 60;
@@ -80,10 +84,29 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
   const profileRef = db.doc(`profiles/${uid}`);
   const now = FieldValue.serverTimestamp();
 
-  // Every member gets a username made from their name; the first free one is claimed below.
-  const candidates = handleCandidates(answers.displayName, uid).filter((handle) => parseHandle(handle) === handle);
-  const taken = await db.getAll(...candidates.map((handle) => db.doc(`handles/${handle}`)));
-  const autoHandle = candidates.find((_, i) => !taken[i].exists) ?? null;
+  // The username they picked on the username step (optional, so older clients still work). It
+  // becomes their display name as typed, capitals kept; the stored handle is lowercase.
+  let chosen: { handle: string; displayName: string } | null = null;
+  if (input.handle !== undefined && input.handle !== null) {
+    const parsed = parseHandle(input.handle);
+    if (!parsed) throw new HttpsError('invalid-argument', HANDLE_FORMAT_MESSAGE);
+    const blocked = handleProblem(parsed);
+    if (blocked) throw new HttpsError('invalid-argument', blocked);
+    chosen = { handle: parsed, displayName: String(input.handle).trim().replace(/^@/, '') };
+  }
+  const displayName = chosen?.displayName ?? answers.displayName;
+  const badName = nameProblem(displayName);
+  if (badName) throw new HttpsError('invalid-argument', badName);
+
+  // Without a pick, every member gets a username made from their name; the first free one is
+  // claimed below.
+  const candidates = chosen
+    ? []
+    : handleCandidates(answers.displayName, uid).filter((handle) => parseHandle(handle) === handle && !handleProblem(handle));
+  const taken = candidates.length
+    ? await db.getAll(...candidates.map((handle) => db.doc(`handles/${handle}`)))
+    : [];
+  const autoHandle = chosen?.handle ?? candidates.find((_, i) => !taken[i].exists) ?? null;
   const handleRef = autoHandle ? db.doc(`handles/${autoHandle}`) : null;
 
   await db.runTransaction(async (transaction) => {
@@ -97,17 +120,32 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
     const existing = userSnapshot.data();
     const onboarding = isRecord(existing?.onboarding) ? existing.onboarding : {};
     if (onboarding.status === 'complete') return;
-    // Only when they have none yet, and only if nobody claimed it since it was picked.
     const existingHandle = profileSnapshot.get('handle') ?? existing?.handle;
-    const handle =
-      !existingHandle && autoHandle && handleRef && handleSnapshot && !handleSnapshot.exists ? autoHandle : null;
-    if (handle && handleRef) transaction.create(handleRef, { uid, createdAt: now });
+    let handle: string | null = null;
+    if (chosen && handleRef) {
+      // Their pick is refused if someone else claimed it since the username step checked.
+      if (handleSnapshot?.exists && handleSnapshot.get('uid') !== uid) {
+        throw new HttpsError('already-exists', HANDLE_TAKEN_MESSAGE);
+      }
+      handle = chosen.handle;
+      const previous =
+        typeof existingHandle === 'string' && existingHandle && existingHandle !== handle
+          ? await transaction.get(db.doc(`handles/${existingHandle}`))
+          : null;
+      if (previous?.exists && previous.get('uid') === uid) transaction.delete(previous.ref);
+      if (!handleSnapshot?.exists) transaction.create(handleRef, { uid, createdAt: now });
+    } else {
+      // Only when they have none yet, and only if nobody claimed it since it was picked.
+      handle =
+        !existingHandle && autoHandle && handleRef && handleSnapshot && !handleSnapshot.exists ? autoHandle : null;
+      if (handle && handleRef) transaction.create(handleRef, { uid, createdAt: now });
+    }
 
     transaction.set(
       userRef,
       {
         uid,
-        displayName: answers.displayName,
+        displayName,
         timezone: input.timezone,
         weightUnit: answers.bodyWeightUnit,
         heightDisplayUnitPreference: 'locale',
@@ -144,8 +182,8 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
       profileRef,
       {
         uid,
-        displayName: answers.displayName,
-        nameLower: answers.displayName.toLowerCase(),
+        displayName,
+        nameLower: displayName.toLowerCase(),
         socialEnabled: true,
         // Everyone starts with one of the two default avatars; they can switch or replace it.
         ...(typeof profileSnapshot.get('photo') === 'string' ? {} : { photo: defaultAvatarFor(uid).photo }),

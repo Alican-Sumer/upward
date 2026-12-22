@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   addComment,
+  BlockedTextError,
   type Comment,
   deleteComment,
   type Post,
@@ -24,11 +25,13 @@ import {
 import { useBlocks, useKudos } from '../../backend/useSocial';
 import {
   MilestoneCard,
+  MoreIcon,
   postLinks,
   toCard,
   WorkoutCard,
 } from '../../components/screens/DiscoverScreen';
-import { PostOptionsSheet, ReportSheet } from '../../components/social/SocialSheets';
+import { OptionsSheet, PostOptionsSheet, ReportSheet } from '../../components/social/SocialSheets';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ChevronLeftIcon } from '../../components/common/icons';
 import { BrandFill } from '../../components/common/BrandFill';
 import { HapticPressable } from '../../components/common/HapticPressable';
@@ -91,8 +94,9 @@ export default function PostRoute() {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The comment waiting on "Delete?" before it goes.
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // The comment whose "•••" menu is open, and the one waiting on "Delete comment?".
+  const [commentMenu, setCommentMenu] = useState<Comment | null>(null);
+  const [confirming, setConfirming] = useState<Comment | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const { blocked } = useBlocks();
@@ -131,7 +135,7 @@ export default function PostRoute() {
       setText('');
     } catch (cause) {
       console.warn('Could not post the comment', cause);
-      setError('Your comment didn’t post. Please try again.');
+      setError(cause instanceof BlockedTextError ? cause.message : 'Your comment didn’t post. Please try again.');
     } finally {
       setSending(false);
     }
@@ -212,60 +216,15 @@ export default function PostRoute() {
                 <View style={styles.commentHead}>
                   <Text style={styles.commentName}>{comment.authorName}</Text>
                   <Text style={styles.commentTime}>{timeAgo(comment.createdAt, comments.at)}</Text>
-                  {(comment.authorUid === uid || ownsPost) &&
-                    (confirming === comment.id ? (
-                      <View style={styles.confirm}>
-                        <Text style={styles.confirmText}>Delete?</Text>
-                        <HapticPressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Keep comment"
-                          hitSlop={8}
-                          onPress={() => setConfirming(null)}
-                          style={({ pressed }) => [styles.confirmButton, pressed && styles.pressed]}
-                        >
-                          <Text style={styles.cancelText}>Cancel</Text>
-                        </HapticPressable>
-                        <HapticPressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Confirm delete comment"
-                          hitSlop={8}
-                          onPress={() => remove(comment.id)}
-                          style={({ pressed }) => [
-                            styles.confirmButton,
-                            styles.confirmDanger,
-                            pressed && styles.pressed,
-                          ]}
-                        >
-                          <Text style={styles.confirmDangerText}>Delete</Text>
-                        </HapticPressable>
-                      </View>
-                    ) : (
-                      <HapticPressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Delete comment"
-                        hitSlop={8}
-                        onPress={() => setConfirming(comment.id)}
-                        style={({ pressed }) => [styles.delete, pressed && styles.pressed]}
-                      >
-                        <Text style={styles.deleteText}>Delete</Text>
-                      </HapticPressable>
-                    ))}
-                  {comment.authorUid !== uid && !ownsPost && post && (
+                  {post && (
                     <HapticPressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Report comment by ${comment.authorName}`}
-                      hitSlop={8}
-                      onPress={() =>
-                        setReporting({
-                          kind: 'comment',
-                          targetUid: comment.authorUid,
-                          postId: post.id,
-                          commentId: comment.id,
-                        })
-                      }
-                      style={({ pressed }) => [styles.delete, pressed && styles.pressed]}
+                      accessibilityLabel={`Options for ${comment.authorUid === uid ? 'your' : `${comment.authorName}’s`} comment`}
+                      hitSlop={10}
+                      onPress={() => setCommentMenu(comment)}
+                      style={({ pressed }) => [styles.commentMore, pressed && styles.pressed]}
                     >
-                      <Text style={styles.reportText}>Report</Text>
+                      <MoreIcon color={colors.iconFaint} size={18} />
                     </HapticPressable>
                   )}
                 </View>
@@ -322,6 +281,61 @@ export default function PostRoute() {
         onDeleted={() => (router.canGoBack() ? router.back() : router.navigate('/discover'))}
       />
       <ReportSheet myUid={uid} target={reporting} what="comment" onClose={() => setReporting(null)} />
+      <OptionsSheet
+        visible={commentMenu !== null}
+        title={commentMenu?.authorUid === uid ? 'Your comment' : `${commentMenu?.authorName ?? ''}’s comment`}
+        onClose={() => setCommentMenu(null)}
+        options={
+          !commentMenu || !post
+            ? []
+            : [
+                ...(commentMenu.authorUid === uid || ownsPost
+                  ? [
+                      {
+                        label: 'Delete comment',
+                        danger: true,
+                        onPress: () => {
+                          setConfirming(commentMenu);
+                          setCommentMenu(null);
+                        },
+                      },
+                    ]
+                  : []),
+                ...(commentMenu.authorUid !== uid
+                  ? [
+                      {
+                        label: 'Report comment',
+                        a11y: `Report comment by ${commentMenu.authorName}`,
+                        danger: !ownsPost,
+                        onPress: () => {
+                          setReporting({
+                            kind: 'comment',
+                            targetUid: commentMenu.authorUid,
+                            postId: post.id,
+                            commentId: commentMenu.id,
+                          });
+                          setCommentMenu(null);
+                        },
+                      },
+                    ]
+                  : []),
+              ]
+        }
+      />
+      <ConfirmDialog
+        visible={confirming !== null}
+        title="Delete comment?"
+        detail={
+          confirming?.authorUid === uid
+            ? 'Your comment comes off this post for everyone.'
+            : `${confirming?.authorName ?? 'Their'}’s comment comes off your post for everyone.`
+        }
+        confirmLabel="Delete"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          if (confirming) remove(confirming.id);
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -360,22 +374,13 @@ function createStyles(colors: ThemeColors) {
     commentHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     commentName: { fontFamily: fonts.semiBold, fontSize: 14.5, color: colors.text },
     commentTime: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.iconFaint },
-    delete: { marginLeft: 'auto' },
-    deleteText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.danger },
-    reportText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
-    confirm: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6 },
-    confirmText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: colors.text },
-    confirmButton: {
-      height: 26,
-      paddingHorizontal: 10,
+    commentMore: {
+      marginLeft: 'auto',
+      width: 28,
+      height: 22,
+      alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 13,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
     },
-    cancelText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.text },
-    confirmDanger: { borderColor: colors.danger, backgroundColor: colors.danger },
-    confirmDangerText: { fontFamily: fonts.semiBold, fontSize: 12.5, color: '#FFFFFF' },
     commentText: { fontFamily: fonts.medium, fontSize: 15, lineHeight: 21, color: colors.text },
     error: { fontFamily: fonts.medium, fontSize: 14, color: colors.danger, textAlign: 'center' },
     composer: {

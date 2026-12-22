@@ -12,6 +12,8 @@ import {
   photoProblem,
   type WeightUnit,
 } from '../../shared/profile';
+import { handleProblem } from '../../shared/moderation';
+import { screenProfilePhoto } from './imageSafety';
 
 const FUNCTIONS_REGION = 'us-east4';
 /** How many of a member's posts and lobby parties a rename reaches. Older ones keep the old name. */
@@ -73,12 +75,17 @@ export const updateProfile = onCall({ region: FUNCTIONS_REGION, timeoutSeconds: 
       else {
         const parsed = parseHandle(input.handle);
         if (!parsed) invalid(HANDLE_FORMAT_MESSAGE);
+        const blocked = handleProblem(parsed);
+        if (blocked) invalid(blocked);
         handle = parsed;
       }
     }
     if (displayName === undefined && weightUnit === undefined && photo === undefined && handle === undefined) {
       invalid('Nothing to update.');
     }
+
+    // A new photo is checked with SafeSearch before anything is written.
+    if (typeof photo === 'string') await screenProfilePhoto(uid, photo);
 
     const userRef = db.doc(`users/${uid}`);
     const profileRef = db.doc(`profiles/${uid}`);
@@ -194,3 +201,25 @@ async function renameEverywhere(uid: string, name: string) {
   await writer.close();
   return count;
 }
+
+/**
+ * Whether a username is free, for the onboarding username step. That step comes before the
+ * account exists, so it can't read handles/{handle} itself (members only). Advisory:
+ * completeOnboarding and updateProfile make the final call in a transaction. Only the status
+ * is returned, never who holds it.
+ *
+ * Input: { handle: string } (with or without @, any case)
+ * Returns: { status: 'invalid' | 'available' | 'taken' | 'yours' }
+ */
+export const checkHandleAvailability = onCall({ region: FUNCTIONS_REGION }, async (request) => {
+  try {
+    const handle = parseHandle(isRecord(request.data) ? request.data.handle : undefined);
+    if (!handle || handleProblem(handle)) return { status: 'invalid' };
+    const claimed = await db.doc(`handles/${handle}`).get();
+    if (!claimed.exists) return { status: 'available' };
+    return { status: claimed.get('uid') === request.auth?.uid ? 'yours' : 'taken' };
+  } catch (error) {
+    console.error('Callable checkHandleAvailability failed', error);
+    throw new HttpsError('internal', 'The request could not be completed. Please try again.');
+  }
+});

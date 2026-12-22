@@ -29,7 +29,18 @@ import { EXERCISES } from '../exerciseLibrary';
 import { type PastWorkout, workoutTotals } from '../myWorkoutsData';
 import { localDayKey, workoutStreak } from '../workoutDays';
 import { loadPreference, loadWorkoutHistory, savePreference } from '../workoutHistory';
+import { censorText, textProblem } from '../../shared/moderation';
 import { getFirebaseServices } from './firebase';
+
+/** Refused before writing: the text has words we don't allow. `message` is ready to show. */
+export class BlockedTextError extends Error {
+  name = 'BlockedTextError';
+}
+
+function refuseBlocked(text: string | undefined) {
+  const problem = text ? textProblem(text) : null;
+  if (problem) throw new BlockedTextError(problem);
+}
 
 export type PublicProfile = {
   uid: string;
@@ -41,6 +52,12 @@ export type PublicProfile = {
   followingCount: number;
   /** False on older profiles whose counts haven't been filled in (see recountFollows). */
   hasCounts: boolean;
+  /** When they joined Upward (the profile's createdAt); null if unknown. */
+  joinedAt: Date | null;
+  /** Total XP, kept by the server (functions/src/xp.ts). 0 when not counted yet. */
+  xp: number;
+  /** False on profiles from before XP that haven't been counted (see recountXp). */
+  hasXp: boolean;
 };
 
 export type Follow = {
@@ -171,6 +188,12 @@ export function readProfile(uid: string, data: Record<string, unknown>): PublicP
     followerCount: count(data.followerCount),
     followingCount: count(data.followingCount),
     hasCounts: typeof data.followerCount === 'number' && typeof data.followingCount === 'number',
+    joinedAt:
+      data.createdAt && typeof (data.createdAt as Timestamp).toDate === 'function'
+        ? (data.createdAt as Timestamp).toDate()
+        : null,
+    xp: count(data.xp),
+    hasXp: typeof data.xp === 'number',
   };
 }
 
@@ -202,6 +225,22 @@ export async function recountFollows(uid?: string) {
     getFirebaseServices().functions,
     'recountFollows',
   )(uid ? { uid } : {});
+  return result.data;
+}
+
+export type FollowList = 'followers' | 'following';
+export type FollowListPerson = { uid: string; displayName: string; handle: string | null };
+
+/**
+ * A member's accepted followers or following, from the listFollows callable (other people's
+ * follow docs aren't readable directly). `hidden` when they've turned social off or either of
+ * you blocked the other; people you've blocked or who blocked you are left out.
+ */
+export async function loadFollowList(uid: string, list: FollowList) {
+  const result = await httpsCallable<
+    { uid: string; list: FollowList },
+    { hidden: boolean; people: FollowListPerson[]; truncated: boolean }
+  >(getFirebaseServices().functions, 'listFollows')({ uid, list });
   return result.data;
 }
 
@@ -454,7 +493,7 @@ export function readCard(value: unknown): PostCard | undefined {
 export function cleanCard(card: PostCard): PostCard {
   const lift = card.lift && card.lift.name.trim() ? card.lift : null;
   return {
-    routine: clipText(card.routine, 120),
+    routine: censorText(clipText(card.routine, 120)),
     duration: clipText(card.duration, 20),
     party: card.party ? clipText(card.party, 200) : null,
     lift: lift && {
@@ -623,6 +662,7 @@ export function subscribeComments(
 }
 
 export async function addComment(myUid: string, myName: string, postId: string, text: string) {
+  refuseBlocked(text);
   const comment = doc(collection(db(), 'posts', postId, 'comments'));
   const batch = writeBatch(db());
   batch.set(comment, {
@@ -658,8 +698,9 @@ export function deletePost(postId: string) {
 export const MAX_CAPTION = 500;
 
 /** Changes a post's caption (empty removes it) and who sees it. Only its owner can. */
-export function updatePost(postId: string, changes: { caption: string; visibility: Visibility }) {
+export async function updatePost(postId: string, changes: { caption: string; visibility: Visibility }) {
   const caption = changes.caption.trim().slice(0, MAX_CAPTION);
+  refuseBlocked(caption);
   return updateDoc(doc(db(), 'posts', postId), {
     caption: caption ? caption : deleteField(),
     visibility: changes.visibility,
@@ -673,7 +714,7 @@ export function startPresence(myUid: string, name: string, doing: string) {
   return setDoc(doc(db(), 'presence', myUid), {
     uid: myUid,
     name: name.slice(0, 80),
-    doing: doing.slice(0, 40),
+    doing: censorText(doing).slice(0, 40),
     active: true,
     updatedAt: serverTimestamp(),
   });
@@ -750,6 +791,17 @@ export async function savePostMode(mode: PostMode) {
   if ((await loadPreference(SHARE_KEY)) === 'off') await savePreference(SHARE_KEY, 'followers');
 }
 
+/**
+ * How new members post: they pick each workout to share. Saved when onboarding completes, so
+ * it only reaches new sign-ups; installs from before posting modes have nothing stored and keep
+ * automatic posting (postModeFrom), the way they've always worked.
+ */
+export const NEW_MEMBER_POST_MODE: PostMode = 'manual';
+
+export function saveNewMemberPostMode() {
+  return savePostMode(NEW_MEMBER_POST_MODE);
+}
+
 export async function loadPostVisibility(): Promise<Visibility> {
   return postVisibilityFrom(await loadPreference(SHARE_KEY));
 }
@@ -815,7 +867,7 @@ export function postFromWorkout(workout: PastWorkout) {
   });
 
   return {
-    title: workout.routine || workout.session || 'Workout',
+    title: censorText(workout.routine || workout.session || 'Workout'),
     durationMin: Math.max(1, Math.round(workout.durationSec / 60)),
     volumeKg: Math.round(totals.volume),
     sets: totals.sets,
@@ -891,6 +943,7 @@ export type ManualPost = {
  * again replaces the earlier post (its kudos and comments start over).
  */
 export async function postWorkout(myUid: string, workout: PastWorkout, options: ManualPost) {
+  refuseBlocked(options.caption?.trim());
   if (!(await isSocialEnabled(myUid))) throw new Error('Social features are off.');
   if (workout.exercises.every((exercise) => exercise.sets.length === 0)) {
     throw new Error('This workout has no sets to post.');

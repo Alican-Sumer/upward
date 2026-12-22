@@ -1,12 +1,13 @@
 import { BlurTargetView } from 'expo-blur';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { router, useNavigation, usePreventRemove } from 'expo-router';
+import { router, usePreventRemove } from 'expo-router';
 import { FirebaseError } from 'firebase/app';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  PixelRatio,
   Platform,
   ScrollView,
   StyleSheet,
@@ -22,6 +23,8 @@ import {
   DISPLAY_NAME_MAX,
   HANDLE_FORMAT_MESSAGE,
   HANDLE_MAX,
+  BLOCKED_HANDLE_MESSAGE,
+  handleProblem,
   HANDLE_TAKEN_MESSAGE,
   type HandleStatus,
   parseHandle,
@@ -33,6 +36,8 @@ import {
   updateProfile,
   useMemberPhoto,
 } from '../backend/profile';
+import { readableMessage } from '../backend/callableError';
+import { checkImage } from '../backend/imageSafety';
 import { BrandFill } from '../components/common/BrandFill';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { HapticPressable, successHaptic } from '../components/common/HapticPressable';
@@ -47,7 +52,13 @@ import { fonts, type ThemeColors } from '../theme';
 const PHOTO_SIZE = 256;
 const PREVIEW_SIZE = 132;
 /** JPEG qualities tried in turn until the photo fits. */
-const QUALITIES = [0.72, 0.55, 0.4];
+const QUALITIES = [0.72, 0.55, 0.4, 0.28];
+/**
+ * The snapshot's size as captureRef wants it. On iOS it's in points and rendered at the screen's
+ * scale (a 256 "width" comes out 768 pixels on a 3x phone, too big for detailed photos), so it's
+ * divided back down; Android takes pixels.
+ */
+const CAPTURE_SIZE = Platform.OS === 'ios' ? PHOTO_SIZE / PixelRatio.get() : PHOTO_SIZE;
 
 function saveErrorMessage(error: unknown) {
   if (error instanceof FirebaseError) {
@@ -55,8 +66,10 @@ function saveErrorMessage(error: unknown) {
       error.code === 'functions/invalid-argument'
       || error.code === 'functions/failed-precondition'
       || error.code === 'functions/already-exists'
+      || error.code === 'functions/aborted'
+      || error.code === 'functions/resource-exhausted'
     ) {
-      return error.message;
+      return readableMessage(error.message);
     }
     if (error.code === 'functions/unavailable' || error.code === 'functions/deadline-exceeded') {
       return 'You look offline. Check your connection and try again.';
@@ -69,7 +82,6 @@ export default function EditProfileRoute() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const navigation = useNavigation();
   const { user, profile, reloadProfile } = useAuth();
   const uid = user?.uid;
 
@@ -91,7 +103,10 @@ export default function EditProfileRoute() {
   const [error, setError] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
-  const [discardAction, setDiscardAction] = useState<Parameters<typeof navigation.dispatch>[0] | null>(null);
+  /** Finishes the leave that "Discard changes?" is holding back. */
+  const [discardLeave, setDiscardLeave] = useState<(() => void) | null>(null);
+  /** Set once they choose Discard, so leaving isn't held back again. */
+  const [discarding, setDiscarding] = useState(false);
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
   const captureTarget = useRef<ComponentRef<typeof View>>(null);
 
@@ -105,10 +120,11 @@ export default function EditProfileRoute() {
   const handleChanged = !handleInvalid && handle !== savedHandle;
   const handleStatus = handle && checked?.handle === handle ? checked.status : undefined;
   const handleTaken = handleChanged && handleStatus === 'taken';
+  const handleBlocked = handleChanged && handle !== null && handleProblem(handle) !== null;
   const photoChanged = photo !== undefined && photo !== (savedPhoto ?? null);
   const dirty = nameChanged || photoChanged || pickedUri !== null
     || handleChanged || (handleInvalid && handleText !== (savedHandle ?? ''));
-  const canSave = dirty && !nameProblem && !handleInvalid && !handleTaken && !saving && !processing;
+  const canSave = dirty && !nameProblem && !handleInvalid && !handleTaken && !handleBlocked && !saving && !processing;
 
   // Look the username up shortly after they stop typing.
   useEffect(() => {
@@ -126,7 +142,9 @@ export default function EditProfileRoute() {
   }, [handle, savedHandle, uid]);
 
   // Leaving with edits (back button, swipe or Android back) asks first.
-  usePreventRemove(dirty && !saved, ({ data }) => setDiscardAction(data.action));
+  // `repeat` is the only way to finish the held-back leave: dispatching its action again would
+  // just be held back again.
+  usePreventRemove(dirty && !saved && !discarding, ({ repeat }) => setDiscardLeave(() => repeat));
 
   useEffect(() => {
     if (saved) router.back();
@@ -157,7 +175,11 @@ export default function EditProfileRoute() {
         setPhotoError('That photo is too large. Try a smaller one.');
         return;
       }
-      setPhoto(`${PHOTO_PREFIX}${data}`);
+      setProcessing(true);
+      const check = await checkImage(data);
+      setProcessing(false);
+      if (check.ok) setPhoto(`${PHOTO_PREFIX}${data}`);
+      else setPhotoError(check.message);
       return;
     }
     setProcessing(true);
@@ -173,8 +195,8 @@ export default function EditProfileRoute() {
         data = await captureRef(captureTarget, {
           format: 'jpg',
           quality,
-          width: PHOTO_SIZE,
-          height: PHOTO_SIZE,
+          width: CAPTURE_SIZE,
+          height: CAPTURE_SIZE,
           result: 'base64',
         });
         if (data.length <= PHOTO_MAX_BASE64) break;
@@ -182,7 +204,10 @@ export default function EditProfileRoute() {
       if (!data || data.length > PHOTO_MAX_BASE64) {
         setPhotoError('That photo is too detailed to use. Try a different one.');
       } else {
-        setPhoto(`${PHOTO_PREFIX}${data}`);
+        // SafeSearch looks at it before it's shown; updateProfile checks again on save.
+        const check = await checkImage(data);
+        if (check.ok) setPhoto(`${PHOTO_PREFIX}${data}`);
+        else setPhotoError(check.message);
       }
     } catch (cause) {
       console.warn('Could not prepare the photo', cause);
@@ -410,7 +435,7 @@ export default function EditProfileRoute() {
 
             <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Username</Text>
             <Text style={styles.sectionDetail}>Unique to you. Friends can find you by it.</Text>
-            <View style={[styles.field, (handleInvalid || handleTaken) && styles.fieldInvalid]}>
+            <View style={[styles.field, (handleInvalid || handleTaken || handleBlocked) && styles.fieldInvalid]}>
               <Text style={styles.at} maxFontSizeMultiplier={1.3}>@</Text>
               <TextInput
                 accessibilityLabel="Username"
@@ -432,10 +457,10 @@ export default function EditProfileRoute() {
                 style={styles.input}
                 maxFontSizeMultiplier={1.3}
               />
-              {handleChanged && !!handle && handleStatus === undefined && (
+              {handleChanged && !!handle && !handleBlocked && handleStatus === undefined && (
                 <ActivityIndicator color={colors.iconFaint} />
               )}
-              {handleChanged && !!handle && (handleStatus === 'available' || handleStatus === 'yours') && (
+              {handleChanged && !!handle && !handleBlocked && (handleStatus === 'available' || handleStatus === 'yours') && (
                 <View style={styles.available}>
                   <CheckIcon color={colors.onPrimary} size={11} />
                 </View>
@@ -444,6 +469,7 @@ export default function EditProfileRoute() {
             <HandleHint
               styles={styles}
               invalid={handleInvalid}
+              blocked={handleBlocked}
               changed={handleChanged}
               handle={handle}
               status={handleStatus}
@@ -459,16 +485,17 @@ export default function EditProfileRoute() {
         </KeyboardAvoidingView>
       </BlurTargetView>
       <ConfirmDialog
-        visible={discardAction !== null}
+        visible={discardLeave !== null}
         title="Discard changes?"
         detail="Your profile edits haven’t been saved."
         confirmLabel="Discard"
         blurTarget={blurTarget}
-        onCancel={() => setDiscardAction(null)}
+        onCancel={() => setDiscardLeave(null)}
         onConfirm={() => {
-          const action = discardAction;
-          setDiscardAction(null);
-          if (action) navigation.dispatch(action);
+          const leave = discardLeave;
+          setDiscarding(true);
+          setDiscardLeave(null);
+          leave?.();
         }}
       />
     </View>
@@ -476,9 +503,10 @@ export default function EditProfileRoute() {
 }
 
 /** Under the username: format problems, availability, or what removing it means. */
-function HandleHint({ styles, invalid, changed, handle, status, removing }: {
+function HandleHint({ styles, invalid, blocked, changed, handle, status, removing }: {
   styles: ReturnType<typeof createStyles>;
   invalid: boolean;
+  blocked: boolean;
   changed: boolean;
   handle: string | null;
   status: HandleStatus | 'error' | undefined;
@@ -488,6 +516,9 @@ function HandleHint({ styles, invalid, changed, handle, status, removing }: {
   let bad = false;
   if (invalid) {
     text = HANDLE_FORMAT_MESSAGE;
+    bad = true;
+  } else if (blocked) {
+    text = BLOCKED_HANDLE_MESSAGE;
     bad = true;
   } else if (removing) {
     text = 'Saving with no username removes yours.';

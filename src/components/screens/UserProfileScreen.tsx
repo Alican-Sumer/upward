@@ -27,11 +27,13 @@ import { PostOptionsSheet, ProfileOptionsSheet } from '../social/SocialSheets';
 import { HapticPressable } from '../common/HapticPressable';
 import { useMemberHandle } from '../../backend/memberHandle';
 import { useMemberPhoto } from '../../backend/profile';
+import { useProfileLevel } from '../../backend/useXp';
 import { ChevronLeftIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 import { Appear, MilestoneCard, MoreIcon, postLinks, toCard, WorkoutCard } from './DiscoverScreen';
+import { CalendarIcon } from './ProfileScreen';
 
 const MAX_FONT_SCALE = 1.15;
 
@@ -52,6 +54,8 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
   const myUid = user?.uid ?? '';
   const photo = useMemberPhoto(theirUid);
   const handle = useMemberHandle(theirUid);
+  // Their level and join date, from the public profile (XP is kept by the server).
+  const level = useProfileLevel(theirUid);
   const follows = useFollows();
   // undefined while loading, null when there's no one to show.
   const [person, setPerson] = useState<PublicProfile | null | undefined>(undefined);
@@ -200,6 +204,23 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                   )}
                 </View>
               </View>
+              {level.loaded && (
+                <View
+                  style={styles.levelBadge}
+                  accessible
+                  accessibilityLabel={`Level ${level.level}, ${level.xp} XP`}
+                >
+                  <Text style={styles.levelLabel} maxFontSizeMultiplier={1}>
+                    LEVEL
+                  </Text>
+                  <Text style={styles.levelValue} maxFontSizeMultiplier={1}>
+                    {level.level}
+                  </Text>
+                  <View style={styles.levelTrack}>
+                    <View style={[styles.levelFill, { width: `${Math.round((level.into / level.span) * 100)}%` }]} />
+                  </View>
+                </View>
+              )}
             </View>
             <Text
               accessibilityRole="header"
@@ -217,17 +238,47 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
               </Text>
             )}
             {counts.loaded && (
-              <View
-                style={styles.counts}
-                accessible
-                accessibilityLabel={`${counts.followerCount} ${counts.followerCount === 1 ? 'follower' : 'followers'}, ${counts.followingCount} following`}
-              >
-                <Text style={styles.count} maxFontSizeMultiplier={1.2}>
-                  <Text style={styles.countValue}>{counts.followingCount}</Text> Following
-                </Text>
-                <Text style={styles.count} maxFontSizeMultiplier={1.2}>
-                  <Text style={styles.countValue}>{counts.followerCount}</Text>
-                  {counts.followerCount === 1 ? ' Follower' : ' Followers'}
+              <View style={styles.counts}>
+                <HapticPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${counts.followingCount} following`}
+                  accessibilityHint={`Opens who ${first || 'they'} follows`}
+                  accessibilityState={{ disabled: blocked }}
+                  disabled={blocked}
+                  hitSlop={8}
+                  onPress={() =>
+                    router.push({ pathname: '/follows/[uid]', params: { uid: theirUid, tab: 'following' } })
+                  }
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
+                  <Text style={styles.count} maxFontSizeMultiplier={1.2}>
+                    <Text style={styles.countValue}>{counts.followingCount}</Text> Following
+                  </Text>
+                </HapticPressable>
+                <HapticPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${counts.followerCount} ${counts.followerCount === 1 ? 'follower' : 'followers'}`}
+                  accessibilityHint={`Opens ${first ? `${first}’s` : 'their'} followers`}
+                  accessibilityState={{ disabled: blocked }}
+                  disabled={blocked}
+                  hitSlop={8}
+                  onPress={() =>
+                    router.push({ pathname: '/follows/[uid]', params: { uid: theirUid, tab: 'followers' } })
+                  }
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
+                  <Text style={styles.count} maxFontSizeMultiplier={1.2}>
+                    <Text style={styles.countValue}>{counts.followerCount}</Text>
+                    {counts.followerCount === 1 ? ' Follower' : ' Followers'}
+                  </Text>
+                </HapticPressable>
+              </View>
+            )}
+            {level.joinedAt && (
+              <View style={styles.joinedRow}>
+                <CalendarIcon color={colors.onPrimaryMuted} />
+                <Text style={styles.status} maxFontSizeMultiplier={1.2}>
+                  Joined {level.joinedAt.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
                 </Text>
               </View>
             )}
@@ -554,5 +605,44 @@ function createStyles(colors: ThemeColors) {
       fontSize: 13,
       color: colors.icon,
     },
+    // Level: a glass tile across from the photo, where your own profile has Edit profile.
+    levelBadge: {
+      marginLeft: 'auto',
+      alignSelf: 'center',
+      minWidth: 76,
+      paddingHorizontal: 14,
+      paddingTop: 8,
+      paddingBottom: 10,
+      alignItems: 'center',
+      borderRadius: 20,
+      borderCurve: 'continuous',
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.32)',
+    },
+    levelLabel: {
+      fontFamily: fonts.semiBold,
+      fontSize: 10.5,
+      letterSpacing: 1.4,
+      color: colors.onPrimaryMuted,
+    },
+    levelValue: {
+      fontFamily: fonts.display,
+      fontSize: 28,
+      lineHeight: 32,
+      letterSpacing: -0.5,
+      color: colors.onPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    levelTrack: {
+      marginTop: 6,
+      alignSelf: 'stretch',
+      height: 4,
+      borderRadius: 2,
+      overflow: 'hidden',
+      backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    },
+    levelFill: { height: 4, minWidth: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },
+    joinedRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   });
 }

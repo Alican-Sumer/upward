@@ -44,8 +44,9 @@ function owner(premium = false) {
 
 beforeAll(async () => {
   environment = await initializeTestEnvironment({
-    projectId: 'demo-upward',
-    firestore: { rules: readFileSync('firestore.rules', 'utf8') },
+    // Its own project: clearFirestore below must never wipe demo-upward, the app's dev data.
+    projectId: 'demo-rules-legacy',
+    firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
   });
 });
 

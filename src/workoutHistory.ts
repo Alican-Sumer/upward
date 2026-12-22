@@ -1268,10 +1268,51 @@ export async function deleteWorkout(historyId: string, userId = activeUserId ?? 
       { id: historyId, deletedAt },
       deletedAt,
     );
+    // Its XP summary comes down with the next sync too (free accounts included), taking its XP back.
+    const pending = await handle.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      xpDeletionsKey(userId),
+    );
+    const ids = new Set<string>(pending ? (JSON.parse(pending.value) as string[]) : []);
+    ids.add(historyId);
+    await handle.runAsync(
+      'INSERT OR REPLACE INTO app_preferences (key, value) VALUES (?, ?)',
+      xpDeletionsKey(userId),
+      JSON.stringify([...ids]),
+    );
     await handle.runAsync('DELETE FROM workout_sets WHERE workout_id = ? AND user_id = ?', row.id, userId);
     await handle.runAsync('DELETE FROM workouts WHERE id = ? AND user_id = ?', row.id, userId);
   });
   notifyWorkoutDataChanged();
+}
+
+const xpDeletionsKey = (userId: string) => `xpDeleted:${userId}`;
+
+/** Workouts deleted on this device whose XP summaries still have to come down. */
+export async function pendingXpDeletions(userId: string): Promise<string[]> {
+  const value = await loadPreference(xpDeletionsKey(userId));
+  return value ? (JSON.parse(value) as string[]) : [];
+}
+
+/** Marks XP summary deletions as done. */
+export async function clearXpDeletions(userId: string, done: string[]) {
+  const handle = await db();
+  await writeTransaction(handle, async () => {
+    const left = (await pendingXpDeletions(userId)).filter((id) => !done.includes(id));
+    if (left.length) await savePreference(xpDeletionsKey(userId), JSON.stringify(left));
+    else await handle.runAsync('DELETE FROM app_preferences WHERE key = ?', xpDeletionsKey(userId));
+  });
+}
+
+/** Sync ids of the finished workouts that have at least one set (the ones that earn XP). */
+export async function finishedWorkoutIds(userId: string): Promise<string[]> {
+  const handle = await db();
+  const rows = await handle.getAllAsync<{ sync_id: string }>(
+    `SELECT DISTINCT w.sync_id FROM workouts w JOIN workout_sets s ON s.workout_id = w.id
+     WHERE w.user_id = ? AND w.ended_at IS NOT NULL AND w.sync_id IS NOT NULL`,
+    userId,
+  );
+  return rows.map((row) => row.sync_id);
 }
 
 /** A workout deleted on another device: drop it here too, unless this device changed it since. */

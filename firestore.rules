@@ -95,6 +95,25 @@ service cloud.firestore {
         && data.exercises is list && data.exercises.size() <= 100;
     }
 
+    function validXpWorkout(data, id) {
+      return data.keys().hasOnly([
+        'id', 'startedAt', 'endedAt', 'localDayKey', 'sets', 'reps', 'volumeKg', 'partySize', 'tops', 'createdAt'
+      ])
+        && data.keys().hasAll(['id', 'startedAt', 'endedAt', 'sets', 'reps', 'volumeKg', 'partySize', 'tops', 'createdAt'])
+        && data.id == id && id.size() <= 128
+        && data.startedAt is timestamp && data.endedAt is timestamp
+        && data.endedAt >= data.startedAt
+        && data.endedAt <= request.time + duration.value(10, 'm')
+        && (!('localDayKey' in data) || data.localDayKey == null
+          || (data.localDayKey is string && data.localDayKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
+        && data.sets is int && data.sets >= 0 && data.sets <= 500
+        && data.reps is int && data.reps >= 0 && data.reps <= 20000
+        && data.volumeKg is number && data.volumeKg >= 0 && data.volumeKg <= 200000
+        && data.partySize is int && data.partySize >= 0 && data.partySize <= 4
+        && data.tops is list && data.tops.size() <= 40
+        && data.createdAt == request.time;
+    }
+
     // --- Discover: profiles, follows, posts, kudos, comments and presence ------------------
 
     function signedIn() {
@@ -562,6 +581,22 @@ service cloud.firestore {
       }
 
       match /bodyMetrics/{metricId} {
+        allow read: if owns(uid);
+      }
+
+      // XP: one summary per finished workout (shared/xp.ts XpWorkout), from free and premium
+      // members alike. Created once, never edited; deleting it takes its XP back. The
+      // onXpWorkoutWritten function awards it (and clamps it again); xp and level live on the
+      // public profile, which members can't write.
+      match /xpWorkouts/{workoutId} {
+        allow read, delete: if owns(uid);
+        allow create: if owns(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.onboarding.status == 'complete'
+          && validXpWorkout(request.resource.data, workoutId);
+      }
+
+      // What each workout was awarded, kept by the server. The owner reads it for "+N XP".
+      match /xpAwards/{workoutId} {
         allow read: if owns(uid);
       }
     }

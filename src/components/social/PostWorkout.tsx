@@ -28,6 +28,7 @@ import {
   type Post,
   type PostCard,
   type PostMode,
+  BlockedTextError,
   postFromWorkout,
   postWorkout,
   subscribeWorkoutPost,
@@ -437,7 +438,11 @@ export function PostWorkoutSheet({
       onClose();
     } catch (cause) {
       console.warn('Could not post the workout', cause);
-      setError('Your workout didn’t post. Check your connection and try again.');
+      setError(
+        cause instanceof BlockedTextError
+          ? cause.message
+          : 'Your workout didn’t post. Check your connection and try again.',
+      );
     } finally {
       setBusy(false);
     }

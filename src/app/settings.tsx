@@ -378,14 +378,15 @@ export default function SettingsRoute() {
                   </View>
                 </>
               )}
+
+              <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Friends</Text>
+              <Text style={styles.sectionDescription}>
+                Follow people to see their workouts, whether or not you post your own.
+              </Text>
               <HapticPressable
                 accessibilityRole="button"
                 onPress={() => router.push('/friends')}
-                style={({ pressed }) => [
-                  styles.option,
-                  styles.optionGap,
-                  pressed && styles.optionPressed,
-                ]}
+                style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
               >
                 <View style={styles.optionCopy}>
                   <Text style={styles.optionTitle}>Friends</Text>
@@ -830,7 +831,6 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.tile,
     },
     optionPressed: { opacity: 0.75 },
-    optionGap: { marginTop: 10 },
     notice: { marginBottom: 10, paddingVertical: 16, alignItems: 'flex-start' },
     noticeButton: {
       marginTop: 8,

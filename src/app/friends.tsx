@@ -16,10 +16,8 @@ import {
 import { useBlocks, useFollows } from '../backend/useSocial';
 import { ChevronLeftIcon, SearchIcon } from '../components/common/icons';
 import { HapticPressable } from '../components/common/HapticPressable';
-import { MemberAvatar } from '../components/common/MemberAvatar';
-import { useMemberPhoto } from '../backend/profile';
-import { BrandFill } from '../components/common/BrandFill';
 import { useAuth } from '../components/providers/AuthProvider';
+import { PersonRow } from '../components/social/PersonRow';
 import { useTheme, useThemedStyles } from '../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../theme';
 
@@ -313,87 +311,6 @@ export default function FriendsRoute() {
   );
 }
 
-type RowAction = { label: string; onPress: () => void };
-
-function PersonRow({
-  uid,
-  name,
-  detail,
-  busy,
-  primary,
-  secondary,
-}: {
-  uid: string;
-  name: string;
-  detail: string;
-  busy: boolean;
-  primary?: RowAction;
-  secondary?: RowAction;
-}) {
-  const { colors } = useTheme();
-  const styles = useThemedStyles(createStyles);
-  const photo = useMemberPhoto(uid);
-  const initials = name
-    .split(' ')
-    .map((part) => part[0] ?? '')
-    .join('')
-    .slice(0, 2);
-  return (
-    <View style={styles.row}>
-      <HapticPressable
-        accessibilityRole="button"
-        accessibilityLabel={detail ? `${name}, ${detail}` : name}
-        accessibilityHint="Opens their profile"
-        onPress={() => router.push({ pathname: '/user/[uid]', params: { uid } })}
-        style={({ pressed }) => [styles.rowPerson, pressed && styles.pressed]}
-      >
-        {photo ? (
-          <MemberAvatar uid={uid} name={name} size={42} photo={photo} accessible={false} />
-        ) : (
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText} maxFontSizeMultiplier={1}>
-              {initials}
-            </Text>
-          </View>
-        )}
-        <View style={styles.rowCopy}>
-          <Text style={styles.rowName} numberOfLines={1}>
-            {name}
-          </Text>
-          {detail ? <Text style={styles.rowDetail}>{detail}</Text> : null}
-        </View>
-      </HapticPressable>
-      {busy ? (
-        <ActivityIndicator color={colors.primary} />
-      ) : (
-        <View style={styles.rowActions}>
-          {secondary && (
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel={`${secondary.label} ${name}`}
-              onPress={secondary.onPress}
-              style={({ pressed }) => [styles.ghostButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.ghostText}>{secondary.label}</Text>
-            </HapticPressable>
-          )}
-          {primary && (
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel={`${primary.label} ${name}`}
-              onPress={primary.onPress}
-              style={({ pressed }) => [styles.fillButton, pressed && styles.pressed]}
-            >
-              <BrandFill style={StyleSheet.absoluteFill} />
-              <Text style={styles.fillText}>{primary.label}</Text>
-            </HapticPressable>
-          )}
-        </View>
-      )}
-    </View>
-  );
-}
-
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     screen: { flex: 1, paddingHorizontal: 20, backgroundColor: colors.background },
@@ -441,48 +358,5 @@ function createStyles(colors: ThemeColors) {
     loading: { marginTop: 16 },
     emptyText: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, color: colors.icon },
     error: { marginTop: 14, fontFamily: fonts.medium, fontSize: 14, color: colors.danger },
-    row: {
-      minHeight: 68,
-      marginBottom: 10,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      paddingHorizontal: 14,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-      backgroundColor: colors.surface,
-    },
-    avatar: {
-      width: 42,
-      height: 42,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 21,
-      backgroundColor: colors.brandTint,
-    },
-    avatarText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.brandAccent },
-    rowPerson: { flex: 1, minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12 },
-    rowCopy: { flex: 1, gap: 2 },
-    rowName: { fontFamily: fonts.semiBold, fontSize: 15.5, color: colors.text },
-    rowDetail: { fontFamily: fonts.medium, fontSize: 13, color: colors.icon },
-    rowActions: { flexDirection: 'row', gap: 8 },
-    ghostButton: {
-      height: 34,
-      paddingHorizontal: 14,
-      justifyContent: 'center',
-      borderRadius: 17,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-    },
-    ghostText: { fontFamily: fonts.semiBold, fontSize: 13.5, color: colors.text },
-    fillButton: {
-      height: 34,
-      paddingHorizontal: 16,
-      justifyContent: 'center',
-      overflow: 'hidden',
-      borderRadius: 17,
-    },
-    fillText: { fontFamily: fonts.semiBold, fontSize: 13.5, color: colors.onPrimary },
   });
 }

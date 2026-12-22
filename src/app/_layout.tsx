@@ -70,7 +70,7 @@ export default function RootLayout() {
 }
 
 // Screens on the plain background, which need dark status bar text in light mode.
-const LIGHT_SCREENS = /^\/(settings|friends|post\/)/;
+const LIGHT_SCREENS = /^\/(settings|friends|follows\/|post\/)/;
 
 function AppNavigator() {
   const pathname = usePathname();
@@ -117,6 +117,7 @@ function AppNavigator() {
           <Stack.Screen name="my-workouts/[id]" />
           <Stack.Screen name="my-workouts/day/[key]" />
           <Stack.Screen name="friends" />
+          <Stack.Screen name="follows/[uid]" />
           <Stack.Screen name="post/[id]" />
           <Stack.Screen name="user/[uid]" />
         </Stack.Protected>

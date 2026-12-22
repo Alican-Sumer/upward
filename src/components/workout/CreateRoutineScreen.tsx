@@ -28,6 +28,7 @@ import { refreshSavedRoutines, saveRoutine } from '../../savedRoutines';
 import { getWorkoutDataUser, updateStoredRoutine } from '../../workoutHistory';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
+import { textProblem } from '../../../shared/moderation';
 
 const MAX_FONT_SCALE = 1.2;
 const STEPS = 3;
@@ -347,7 +348,8 @@ export function CreateRoutineScreen({ visible, onClose, onSaved, routine: editin
   if (!mounted) return null;
 
   const trimmed = name.trim();
-  const canContinue = [trimmed.length > 0, equipment.size > 0, entries.length > 0][step];
+  const nameBlocked = textProblem(trimmed);
+  const canContinue = [trimmed.length > 0 && !nameBlocked, equipment.size > 0, entries.length > 0][step];
   const cta = ['Next', 'Next', editing ? 'Save Changes' : 'Save Routine'][step];
   const onCta = () => {
     if (!canContinue) return;
@@ -399,6 +401,11 @@ export function CreateRoutineScreen({ visible, onClose, onSaved, routine: editin
           end={{ x: 1, y: 0.5 }}
           style={styles.nameRule}
         />
+        {nameBlocked ? (
+          <Text style={styles.nameProblem} accessibilityRole="alert" maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {nameBlocked}
+          </Text>
+        ) : null}
         <Text style={styles.counter} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {name.length}/{NAME_LIMIT}
         </Text>
@@ -977,6 +984,7 @@ function createStyles(colors: ThemeColors) {
     color: colors.text,
   },
   nameRule: { height: 2.5, borderRadius: 2 },
+  nameProblem: { marginTop: 8, fontFamily: fonts.medium, fontSize: 13, color: colors.danger },
   counter: {
     marginTop: 8,
     alignSelf: 'flex-end',

@@ -76,6 +76,16 @@ describe('posting mode', () => {
     expect(await social.loadPostSettings()).toEqual({ mode: 'auto', visibility: 'public' });
   });
 
+  it('new members post manually; installs with nothing saved stay automatic', async () => {
+    expect(await social.loadPostMode()).toBe('auto');
+    await social.saveNewMemberPostMode();
+    expect(social.NEW_MEMBER_POST_MODE).toBe('manual');
+    expect(prefs.get('postMode')).toBe('manual');
+    expect(await social.loadPostSettings()).toEqual({ mode: 'manual', visibility: 'followers' });
+    // Manual still shows followers a live workout.
+    expect(await social.loadShareSetting()).toBe('followers');
+  });
+
   it('works out modes without storage', () => {
     expect(social.postModeFrom(null, null)).toBe('auto');
     expect(social.postModeFrom(null, 'off')).toBe('off');

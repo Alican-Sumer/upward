@@ -4,13 +4,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Asset, requestPermissionsAsync } from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Easing,
   Image,
   Modal,
+  PixelRatio,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
 
 import { getFirebaseServices } from '../../backend/firebase';
+import { checkImage } from '../../backend/imageSafety';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable, successHaptic } from '../common/HapticPressable';
 import {
@@ -51,6 +54,9 @@ import {
 } from './ShareCards';
 
 // Exported at Instagram Story size.
+
+/** The width a picked background is checked at, in pixels (points on iOS, which scale up). */
+const CHECK_WIDTH = Platform.OS === 'ios' ? 360 / PixelRatio.get() : 360;
 const EXPORT_WIDTH = 1080;
 const EXPORT_HEIGHT = 1920;
 const SIDE = 20;
@@ -145,6 +151,15 @@ export function ShareSheet({
   const lift = stats.lifts[liftIndex] ?? null;
   const [volumeMode, setVolumeMode] = useState<VolumeMode>('rep');
   const [media, setMedia] = useState<string | null>(null);
+  /** A just-picked photo, snapshotted small and checked with SafeSearch before it's used. */
+  const [checkingUri, setCheckingUri] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const checkTarget = useRef<ComponentRef<typeof View>>(null);
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  // The message sits under the settings, below the fold on most phones: bring it into view.
+  useEffect(() => {
+    if (mediaError) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 50);
+  }, [mediaError]);
   // A workout with one friend opens on a duo scene; everything else on the shards.
   const duo = isDuo(stats);
   const [scene, setScene] = useState<CardScene>(duo ? 'dap' : 'shards');
@@ -187,10 +202,34 @@ export function ShareSheet({
         aspect: [9, 16],
         quality: 0.9,
       });
-      if (!result.canceled && result.assets[0]) setMedia(result.assets[0].uri);
+      if (!result.canceled && result.assets[0]) {
+        setMediaError(null);
+        setCheckingUri(result.assets[0].uri);
+      }
     } catch (error) {
       console.warn('Could not open the photo library', error);
       setToast("Couldn't open your photos");
+    }
+  };
+
+  /** Once the picked photo is drawn (hidden behind the card), snapshot and check it. */
+  const checkPicked = async (uri: string) => {
+    try {
+      const data = await captureRef(checkTarget, {
+        format: 'jpg',
+        quality: 0.7,
+        width: CHECK_WIDTH,
+        height: CHECK_WIDTH * CARD_ASPECT,
+        result: 'base64',
+      });
+      const check = await checkImage(data);
+      if (check.ok) setMedia(uri);
+      else setMediaError(check.message);
+    } catch (error) {
+      console.warn('Could not prepare the photo', error);
+      setMediaError('That photo couldn’t be used. Try a different one.');
+    } finally {
+      setCheckingUri(null);
     }
   };
 
@@ -278,10 +317,26 @@ export function ShareSheet({
         </View>
 
         <ScrollView
+          ref={scroller}
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
         >
           <View style={[styles.cardClip, { width: cardWidth, height: cardWidth * CARD_ASPECT }]}>
+            {checkingUri ? (
+              // Drawn behind the card, so the unchecked photo never shows.
+              <View
+                ref={checkTarget}
+                collapsable={false}
+                pointerEvents="none"
+                style={[styles.checkTarget, { width: cardWidth, height: cardWidth * CARD_ASPECT }]}
+              >
+                <Image
+                  source={{ uri: checkingUri }}
+                  style={StyleSheet.absoluteFill}
+                  onLoad={() => void checkPicked(checkingUri)}
+                />
+              </View>
+            ) : null}
             {fontsReady ? (
               <WorkoutCard
                 ref={card}
@@ -339,10 +394,17 @@ export function ShareSheet({
             )}
             <Row
               label={duo ? 'Photo' : 'Background'}
-              onPress={pickMedia}
+              onPress={checkingUri ? () => undefined : pickMedia}
               accessibilityHint="Puts one of your photos behind the card"
             >
-              {media ? (
+              {checkingUri ? (
+                <>
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <Text style={styles.rowValueMuted} maxFontSizeMultiplier={1.2}>
+                    Checking photo
+                  </Text>
+                </>
+              ) : media ? (
                 <>
                   <Image source={{ uri: media }} style={styles.thumb} />
                   <HapticPressable
@@ -365,6 +427,16 @@ export function ShareSheet({
               )}
             </Row>
           </View>
+          {mediaError ? (
+            <Text
+              style={styles.mediaError}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              maxFontSizeMultiplier={1.2}
+            >
+              {mediaError}
+            </Text>
+          ) : null}
 
           <View style={styles.actions}>
             <ActionButton
@@ -895,6 +967,15 @@ const styles = StyleSheet.create({
   rowValueMuted: { fontFamily: fonts.medium, fontSize: 15, color: 'rgba(255, 255, 255, 0.55)' },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: HAIRLINE },
   thumb: { width: 28, height: 38, borderRadius: 6 },
+  checkTarget: { position: 'absolute', left: 0, top: 0 },
+  mediaError: {
+    marginTop: 10,
+    marginHorizontal: 4,
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#FF8A95',
+  },
   scenes: { flexDirection: 'row', gap: 8 },
   scene: {
     width: 34,
