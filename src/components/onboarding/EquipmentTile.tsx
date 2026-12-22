@@ -35,7 +35,7 @@ export function EquipmentTile({
       onPress={onPress}
       style={({ pressed }) => [styles.tile, on && styles.tileOn, pressed && styles.pressed]}
     >
-      <View style={[styles.well, on && styles.wellOn]}>
+      <View style={styles.well}>
         {photo ? (
           <Image source={photo} style={[styles.photo, !on && styles.photoOff]} contentFit="contain" />
         ) : (
@@ -73,16 +73,13 @@ const styles = StyleSheet.create({
     boxShadow: '0 10px 24px rgba(0, 30, 120, 0.25)',
   },
   pressed: { transform: [{ scale: 0.96 }] },
+  // Just the space the art sits in: no box of its own, so the tile is the only surface.
   well: {
     alignSelf: 'stretch',
     aspectRatio: 1.15,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    borderRadius: 16,
-    borderCurve: 'continuous',
   },
-  wellOn: { backgroundColor: '#EEF3FF' },
   photo: { width: '88%', height: '88%' },
   photoOff: { opacity: 0.8 },
   name: {

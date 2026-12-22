@@ -110,8 +110,10 @@ export default function SignInRoute() {
   }
 
   return (
+    // Padding on both platforms: Android is edge-to-edge, so the window no longer resizes
+    // for the keyboard and the form would sit under it.
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       style={[styles.screen, { paddingTop: insets.top + 24 }]}
     >
       <ScrollView

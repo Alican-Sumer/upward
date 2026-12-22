@@ -94,16 +94,10 @@ export function ProgramScreen({
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           program_styles.content,
-          { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 120 },
+          { paddingTop: insets.top + 36, paddingBottom: insets.bottom + 120 },
         ]}
       >
         <Rise index={0}>
-          <View style={program_styles.readyBadge}>
-            <CheckIcon color="#0045F5" size={11} />
-            <Text style={program_styles.readyText} maxFontSizeMultiplier={1}>
-              YOUR PROGRAM IS READY
-            </Text>
-          </View>
           <Text
             accessibilityRole="header"
             style={program_styles.name}
@@ -252,19 +246,7 @@ const program_styles = StyleSheet.create({
   statusCover: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: '#FFFFFF' },
   root: { flex: 1, backgroundColor: '#FFFFFF' },
   content: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 20 },
-  readyBadge: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 28,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: '#E9F0FF',
-  },
-  readyText: { fontFamily: fonts.semiBold, fontSize: 11.5, letterSpacing: 1.1, color: '#0045F5' },
   name: {
-    marginTop: 12,
     paddingRight: 8,
     fontFamily: fonts.display,
     fontSize: 42,
@@ -630,67 +612,74 @@ export function EmailScreen({
   const [password, setPassword] = useState('');
   const ready = email.trim().length > 3 && password.length >= (join ? 8 : 1);
   return (
+    // Padding on both platforms: Android is edge-to-edge, so the window no longer resizes for
+    // the keyboard. The safe-area padding sits on the inner view because the keyboard padding
+    // replaces this view's own paddingBottom. On iOS the home indicator is under the keyboard,
+    // so the offset takes it back out and the button keeps the usual 16pt above the keyboard.
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[auth_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}
+      behavior="padding"
+      keyboardVerticalOffset={Platform.OS === 'ios' ? -insets.bottom : 0}
+      style={auth_styles.keyboard}
     >
-      <View style={auth_styles.topBar}>
-        <BackButton onPress={onBack} />
-      </View>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={auth_styles.emailBody}
-      >
-        <Text accessibilityRole="header" style={auth_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {join ? 'Create your account' : 'Log in'}
-        </Text>
-        <Text style={auth_styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {join ? 'Save your program and start training.' : 'Welcome back. Enter your email and password.'}
-        </Text>
-        <View style={auth_styles.fields}>
-          <GlassInput
-            label="Email"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            textContentType="emailAddress"
-            autoComplete="email"
-            autoFocus
-          />
-          <GlassInput
-            label="Password"
-            value={password}
-            onChangeText={setPassword}
-            placeholder={join ? 'At least 8 characters' : 'Your password'}
-            secureTextEntry
-            textContentType={join ? 'newPassword' : 'password'}
-            autoComplete={join ? 'new-password' : 'current-password'}
-            onSubmitEditing={() => ready && !busy && onSubmit(email, password)}
-          />
+      <View style={[auth_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
+        <View style={auth_styles.topBar}>
+          <BackButton onPress={onBack} />
         </View>
-        {error ? (
-          <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {error}
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={auth_styles.emailBody}
+        >
+          <Text accessibilityRole="header" style={auth_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {join ? 'Create your account' : 'Log in'}
           </Text>
-        ) : null}
-        {notice ? (
-          <Text accessibilityLiveRegion="polite" style={auth_styles.notice} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {notice}
+          <Text style={auth_styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {join ? 'Save your program and start training.' : 'Welcome back. Enter your email and password.'}
           </Text>
-        ) : null}
-      </ScrollView>
-      <View style={auth_styles.buttons}>
-        <PrimaryButton
-          label={join ? 'Create account' : 'Log in'}
-          onPress={() => onSubmit(email, password)}
-          disabled={!ready}
-          busy={busy}
-        />
-        {!join && (
-          <TextButton label="Forgot your password?" onPress={() => onResetPassword(email)} />
-        )}
+          <View style={auth_styles.fields}>
+            <GlassInput
+              label="Email"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="you@example.com"
+              keyboardType="email-address"
+              textContentType="emailAddress"
+              autoComplete="email"
+              autoFocus
+            />
+            <GlassInput
+              label="Password"
+              value={password}
+              onChangeText={setPassword}
+              placeholder={join ? 'At least 8 characters' : 'Your password'}
+              secureTextEntry
+              textContentType={join ? 'newPassword' : 'password'}
+              autoComplete={join ? 'new-password' : 'current-password'}
+              onSubmitEditing={() => ready && !busy && onSubmit(email, password)}
+            />
+          </View>
+          {error ? (
+            <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {error}
+            </Text>
+          ) : null}
+          {notice ? (
+            <Text accessibilityLiveRegion="polite" style={auth_styles.notice} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {notice}
+            </Text>
+          ) : null}
+        </ScrollView>
+        <View style={auth_styles.buttons}>
+          <PrimaryButton
+            label={join ? 'Create account' : 'Log in'}
+            onPress={() => onSubmit(email, password)}
+            disabled={!ready}
+            busy={busy}
+          />
+          {!join && (
+            <TextButton label="Forgot your password?" onPress={() => onResetPassword(email)} />
+          )}
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
@@ -698,6 +687,7 @@ export function EmailScreen({
 
 const auth_styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 22 },
+  keyboard: { flex: 1 },
   topBar: { minHeight: 44, justifyContent: 'center' },
   hero: { flex: 1, justifyContent: 'center' },
   readyBadge: {
