@@ -52,3 +52,12 @@ export async function requestHealthProfile(): Promise<HealthProfile | null> {
     heightCm: height?.quantity,
   });
 }
+
+/**
+ * Sleep for the last 3 nights (oldest → newest), for the progression "Bad Day" shield.
+ * Not read from Apple Health yet (onboarding doesn't ask for sleep access), so it returns
+ * null like the other platforms; it must exist here because iOS loads this file instead.
+ */
+export async function loadRecentSleepHours(): Promise<number[] | null> {
+  return null;
+}
