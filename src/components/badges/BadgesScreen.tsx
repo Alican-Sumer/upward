@@ -91,7 +91,7 @@ export function BadgesView({
               onPress={() => (router.canGoBack() ? router.back() : router.replace('/profile'))}
               style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
             >
-              <ChevronLeftIcon color={colors.onPrimary} />
+              <ChevronLeftIcon color={colors.onPrimary} size={22} />
             </HapticPressable>
             <Text accessibilityRole="header" style={styles.title} maxFontSizeMultiplier={1.1}>
               Badges
@@ -191,14 +191,12 @@ function createStyles(colors: ThemeColors) {
     back: {
       width: 40,
       height: 40,
-      alignItems: 'center',
+      alignItems: 'flex-start',
       justifyContent: 'center',
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.28)',
-      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+      // A bare chevron, lined up with the content edge; the tap area stays 40pt.
+      marginLeft: -4,
     },
-    backPressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
+    backPressed: { opacity: 0.5 },
     backSpacer: { width: 40 },
     title: {
       flex: 1,

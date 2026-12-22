@@ -102,9 +102,9 @@ export function CloseIcon({ color }: IconProps) {
   );
 }
 
-export function ChevronLeftIcon({ color }: IconProps) {
+export function ChevronLeftIcon({ color, size = 16 }: IconProps & { size?: number }) {
   return (
-    <StrokeIcon color={color} width={16} height={16} viewBox="0 0 16 16" strokeWidth={1.9}>
+    <StrokeIcon color={color} width={size} height={size} viewBox="0 0 16 16" strokeWidth={1.9}>
       <Path d="M10.5 2.5L5 8L10.5 13.5" />
     </StrokeIcon>
   );
