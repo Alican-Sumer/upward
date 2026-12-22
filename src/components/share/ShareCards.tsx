@@ -3,6 +3,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { type ComponentRef, forwardRef } from 'react';
 import { Image, type ImageSourcePropType, StyleSheet, Text, View } from 'react-native';
 
+import { type CardScene, DUO_SCENES, readScene } from './duoScenes';
+
 const LOGO = require('../../../assets/brand/upward-wordmark-white.png');
 // The wordmark's width over its height.
 const LOGO_RATIO = 1129 / 303;
@@ -233,28 +235,18 @@ const THEMES: Record<
 };
 
 /**
- * The picture behind the card. Shards is the default; the duo scenes are for a workout with
- * one friend. Each comes in the card's blue and pink.
+ * The picture behind the card. Shards is the default; the duo scenes (./duoScenes) are for a
+ * workout with one friend. Each comes in the card's blue and pink.
  */
-export type CardScene = 'shards' | 'dap' | 'side';
-
-export const SCENES: Record<CardScene, { label: string; blue: number; pink: number }> = {
-  shards: {
-    label: 'Shards',
-    blue: require('../../../assets/share/card-blue.jpg'),
-    pink: require('../../../assets/share/card-pink.jpg'),
-  },
-  dap: {
-    label: 'Dap-up',
-    blue: require('../../../assets/share/duo-dap-blue.jpg'),
-    pink: require('../../../assets/share/duo-dap-pink.jpg'),
-  },
-  side: {
-    label: 'Side by side',
-    blue: require('../../../assets/share/duo-side-blue.jpg'),
-    pink: require('../../../assets/share/duo-side-pink.jpg'),
-  },
-};
+export {
+  type CardScene,
+  type DuoScene,
+  DUO_SCENES,
+  duoSceneOptions,
+  isCardScene,
+  readScene,
+  sceneName,
+} from './duoScenes';
 
 /** True when the workout was done with exactly one friend: the duo scenes fit it. */
 export function isDuo(stats: ShareStats) {
@@ -285,6 +277,8 @@ export type ShareStats = {
   lifts: ShareLift[];
   /** First names of the friends in a Party Queue workout, e.g. "Maya and Jordan". */
   party: string | null;
+  /** The friend's uid when it was done with exactly one, for picking duo scenes by avatar. */
+  partner?: string | null;
 };
 
 /** Who's sharing: shown at the bottom of the card. */
@@ -388,6 +382,8 @@ export const WorkoutCard = forwardRef<CardRef, CardProps>(function WorkoutCard(
 ) {
   const u = width / 100;
   const look = THEMES[theme];
+  // Older posts name their scene 'dap' or 'side'.
+  const drawnScene = readScene(scene);
   const type = TYPEFACES[typeface];
   const shadow = {
     textShadowColor: 'rgba(0, 0, 30, 0.22)',
@@ -476,11 +472,11 @@ export const WorkoutCard = forwardRef<CardRef, CardProps>(function WorkoutCard(
             style={StyleSheet.absoluteFill}
           />
         </>
-      ) : scene === 'shards' ? (
+      ) : drawnScene === 'shards' ? (
         <Image source={look.background} style={fill} resizeMode="cover" />
       ) : (
         <>
-          <Image source={SCENES[scene][theme]} style={fill} resizeMode="cover" />
+          <Image source={DUO_SCENES[drawnScene][theme]} style={fill} resizeMode="cover" />
           {/* The duo scenes are busy behind the type: a soft fall-off keeps it readable. */}
           <LinearGradient
             colors={

@@ -45,15 +45,14 @@ import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { WorkoutCard as FeedWorkoutCard } from '../screens/DiscoverScreen';
 import {
-  type CardScene,
   type CardTheme,
   isDuo,
-  SCENES,
   type ShareStats,
   useCardFonts,
   type VolumeMode,
   WorkoutCard,
 } from '../share/ShareCards';
+import { ScenePicker, useDuoScene } from '../share/ScenePicker';
 import { useShareProfile } from '../share/ShareSheet';
 
 const MAX_FONT_SCALE = 1.2;
@@ -404,7 +403,7 @@ export function PostWorkoutSheet({
   const [theme, setTheme] = useState<CardTheme>(stats.party ? 'pink' : 'blue');
   const [volumeMode, setVolumeMode] = useState<VolumeMode>('rep');
   const duo = isDuo(stats);
-  const [scene, setScene] = useState<CardScene>(duo ? 'dap' : 'shards');
+  const { scene, setScene, options: sceneOptions } = useDuoScene(duo, stats.partner);
   const [caption, setCaption] = useState('');
   const [visibility, setVisibility] = useState<Visibility>(defaultVisibility);
   const [busy, setBusy] = useState(false);
@@ -587,14 +586,11 @@ export function PostWorkoutSheet({
           {duo && (
             <>
               <Label>Scene</Label>
-              <Segment
-                label="Card scene"
+              <ScenePicker
+                theme={theme}
                 value={scene}
+                options={sceneOptions}
                 onChange={setScene}
-                options={(Object.keys(SCENES) as CardScene[]).map((id) => ({
-                  id,
-                  label: SCENES[id].label,
-                }))}
               />
             </>
           )}

@@ -233,6 +233,8 @@ function shareStatsOf(workout: PastWorkout): ShareStats {
         };
       }),
     party: workout.party?.length ? listNames(workout.party) : null,
+    // The one friend's uid, so the card's duo scenes can match both avatars.
+    partner: workout.partyMembers?.length === 1 ? workout.partyMembers[0].uid : null,
   };
 }
 

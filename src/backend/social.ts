@@ -29,6 +29,7 @@ import { EXERCISES } from '../exerciseLibrary';
 import { type PastWorkout, workoutTotals } from '../myWorkoutsData';
 import { localDayKey, workoutStreak } from '../workoutDays';
 import { loadPreference, loadWorkoutHistory, savePreference } from '../workoutHistory';
+import { type CardScene, readScene } from '../../shared/duoScenes';
 import { censorText, textProblem } from '../../shared/moderation';
 import { getFirebaseServices } from './firebase';
 
@@ -96,7 +97,8 @@ export type PostCard = {
   lift: PostCardLift | null;
   theme: 'blue' | 'pink';
   volumeMode: 'rep' | 'total';
-  scene?: 'shards' | 'dap' | 'side';
+  /** The picture behind it (shared/duoScenes.ts); older posts say 'dap' or 'side'. */
+  scene?: CardScene;
   /** The owner's username when the card was posted. */
   handle: string | null;
 };
@@ -484,7 +486,7 @@ export function readCard(value: unknown): PostCard | undefined {
     lift: readCardLift(card.lift),
     theme: card.theme === 'pink' ? 'pink' : 'blue',
     volumeMode: card.volumeMode === 'total' ? 'total' : 'rep',
-    scene: card.scene === 'dap' || card.scene === 'side' ? card.scene : 'shards',
+    scene: readScene(card.scene),
     handle: typeof card.handle === 'string' && card.handle ? card.handle : null,
   };
 }
@@ -505,7 +507,7 @@ export function cleanCard(card: PostCard): PostCard {
     },
     theme: card.theme === 'pink' ? 'pink' : 'blue',
     volumeMode: card.volumeMode === 'total' ? 'total' : 'rep',
-    scene: card.scene === 'dap' || card.scene === 'side' ? card.scene : 'shards',
+    scene: readScene(card.scene),
     handle: card.handle ? clipText(card.handle, 40) : null,
   };
 }

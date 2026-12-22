@@ -186,7 +186,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
         nameLower: displayName.toLowerCase(),
         socialEnabled: true,
         // Everyone starts with one of the two default avatars; they can switch or replace it.
-        ...(typeof profileSnapshot.get('photo') === 'string' ? {} : { photo: defaultAvatarFor(uid).photo }),
+        ...(typeof profileSnapshot.get('photo') === 'string' ? {} : { photo: defaultAvatarFor(uid, answers.gender).photo }),
         ...(handle ? { handle } : {}),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,

@@ -127,6 +127,11 @@ describe('posted cards', () => {
       theme: 'blue',
       scene: 'shards',
     });
+    expect(social.readCard({ ...card, scene: 'dap' })?.scene).toBe('hooded-runner-dap');
+    expect(social.readCard({ ...card, scene: 'side' })?.scene).toBe('hooded-runner-closeup');
+    expect(social.readCard({ ...card, scene: 'jade-rose-seated' })?.scene).toBe('jade-rose-seated');
+    expect(social.readCard({ ...card, scene: 'beach' })?.scene).toBe('shards');
+    expect(social.cleanCard({ ...card, scene: 'nope' as never }).scene).toBe('shards');
     expect(social.readCard(undefined)).toBeUndefined();
     expect(social.readCard('card')).toBeUndefined();
   });

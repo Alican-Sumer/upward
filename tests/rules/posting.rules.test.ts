@@ -115,6 +115,10 @@ describe('Workout posts', () => {
     // The scene is optional; a party workout names its friends.
     await assertSucceeds(write(post({ card: without(card(), 'scene') }), 'alice_w3'));
     await assertSucceeds(write(post({ card: card({ scene: 'dap', party: 'Maya' }) }), 'alice_w4'));
+    // Every pair of characters in every pose, and the older names.
+    await assertSucceeds(write(post({ card: card({ scene: 'hooded-jade-seated', party: 'Maya' }) }), 'alice_w6'));
+    await assertSucceeds(write(post({ card: card({ scene: 'jade-rose-closeup', party: 'Maya' }) }), 'alice_w7'));
+    await assertSucceeds(write(post({ card: card({ scene: 'side', party: 'Maya' }) }), 'alice_w8'));
     await assertSucceeds(write(post({ card: card({ lift: lift({ weight: 'BW', volume: 'BW', pr: false }) }) }), 'alice_w5'));
     await assertSucceeds(getDoc(doc(as('bob'), 'posts/alice_w1')));
     await assertFails(getDoc(doc(as('carol'), 'posts/alice_w1')));
@@ -127,6 +131,12 @@ describe('Workout posts', () => {
       card({ theme: 'green' }),
       card({ volumeMode: 'set' }),
       card({ scene: 'beach' }),
+      card({ scene: 'jade-jade-dap' }),
+      card({ scene: 'runner-hooded-dap' }),
+      card({ scene: 'hooded-runner-sitting' }),
+      card({ scene: 'hooded-runner-dap-blue' }),
+      card({ scene: 'xhooded-runner-dap' }),
+      card({ scene: 7 }),
       card({ media: 'https://example.com/photo.jpg' }),
       card({ routine: 12 }),
       card({ duration: null }),

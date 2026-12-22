@@ -187,7 +187,9 @@ service cloud.firestore {
         && validCardLift(card.lift)
         && card.theme in ['blue', 'pink']
         && card.volumeMode in ['rep', 'total']
-        && (!('scene' in card) || card.scene in ['shards', 'dap', 'side'])
+        // 'shards', a duo scene (shared/duoScenes.ts: pair then pose), or an older 'dap'/'side'.
+        && (!('scene' in card) || (card.scene is string && card.scene.matches(
+          '^(shards|dap|side|(hooded-runner|hooded-jade|hooded-rose|jade-runner|rose-runner|jade-rose)-(dap|closeup|seated))$')))
         && nullableText(card.handle, 40);
     }
 
