@@ -102,7 +102,10 @@ describe('workout SQLite migrations and outbox', () => {
       exercise: 'Bench Press', setNumber: 1, weight: 60, reps: 5, durationMs: 1000, completedAt: 250,
     }, 'owner');
     await migrated.finishWorkout(id, 300, 'owner');
-    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
+    const setCols = sqlite.prepare('PRAGMA table_info(workout_sets)').all() as { name: string }[];
+    expect(setCols.some((c) => c.name === 'rir')).toBe(true);
+    expect(setCols.some((c) => c.name === 'is_warmup')).toBe(true);
     const [latest] = await migrated.loadWorkoutHistory('owner');
     expect(latest.party).toEqual(['Maya Chen', 'Leo Martins']);
     expect(await migrated.historyIdOf(id, 'owner')).toBe(latest.id);

@@ -96,6 +96,10 @@ describe('MVP Firestore rules', () => {
     await assertSucceeds(setDoc(ref, workout));
     await assertFails(setDoc(setRef, { ...set, weightUnit: 'stone' }));
     await assertFails(setDoc(setRef, { ...set, durationSeconds: 30 }));
+    await assertSucceeds(setDoc(setRef, { ...set, rir: 2, isWarmup: false }));
+    await assertFails(setDoc(setRef, { ...set, rir: 6 }));
+    await assertFails(setDoc(setRef, { ...set, rir: -1 }));
+    await assertFails(setDoc(setRef, { ...set, isWarmup: 'yes' }));
     await assertFails(setDoc(doc(db, 'users/owner/bodyMetrics/current'), { bodyWeightValue: 70 }));
     await assertFails(setDoc(doc(db, 'users/owner'), { onboarding: { status: 'complete' } }));
     await assertFails(getDoc(doc(db, 'revenuecatCustomers/owner')));

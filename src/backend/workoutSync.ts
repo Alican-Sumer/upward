@@ -224,6 +224,8 @@ async function pullWorkouts(db: Firestore, uid: string, current: () => boolean) 
         ),
         weight,
         weightUnit: set.weightUnit === 'lb' ? 'lb' as const : 'kg' as const,
+        rir: optionalNumberField(set.rir, 'rir', setSnapshot.id),
+        isWarmup: typeof set.isWarmup === 'boolean' ? set.isWarmup : undefined,
         setDurationMs: numberField(set.setDurationMs, 'setDurationMs', setSnapshot.id),
         completedAt: timestampMillis(set.completedAt, 'completedAt', setSnapshot.id),
         updatedAt: timestampMillis(set.updatedAt, 'updatedAt', setSnapshot.id),

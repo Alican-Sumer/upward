@@ -7,13 +7,28 @@ import { EXERCISES } from './exerciseLibrary';
 import { localDayKey } from './workoutDays';
 import type { ThemePreference } from './theme';
 
+import {
+  type ActiveDeloadRecommendation,
+  buildExerciseTrend,
+  evaluateSystemicFatigue,
+  type ExperienceTier,
+  type HistoricalSession,
+  type HistoricalSet,
+  type TrendPoint,
+} from '../shared/progression';
+import {
+  fractionalMuscleWeights,
+  isCompoundExercise,
+  type MuscleGroupKey,
+} from '../shared/exerciseMeta';
+
 /**
  * Workout history, stored on the device with SQLite. Every row carries a user id so the same
  * tables work once real accounts exist; until then everything belongs to the local user.
  */
 export const LOCAL_USER_ID = 'local';
 
-const DATABASE_VERSION = 8;
+const DATABASE_VERSION = 9;
 const exercisesByName = new Map(EXERCISES.map((exercise) => [exercise.name.toLowerCase(), exercise]));
 
 let database: Promise<SQLiteDatabase> | null = null;
@@ -244,6 +259,19 @@ async function migrate(handle: SQLiteDatabase) {
     if (!columns.some((column) => column.name === 'party')) {
       await handle.execAsync('ALTER TABLE workouts ADD COLUMN party TEXT');
     }
+    await handle.execAsync('PRAGMA user_version = 8');
+    version = 8;
+  }
+
+  if (version === 8) {
+    // Progressive overload fields: optional RIR (0–5 reps left in reserve) and warm-up marker.
+    const setColumns = await handle.getAllAsync<{ name: string }>('PRAGMA table_info(workout_sets)');
+    if (!setColumns.some((column) => column.name === 'rir')) {
+      await handle.execAsync('ALTER TABLE workout_sets ADD COLUMN rir REAL');
+    }
+    if (!setColumns.some((column) => column.name === 'is_warmup')) {
+      await handle.execAsync('ALTER TABLE workout_sets ADD COLUMN is_warmup INTEGER NOT NULL DEFAULT 0');
+    }
     await handle.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   }
 }
@@ -467,10 +495,13 @@ async function queueSet(
     duration_ms: number;
     completed_at: number;
     updated_at: number;
+    rir: number | null;
+    is_warmup: number;
   }>(
     `SELECT s.sync_id, w.sync_id AS workout_sync_id, s.exercise_id, s.exercise,
             s.exercise_order, s.set_number, s.measurement_kind, s.weight, s.weight_unit,
-            s.reps, s.duration_seconds, s.duration_ms, s.completed_at, s.updated_at
+            s.reps, s.duration_seconds, s.duration_ms, s.completed_at, s.updated_at,
+            s.rir, s.is_warmup
      FROM workout_sets s JOIN workouts w ON w.id = s.workout_id WHERE s.id = ?`,
     setId,
   );
@@ -486,6 +517,8 @@ async function queueSet(
     measurementKind: row.measurement_kind,
     ...(row.measurement_kind === 'reps' ? { reps: row.reps } : { durationSeconds: row.duration_seconds ?? row.reps }),
     ...(row.weight > 0 ? { weight: row.weight, weightUnit: row.weight_unit } : {}),
+    ...(typeof row.rir === 'number' && Number.isFinite(row.rir) ? { rir: row.rir } : {}),
+    ...(row.is_warmup ? { isWarmup: true } : {}),
     setDurationMs: row.duration_ms,
     completedAt: row.completed_at,
     updatedAt: row.updated_at,
@@ -843,6 +876,8 @@ export async function applyRemoteSet(
         durationSeconds?: number;
         weight?: number;
         weightUnit?: 'kg' | 'lb';
+        rir?: number;
+        isWarmup?: boolean;
         setDurationMs: number;
         completedAt: number;
         updatedAt: number;
@@ -874,8 +909,9 @@ export async function applyRemoteSet(
     await handle.runAsync(
       `INSERT INTO workout_sets
         (workout_id, user_id, exercise, set_number, weight, reps, duration_ms, completed_at,
-         sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit,
+         updated_at, rir, is_warmup)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, sync_id) DO UPDATE SET
          workout_id = excluded.workout_id,
          user_id = excluded.user_id,
@@ -890,7 +926,9 @@ export async function applyRemoteSet(
          measurement_kind = excluded.measurement_kind,
          duration_seconds = excluded.duration_seconds,
          weight_unit = excluded.weight_unit,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         rir = excluded.rir,
+         is_warmup = excluded.is_warmup`,
       parent.id,
       userId,
       set.exerciseNameSnapshot,
@@ -906,6 +944,8 @@ export async function applyRemoteSet(
       set.measurementKind === 'timed' ? measurement : null,
       set.weightUnit ?? 'kg',
       set.updatedAt,
+      typeof set.rir === 'number' && Number.isFinite(set.rir) ? Math.min(5, Math.max(0, set.rir)) : null,
+      set.isWarmup ? 1 : 0,
     );
   });
 }
@@ -979,6 +1019,10 @@ export type LoggedSet = {
   exerciseOrder?: number;
   measurementKind?: 'reps' | 'timed';
   weightUnit?: 'kg' | 'lb';
+  /** Optional reps left in reserve (0–5). */
+  rir?: number | null;
+  /** Warm-up sets are excluded from progressive overload and PR math. */
+  isWarmup?: boolean;
 };
 
 /** Records the start of a workout and returns its id, for logging sets against. */
@@ -1051,8 +1095,9 @@ export async function logSet(
     const result = await handle.runAsync(
       `INSERT INTO workout_sets
         (workout_id, user_id, exercise, set_number, weight, reps, duration_ms, completed_at,
-         sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         sync_id, exercise_id, exercise_order, measurement_kind, duration_seconds, weight_unit,
+         updated_at, rir, is_warmup)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       workoutId,
       userId,
       set.exercise,
@@ -1068,6 +1113,8 @@ export async function logSet(
       set.measurementKind === 'timed' ? set.reps : null,
       set.weightUnit ?? 'kg',
       updatedAt,
+      typeof set.rir === 'number' && Number.isFinite(set.rir) ? Math.min(5, Math.max(0, set.rir)) : null,
+      set.isWarmup ? 1 : 0,
     );
     setId = result.lastInsertRowId;
     await queueSet(handle, setId, userId);
@@ -1139,11 +1186,210 @@ export async function lastSetOf(exercise: string, userId = activeUserId ?? LOCAL
   const handle = await db();
   return handle.getFirstAsync<{ weight: number; weight_unit: 'kg' | 'lb'; reps: number; completed_at: number }>(
     `SELECT weight, weight_unit, reps, completed_at FROM workout_sets
-     WHERE user_id = ? AND exercise = ?
+     WHERE user_id = ? AND exercise = ? AND is_warmup = 0
      ORDER BY completed_at DESC LIMIT 1`,
     userId,
     exercise,
   );
+}
+
+/**
+ * Returns recent prior sessions' working sets for an exercise (most recent first), excluding
+ * warm-ups and the optional `excludeWorkoutId` so live sets don't skew their own baseline.
+ */
+export async function recentWorkingSetsOf(
+  exercise: string,
+  userId = activeUserId ?? LOCAL_USER_ID,
+  limitSessions = 6,
+  excludeWorkoutId?: number,
+): Promise<HistoricalSession[]> {
+  const handle = await db();
+  const workoutIds = excludeWorkoutId !== undefined
+    ? await handle.getAllAsync<{ workout_id: number; completed_at: number }>(
+        `SELECT workout_id, MAX(completed_at) AS completed_at
+         FROM workout_sets
+         WHERE user_id = ? AND exercise = ? AND is_warmup = 0 AND workout_id != ?
+         GROUP BY workout_id
+         ORDER BY completed_at DESC
+         LIMIT ?`,
+        userId,
+        exercise,
+        excludeWorkoutId,
+        limitSessions,
+      )
+    : await handle.getAllAsync<{ workout_id: number; completed_at: number }>(
+        `SELECT workout_id, MAX(completed_at) AS completed_at
+         FROM workout_sets
+         WHERE user_id = ? AND exercise = ? AND is_warmup = 0
+         GROUP BY workout_id
+         ORDER BY completed_at DESC
+         LIMIT ?`,
+        userId,
+        exercise,
+        limitSessions,
+      );
+
+  if (workoutIds.length === 0) return [];
+  const ids = workoutIds.map((row) => row.workout_id);
+  const rows = await handle.getAllAsync<{
+    workout_id: number;
+    set_number: number;
+    weight: number;
+    reps: number;
+    rir: number | null;
+    weight_unit: 'kg' | 'lb';
+    completed_at: number;
+  }>(
+    `SELECT workout_id, set_number, weight, reps, rir, weight_unit, completed_at
+     FROM workout_sets
+     WHERE user_id = ? AND exercise = ? AND is_warmup = 0
+       AND workout_id IN (${ids.map(() => '?').join(', ')})
+     ORDER BY set_number ASC, completed_at ASC`,
+    [userId, exercise, ...ids],
+  );
+
+  const byWorkout = new Map<number, HistoricalSet[]>();
+  for (const row of rows) {
+    const list = byWorkout.get(row.workout_id) ?? [];
+    list.push({
+      setNumber: row.set_number,
+      weight: row.weight,
+      reps: row.reps,
+      rir: row.rir,
+      weightUnit: row.weight_unit,
+    });
+    byWorkout.set(row.workout_id, list);
+  }
+
+  return workoutIds.map((w) => ({
+    workoutId: w.workout_id,
+    completedAt: w.completed_at,
+    sets: byWorkout.get(w.workout_id) ?? [],
+  }));
+}
+
+export type ExerciseTrendSummary = {
+  exerciseName: string;
+  points: TrendPoint[];
+  latestEwma: number;
+  peakRaw: number;
+  atPeak: boolean;
+  changePct: number;
+};
+
+/**
+ * Sums fractional working sets per muscle group over the last `days` days
+ * (direct = 1.0, synergist = 0.5; skips warm-ups and easy >4 RIR sets).
+ */
+export async function loadWeeklyFractionalVolume(
+  userId = activeUserId ?? LOCAL_USER_ID,
+  days = 7,
+  nowMs = Date.now(),
+): Promise<Record<MuscleGroupKey, number>> {
+  const totals: Record<MuscleGroupKey, number> = {
+    chest: 0,
+    back: 0,
+    shoulders: 0,
+    arms: 0,
+    legs: 0,
+    core: 0,
+  };
+  const handle = await db();
+  const since = nowMs - days * 24 * 60 * 60 * 1000;
+  const rows = await handle.getAllAsync<{ exercise: string; rir: number | null }>(
+    `SELECT exercise, rir FROM workout_sets
+     WHERE user_id = ? AND is_warmup = 0 AND completed_at >= ?
+       AND (rir IS NULL OR rir <= 4)`,
+    userId,
+    since,
+  );
+
+  for (const row of rows) {
+    const primary = exercisesByName.get(row.exercise.toLowerCase())?.muscle;
+    if (!primary) continue;
+    const weights = fractionalMuscleWeights(row.exercise, primary);
+    for (const [group, weight] of Object.entries(weights) as [MuscleGroupKey, number][]) {
+      totals[group] += weight;
+    }
+  }
+  return totals;
+}
+
+/**
+ * Builds e1RM + EWMA trend summaries for the user's most-trained weighted exercises.
+ */
+export async function loadExerciseTrends(
+  userId = activeUserId ?? LOCAL_USER_ID,
+  unit: 'kg' | 'lb' = 'lb',
+  tier: ExperienceTier = 'beginner',
+  limitExercises = 6,
+): Promise<ExerciseTrendSummary[]> {
+  const handle = await db();
+  const top = await handle.getAllAsync<{ exercise: string; cnt: number }>(
+    `SELECT exercise, COUNT(DISTINCT workout_id) AS cnt
+     FROM workout_sets
+     WHERE user_id = ? AND is_warmup = 0 AND measurement_kind = 'reps' AND weight > 0
+     GROUP BY exercise
+     HAVING cnt >= 2
+     ORDER BY cnt DESC
+     LIMIT ?`,
+    userId,
+    limitExercises,
+  );
+
+  const results: ExerciseTrendSummary[] = [];
+  for (const { exercise } of top) {
+    const sessions = await recentWorkingSetsOf(exercise, userId, 10);
+    const points = buildExerciseTrend(sessions, unit, tier);
+    if (points.length < 2) continue;
+    const latest = points[points.length - 1];
+    const first = points[0];
+    const peakRaw = Math.max(...points.map((p) => p.rawE1rm));
+    const changePct = first.ewma > 0 ? ((latest.ewma - first.ewma) / first.ewma) * 100 : 0;
+    results.push({
+      exerciseName: exercise,
+      points,
+      latestEwma: latest.ewma,
+      peakRaw,
+      atPeak: latest.rawE1rm >= peakRaw - 0.1,
+      changePct: Math.round(changePct * 10) / 10,
+    });
+  }
+  return results;
+}
+
+/**
+ * Checks recent compound lift sessions for multi-session systemic fatigue to suggest an
+ * optional Active Deload week.
+ */
+export async function loadDeloadCheck(
+  userId = activeUserId ?? LOCAL_USER_ID,
+  unit: 'kg' | 'lb' = 'lb',
+  tier: ExperienceTier = 'beginner',
+): Promise<ActiveDeloadRecommendation | null> {
+  const handle = await db();
+  const since = Date.now() - 42 * 24 * 60 * 60 * 1000;
+  const exercises = await handle.getAllAsync<{ exercise: string }>(
+    `SELECT DISTINCT exercise FROM workout_sets
+     WHERE user_id = ? AND is_warmup = 0 AND measurement_kind = 'reps'
+       AND weight > 0 AND completed_at >= ?`,
+    userId,
+    since,
+  );
+
+  const compoundNames = exercises
+    .map((e) => e.exercise)
+    .filter((name) => isCompoundExercise(name))
+    .slice(0, 8);
+  if (compoundNames.length < 2) return null;
+
+  const compoundHistories = await Promise.all(
+    compoundNames.map(async (exerciseName) => ({
+      exerciseName,
+      sessions: await recentWorkingSetsOf(exerciseName, userId, 8),
+    })),
+  );
+  return evaluateSystemicFatigue({ compoundHistories, unit, tier });
 }
 
 /** Stores a routine (from Create a Routine or a saved freestyle workout) on the device. */

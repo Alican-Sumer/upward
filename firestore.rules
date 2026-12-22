@@ -71,7 +71,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
         'id', 'exerciseId', 'exerciseNameSnapshot', 'exerciseOrder', 'setNumber',
         'measurementKind', 'reps', 'durationSeconds', 'weight', 'weightUnit',
-        'setDurationMs', 'completedAt', 'updatedAt'
+        'rir', 'isWarmup', 'setDurationMs', 'completedAt', 'updatedAt'
       ])
         && data.id == id && text(data.exerciseNameSnapshot, 200)
         && (!('exerciseId' in data) || text(data.exerciseId, 200))
@@ -79,6 +79,8 @@ service cloud.firestore {
         && data.setNumber is int && data.setNumber >= 1 && data.setNumber <= 1000
         && measurement(data.setDurationMs, 31536000000)
         && data.completedAt is timestamp && data.updatedAt is timestamp
+        && (!('rir' in data) || (data.rir is number && data.rir >= 0 && data.rir <= 5))
+        && (!('isWarmup' in data) || data.isWarmup is bool)
         && ((!('weight' in data) && !('weightUnit' in data))
           || (measurement(data.weight, 10000) && data.weightUnit in ['kg', 'lb']))
         && ((data.measurementKind == 'reps' && data.reps is int && measurement(data.reps, 10000)
