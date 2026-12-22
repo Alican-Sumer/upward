@@ -718,7 +718,7 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
                 accessibilityLabel="Share workout"
                 hitSlop={6}
                 onPress={() => setSharing(true)}
-                style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
+                style={({ pressed }) => [styles.bubble, pressed && styles.bubblePressed]}
               >
                 <ShareIcon color={colors.onPrimary} size={18} />
               </HapticPressable>
@@ -769,7 +769,7 @@ function WorkoutDetail({ workout, error }: { workout: PastWorkout | undefined; e
             accessibilityLabel="Delete workout"
             disabled={deleting}
             onPress={() => setConfirmDelete(true)}
-            style={({ pressed }) => [styles.deleteLink, pressed && styles.backPressed]}
+            style={({ pressed }) => [styles.deleteLink, pressed && styles.bubblePressed]}
           >
             <Text style={styles.deleteLinkText} maxFontSizeMultiplier={1.1}>
               {deleting ? 'Deleting…' : 'Delete workout'}
@@ -895,6 +895,18 @@ function createStyles(colors: ThemeColors) {
     deleteLinkText: { fontFamily: fonts.semiBold, fontSize: 14.5, color: '#FFFFFF' },
     deleteError: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.danger },
     backPressed: { opacity: 0.5 },
+    // The round glass button, e.g. Share.
+    bubble: {
+      width: 40,
+      height: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    },
+    bubblePressed: { transform: [{ scale: 0.94 }], backgroundColor: 'rgba(255, 255, 255, 0.28)' },
     titles: { flex: 1, gap: 1 },
     eyebrow: { fontFamily: fonts.medium, fontSize: 13, color: colors.onPrimaryMuted },
     title: {
