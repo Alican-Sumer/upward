@@ -39,6 +39,7 @@ import {
   routinesIn,
 } from '../../routines';
 import { deleteRoutine, useSavedRoutines } from '../../savedRoutines';
+import { useTrainingPlan } from '../../trainingPlanSetup';
 import { CreateRoutineScreen } from './CreateRoutineScreen';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
@@ -93,6 +94,8 @@ export function StartWorkoutMenu({
   // Routines built with Create a Routine come first, then the starter ones.
   // (The starter routines are seeded into the same store, so every one can be deleted.)
   const myRoutines = useSavedRoutines();
+  // A plan built from onboarding, offered to members who build their own routines.
+  const plan = useTrainingPlan();
   // Deleting a routine asks first, in a dialog over the blurred menu.
   const menuBlur = useRef<ComponentRef<typeof View>>(null);
   const [pendingDelete, setPendingDelete] = useState<Routine | null>(null);
@@ -233,6 +236,35 @@ export function StartWorkoutMenu({
   } else if (step === 'sources') {
     content = (
       <View style={styles.column}>
+        {plan.offered && (
+          <>
+            <Option
+              title={`Add Your ${plan.offered.name} Plan`}
+              description={`${plan.offered.routines.length} ${
+                plan.offered.routines.length === 1 ? 'routine' : 'routines'
+              } built from your answers: ${plan.offered.routines
+                .map((routine) => routine.name)
+                .join(', ')}.`}
+              onPress={() => {
+                void plan.accept().then((added) => {
+                  if (added) goTo('mine');
+                });
+              }}
+            />
+            <HapticPressable
+              accessibilityRole="button"
+              accessibilityLabel="Not now"
+              accessibilityHint="Hides the suggested plan. You can build it later in Settings."
+              hitSlop={8}
+              onPress={plan.dismiss}
+              style={({ pressed }) => [styles.planDismiss, pressed && styles.planDismissPressed]}
+            >
+              <Text style={styles.planDismissText} maxFontSizeMultiplier={1.2}>
+                Not now
+              </Text>
+            </HapticPressable>
+          </>
+        )}
         <Option
           title="Your Routines"
           description={`The ${myRoutines.length} plans you've saved.`}
@@ -964,6 +996,19 @@ function useStyles() {
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
+  planDismiss: {
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    marginTop: -4,
+    borderRadius: 10,
+  },
+  planDismissPressed: { opacity: 0.6 },
+  planDismissText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.icon,
+  },
   scrim: {
     position: 'absolute',
     top: 0,

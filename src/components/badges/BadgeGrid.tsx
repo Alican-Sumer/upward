@@ -1,12 +1,13 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { BadgeMedal, TIER_NAMES } from './BadgeMedal';
-import { badgeCategory, badgeShape, compact } from '../../badges/definitions';
+import { badgeCategory, badgeShape } from '../../badges/definitions';
 import type { BadgeStatus } from '../../badges/store';
 import { useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 
 const MAX_FONT_SCALE = 1.3;
+const MEDAL_SIZE = 84;
 
 function earnedOn(at: number) {
   return new Date(at).toLocaleDateString(undefined, {
@@ -28,6 +29,10 @@ export function featuredBadges(badges: readonly BadgeStatus[], count: number) {
   return [...recent, ...next].slice(0, count);
 }
 
+/**
+ * Large medals in rows of three, each with only its name under it. Earned medals wear their
+ * tier colours; ones still in progress are drawn as a quiet grey outline with a muted name.
+ */
 export function BadgeGrid({ badges }: { badges: readonly BadgeStatus[] }) {
   const styles = useThemedStyles(createStyles);
   return (
@@ -44,7 +49,6 @@ function BadgeTile({ status }: { status: BadgeStatus }) {
   const { badge, earnedAt, value } = status;
   const earned = earnedAt !== null;
   const unit = badgeCategory(badge).unit;
-  const progress = Math.min(1, value / badge.threshold);
   return (
     <View
       style={styles.tile}
@@ -55,66 +59,39 @@ function BadgeTile({ status }: { status: BadgeStatus }) {
           : `${badge.name}, locked, ${badge.detail}, ${unit(value)} of ${unit(badge.threshold)}`
       }
     >
-      <BadgeMedal shape={badgeShape(badge)} tier={badge.tier} mark={badge.mark} earned={earned} />
+      <View style={!earned && styles.medalLocked}>
+        <BadgeMedal
+          shape={badgeShape(badge)}
+          tier={badge.tier}
+          mark={badge.mark}
+          earned={earned}
+          size={MEDAL_SIZE}
+        />
+      </View>
       <Text
         style={[styles.name, !earned && styles.nameLocked]}
-        numberOfLines={1}
+        numberOfLines={2}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
       >
         {badge.name}
       </Text>
-      {earned ? (
-        <Text style={styles.when} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {earnedOn(earnedAt)}
-        </Text>
-      ) : (
-        <View style={styles.progress}>
-          <View style={styles.track}>
-            <View
-              style={[styles.fill, { width: `${Math.max(progress * 100, progress > 0 ? 6 : 0)}%` }]}
-            />
-          </View>
-          <Text style={styles.count} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {compact(Math.min(value, badge.threshold))} / {compact(badge.threshold)}
-          </Text>
-        </View>
-      )}
     </View>
   );
 }
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    grid: { marginTop: 18, flexDirection: 'row', flexWrap: 'wrap', rowGap: 22 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 20 },
     tile: { width: '33.33%', alignItems: 'center', paddingHorizontal: 4 },
+    medalLocked: { opacity: 0.75 },
     name: {
       marginTop: 10,
       fontFamily: fonts.semiBold,
-      fontSize: 13,
+      fontSize: 13.5,
+      letterSpacing: -0.1,
       color: colors.text,
       textAlign: 'center',
     },
-    nameLocked: { color: colors.icon },
-    when: {
-      marginTop: 3,
-      fontFamily: fonts.semiBold,
-      fontSize: 11,
-      color: colors.brandAccent,
-    },
-    progress: { marginTop: 7, width: '72%', alignItems: 'center', gap: 4 },
-    track: {
-      alignSelf: 'stretch',
-      height: 5,
-      overflow: 'hidden',
-      borderRadius: 3,
-      backgroundColor: colors.tile,
-    },
-    fill: { height: '100%', borderRadius: 3, backgroundColor: colors.primary },
-    count: {
-      fontFamily: fonts.medium,
-      fontSize: 10.5,
-      color: colors.iconFaint,
-      fontVariant: ['tabular-nums'],
-    },
+    nameLocked: { fontFamily: fonts.medium, color: colors.iconFaint },
   });
 }

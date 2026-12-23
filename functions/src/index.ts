@@ -8,6 +8,8 @@ import {
   validateOnboardingAnswers,
 } from '../../shared/contracts';
 import { handleCandidates } from '../../shared/autoHandle';
+import { cleanCardioMinutes } from '../../shared/trainingPlan';
+import { planForAnswers } from './trainingPlan';
 import { defaultAvatarFor } from '../../shared/defaultAvatars';
 import { HANDLE_FORMAT_MESSAGE, HANDLE_TAKEN_MESSAGE, parseHandle } from '../../shared/profile';
 import { handleProblem, nameProblem } from '../../shared/moderation';
@@ -18,6 +20,9 @@ export * from './moderation';
 export * from './imageSafety';
 export * from './profile';
 export * from './xp';
+export * from './schedule';
+export * from './avatar';
+export * from './trainingPlan';
 
 const FUNCTIONS_REGION = 'us-east4';
 const MIN_RECENT_AUTH_SECONDS = 5 * 60;
@@ -109,6 +114,8 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
   const autoHandle = chosen?.handle ?? candidates.find((_, i) => !taken[i].exists) ?? null;
   const handleRef = autoHandle ? db.doc(`handles/${autoHandle}`) : null;
 
+  const plan = planForAnswers(answers);
+
   await db.runTransaction(async (transaction) => {
     const [userSnapshot, deletion, profileSnapshot, handleSnapshot] = await transaction.getAll(
       userRef,
@@ -156,12 +163,22 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
           sessionsPerWeek: answers.sessionsPerWeek,
           ...(answers.trainingDays ? { trainingDays: answers.trainingDays } : {}),
           cardio: answers.cardio,
+          // What the live workout's cardio timer reads (shared/trainingPlan.ts). Accounts from
+          // before it have only \`cardio\`, so they start with no cardio until they turn it on.
+          cardioPlacement: answers.cardio,
+          cardioMinutes: cleanCardioMinutes(undefined, answers.cardio),
           muscleGroupEmphasis: answers.muscleGroupEmphasis,
           targetSessionMinutes: answers.targetSessionMinutes,
           trainingLocation: answers.trainingLocation,
           ...(answers.equipmentIds ? { equipmentIds: answers.equipmentIds } : {}),
         },
         ...(answers.referralSource ? { referralSource: answers.referralSource } : {}),
+        // The plan built from every answer: the app adds its routines, offers them, or not.
+        trainingPlan: plan,
+        // Where the streak's weekly target starts (shared/streak.ts); changes are appended to it.
+        ...(Array.isArray(existing?.weeklyGoalHistory)
+          ? {}
+          : { weeklyGoalHistory: [{ goal: answers.sessionsPerWeek, at: Date.now() }] }),
         ...(handle ? { handle } : {}),
         onboarding: {
           ...onboarding,
@@ -210,7 +227,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
     );
   });
 
-  return { status: 'complete' };
+  return { status: 'complete', trainingPlan: { recommendation: plan.recommendation, status: plan.status } };
 });
 
 /**

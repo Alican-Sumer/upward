@@ -308,7 +308,7 @@ describe('edge cases on the endpoints', () => {
     for (let i = 0; i < 40 && bodies.length === 0; i++) {
       await seeder.withSecurityRulesDisabled(async (context) => {
         const logs = await getDocs(query(collection(context.firestore(), 'pushLog'), where('uid', '==', member.uid)));
-        bodies = logs.docs.map((d) => String(d.data().body)).filter((body) => body.includes('commented'));
+        bodies = logs.docs.filter((d) => d.data().kind === 'comment').map((d) => String(d.data().body));
       });
       if (!bodies.length) await new Promise((resolve) => setTimeout(resolve, 250));
     }

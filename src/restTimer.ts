@@ -8,6 +8,9 @@ import type { Exercise } from './routines';
 export const REST_STEP_SECONDS = 15;
 export const MIN_REST_SECONDS = 15;
 export const MAX_REST_SECONDS = 10 * 60;
+/** The range a routine's per-exercise rest can be set to in the routine editor. */
+export const ROUTINE_REST_MIN_SECONDS = 30;
+export const ROUTINE_REST_MAX_SECONDS = 5 * 60;
 /** How long the "Go!" message stays up once rest is over. */
 export const REST_DONE_SHOWN_MS = 6000;
 
@@ -71,12 +74,34 @@ export function defaultRestSeconds(exercise: Pick<Exercise, 'id' | 'name' | 'rep
   return compound ? 90 : 60;
 }
 
-/** Rest for `exercise`: the user's adjusted time this session, or the default. */
+/**
+ * A routine exercise's stored rest, cleaned up: a whole 15 s step from 0:30 to 5:00, or
+ * undefined when there is none (or it isn't a usable number), meaning "use the advised rest".
+ */
+export function cleanRestSeconds(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.min(
+    ROUTINE_REST_MAX_SECONDS,
+    Math.max(ROUTINE_REST_MIN_SECONDS, roundToStep(value)),
+  );
+}
+
+/** The rest a routine exercise is set to: the user's choice in the editor, or the advised rest. */
+export function routineRestSeconds(
+  exercise: Pick<Exercise, 'id' | 'name' | 'reps' | 'restSeconds'>,
+): number {
+  return cleanRestSeconds(exercise.restSeconds) ?? defaultRestSeconds(exercise);
+}
+
+/**
+ * Rest for `exercise`: the user's adjusted time this session, then the rest set for it in the
+ * routine, then the advised default.
+ */
 export function restSecondsFor(
-  exercise: Pick<Exercise, 'id' | 'name' | 'reps'>,
+  exercise: Pick<Exercise, 'id' | 'name' | 'reps' | 'restSeconds'>,
   overrides: ReadonlyMap<string, number>,
 ) {
-  return overrides.get(exercise.name) ?? defaultRestSeconds(exercise);
+  return overrides.get(exercise.name) ?? routineRestSeconds(exercise);
 }
 
 export function startRest(exercise: string, seconds: number, now: number): RestState {

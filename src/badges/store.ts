@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { BADGES, type BadgeDef, type BadgeMetric } from './definitions';
 import { evaluateBadges } from './evaluate';
+import { loadGoalPlan } from '../backend/trainingPlan';
 import { useAuth } from '../components/providers/AuthProvider';
 import {
   loadPreference,
@@ -86,7 +87,11 @@ function parseStored(raw: string | null): Stored {
 }
 
 async function evaluate(uid: string) {
-  const [raw, history] = await Promise.all([loadPreference(keyFor(uid)), loadWorkoutHistory(uid)]);
+  const [raw, history, plan] = await Promise.all([
+    loadPreference(keyFor(uid)),
+    loadWorkoutHistory(uid),
+    loadGoalPlan(uid),
+  ]);
   if (uid !== currentUid) return;
   // Keep anything marked in memory that hasn't reached the database yet.
   const saved = parseStored(raw);
@@ -95,7 +100,7 @@ async function evaluate(uid: string) {
     seen: [...new Set([...saved.seen, ...stored.seen])],
   };
   const now = Date.now();
-  const { earned, stats } = evaluateBadges(history, now);
+  const { earned, stats } = evaluateBadges(history, now, plan);
 
   let changed = false;
   for (const [id, at] of earned) {

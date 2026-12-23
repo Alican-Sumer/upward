@@ -19,6 +19,7 @@ import {
 } from 'react';
 
 import { getFirebaseServices, SPARK_PREVIEW, type FirebaseServices } from '../../backend/firebase';
+import { clearMemberPhotos } from '../../backend/profile';
 import { syncWorkoutData } from '../../backend/workoutSync';
 import { syncXp } from '../../backend/xpSync';
 import { clearSavedRoutines, refreshSavedRoutines } from '../../savedRoutines';
@@ -238,6 +239,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       stopAuth?.();
     };
   }, []);
+
+  // Cached member profiles (photos, names, counts) belong to who was signed in: forget them, and
+  // drop reads still in flight, whenever that changes, whichever screen signed out.
+  const authUid = user?.uid ?? null;
+  const cacheUidRef = useRef(authUid);
+  useEffect(() => {
+    if (cacheUidRef.current === authUid) return;
+    cacheUidRef.current = authUid;
+    clearMemberPhotos();
+  }, [authUid]);
 
   const hasProfile = profile !== null;
   useEffect(() => {

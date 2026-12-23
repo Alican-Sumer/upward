@@ -30,8 +30,24 @@ import { BrandFill } from '../components/common/BrandFill';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { useAuth } from '../components/providers/AuthProvider';
 import { usePush } from '../components/providers/PushProvider';
-import type { PushType } from '../backend/push';
+import { PUSH_LABELS, PUSH_TYPES, SOCIAL_PUSH_TYPES, type PushType } from '../backend/push';
+import { useTrainingSchedule } from '../backend/trainingSchedule';
+import { TrainingScheduleSheet } from '../components/profile/TrainingScheduleSheet';
+import { type CardioPlacement, WEEKDAYS, type Weekday } from '../../shared/contracts';
+import { CARDIO_MINUTES, cleanCardioMinutes } from '../../shared/trainingPlan';
+import {
+  type CardioSetting,
+  requestTrainingPlan,
+  saveCardioSetting,
+  trainingPreferencesFrom,
+} from '../backend/trainingPlan';
 import { updateProfile, type WeightUnit } from '../backend/profile';
+import {
+  HEALTH_SOURCE,
+  requestSleepAccess,
+  SLEEP_SUPPORTED,
+  sleepAccessAsked,
+} from '../onboarding/health';
 import { fonts, type ThemeColors, type ThemePreference } from '../theme';
 import { useReducedMotion } from '../useReducedMotion';
 
@@ -281,6 +297,8 @@ export default function SettingsRoute() {
             </Text>
           )}
 
+          <TrainingSection />
+
           <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Social</Text>
           <Text style={styles.sectionDescription}>
             Discover, friends and Party Queue. Turn it off to train on your own.
@@ -398,6 +416,8 @@ export default function SettingsRoute() {
 
           <NotificationsSection social={social !== false} />
 
+          {SLEEP_SUPPORTED && <HealthSection />}
+
           <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Getting started</Text>
           <Text style={styles.sectionDescription}>
             See the start flow again, from the logo. Your answers and program stay as they are.
@@ -430,21 +450,254 @@ export default function SettingsRoute() {
   );
 }
 
-const PUSH_ROWS: { type: PushType; label: string; detail: string; social: boolean }[] = [
-  { type: 'followRequests', label: 'Follow requests', detail: 'When someone asks to follow you', social: true },
-  { type: 'newFollowers', label: 'New followers', detail: 'When someone accepts your request', social: true },
-  { type: 'comments', label: 'Comments', detail: 'On the workouts you share', social: true },
-  { type: 'kudos', label: 'Kudos', detail: 'On the workouts you share', social: true },
-  { type: 'partyInvites', label: 'Party invites', detail: 'When a friend invites you to Party Queue', social: true },
-  { type: 'partyUpdates', label: 'Party starting', detail: 'When a party you joined goes live', social: true },
+// Every switch from the push contract, in its order; the social ones hide with social off.
+const SOCIAL_ROWS = new Set<PushType>([...SOCIAL_PUSH_TYPES, 'partyInvites']);
+const ROW_DETAILS: Partial<Record<PushType, string>> = {
+  coaching: 'Targets, recharge week and sleep shield',
+  weeklyRecap: 'Sunday evening, if you trained. Off by default',
+};
+const PUSH_ROWS: { type: PushType; label: string; detail: string; social: boolean }[] = PUSH_TYPES.map(
+  (type) => ({
+    type,
+    ...PUSH_LABELS[type],
+    ...(ROW_DETAILS[type] ? { detail: ROW_DETAILS[type] } : {}),
+    social: SOCIAL_ROWS.has(type),
+  }),
+);
+const DAY_LETTERS = WEEKDAYS.map((day) => ({ day, letter: day.charAt(0) }));
+
+/**
+ * Settings → Apple Health: lets people who connected Health before sleep was part of it turn
+ * on the sleep shield. HealthKit never reveals whether read access was granted, so after
+ * asking this can only say where to change it.
+ */
+function HealthSection() {
+  const styles = useThemedStyles(createStyles);
+  const [asked, setAsked] = useState<boolean | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void sleepAccessAsked().then((value) => {
+      if (active) setAsked(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (asked === null) return null; // Health isn't available on this device.
+
+  const ask = async () => {
+    setBusy(true);
+    try {
+      if (await requestSleepAccess()) setAsked(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>{HEALTH_SOURCE}</Text>
+      <Text style={styles.sectionDescription}>
+        After two short nights, big lifts hold their weight for the day instead of climbing.
+      </Text>
+      {asked ? (
+        <View style={styles.option}>
+          <View style={styles.optionCopy}>
+            <Text style={styles.optionTitle}>Sleep</Text>
+            <Text style={styles.optionDetail}>
+              {`To change access, open the Health app, tap your picture, then Apps → Upward.`}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={`Use sleep from ${HEALTH_SOURCE}`}
+          disabled={busy || asked === undefined}
+          onPress={() => void ask()}
+          style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+        >
+          <View style={styles.optionCopy}>
+            <Text style={styles.optionTitle}>Use sleep to adjust targets</Text>
+            <Text style={styles.optionDetail}>{`Read your sleep from ${HEALTH_SOURCE}`}</Text>
+          </View>
+          {busy && <ActivityIndicator />}
+        </HapticPressable>
+      )}
+    </>
+  );
+}
+
+const CARDIO_OPTIONS: { value: CardioPlacement; label: string; detail: string }[] = [
+  { value: 'none', label: 'Off', detail: 'Just lifting' },
+  { value: 'start', label: 'Before lifting', detail: 'A cardio warm-up to start every workout' },
+  { value: 'end', label: 'After lifting', detail: 'A cardio finisher once the last set is done' },
 ];
 
-/** Settings → Notifications: the master switch, one per alert type, and the daily preview. */
+/** Settings → Training: the cardio timer, and a plan built from the onboarding answers. */
+function TrainingSection() {
+  const styles = useThemedStyles(createStyles);
+  const { colors } = useTheme();
+  const { profile } = useAuth();
+  const saved = trainingPreferencesFrom(profile);
+  // Shown straight away; the account catches up once the save lands.
+  const [pending, setPending] = useState<CardioSetting | null>(null);
+  const [cardioError, setCardioError] = useState<string | null>(null);
+  const shown: CardioSetting = pending ?? {
+    cardioPlacement: saved.cardioPlacement,
+    cardioMinutes: saved.cardioMinutes,
+  };
+
+  async function chooseCardio(update: Partial<CardioSetting>) {
+    const next = { ...shown, ...update };
+    // Turning it on picks the usual length for where it goes, as the server does.
+    if (update.cardioPlacement && update.cardioPlacement !== 'none' && shown.cardioPlacement === 'none') {
+      next.cardioMinutes = cleanCardioMinutes(undefined, update.cardioPlacement);
+    }
+    if (next.cardioPlacement === shown.cardioPlacement && next.cardioMinutes === shown.cardioMinutes) return;
+    setPending(next);
+    setCardioError(null);
+    try {
+      // Both fields, so quick taps can't land out of order and undo each other.
+      await saveCardioSetting(next);
+      // The account's snapshot lands a moment after the save: keep showing the pick until then.
+      setTimeout(() => setPending(null), 1200);
+    } catch (error) {
+      console.warn('Could not save the cardio setting', error);
+      setCardioError('That didn’t save. Check your connection and try again.');
+      setPending(null);
+    }
+  }
+
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planNote, setPlanNote] = useState<string | null>(null);
+  async function buildPlan() {
+    if (planBusy) return;
+    setPlanBusy(true);
+    setPlanNote(null);
+    try {
+      const { routines } = await requestTrainingPlan();
+      // The workout tab adds them once the account shows the new plan.
+      setPlanNote(`${routines} ${routines === 1 ? 'routine' : 'routines'} on the way to Your Routines.`);
+    } catch (error) {
+      console.warn('Could not build a plan', error);
+      setPlanNote('Your plan couldn’t be built. Check your connection and try again.');
+    } finally {
+      setPlanBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Cardio</Text>
+      <Text style={styles.sectionDescription}>
+        A timer at the start or end of every workout. You can skip it any time.
+      </Text>
+      <View style={styles.options} accessibilityRole="radiogroup">
+        {CARDIO_OPTIONS.map(({ value, label, detail }) => {
+          const selected = shown.cardioPlacement === value;
+          return (
+            <HapticPressable
+              key={value}
+              accessibilityRole="radio"
+              accessibilityLabel={label}
+              accessibilityHint={detail}
+              accessibilityState={{ selected, disabled: pending !== null }}
+              disabled={pending !== null}
+              onPress={() => void chooseCardio({ cardioPlacement: value })}
+              style={({ pressed }) => [
+                styles.option,
+                selected && styles.optionSelected,
+                pressed && pending === null && styles.optionPressed,
+              ]}
+            >
+              <View style={styles.optionCopy}>
+                <Text style={styles.optionTitle}>{label}</Text>
+                <Text style={styles.optionDetail}>{detail}</Text>
+              </View>
+              <View style={[styles.radio, selected && styles.radioSelected]}>
+                {selected && <CheckIcon color={colors.onPrimary} size={13} />}
+              </View>
+            </HapticPressable>
+          );
+        })}
+      </View>
+      {shown.cardioPlacement !== 'none' && (
+        <>
+          <Text style={[styles.subheading, styles.cardioLengthHeading]}>Length</Text>
+          <View style={styles.chips} accessibilityRole="radiogroup">
+            {CARDIO_MINUTES.map((minutes) => {
+              const selected = shown.cardioMinutes === minutes;
+              return (
+                <HapticPressable
+                  key={minutes}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`${minutes} minutes`}
+                  accessibilityState={{ selected, disabled: pending !== null }}
+                  disabled={pending !== null}
+                  onPress={() => void chooseCardio({ cardioMinutes: minutes })}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    selected && styles.chipSelected,
+                    pressed && pending === null && styles.optionPressed,
+                  ]}
+                >
+                  <Text style={[styles.chipText, selected && styles.chipTextSelected]} maxFontSizeMultiplier={1.2}>
+                    {`${minutes} min`}
+                  </Text>
+                </HapticPressable>
+              );
+            })}
+          </View>
+        </>
+      )}
+      {cardioError && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {cardioError}
+        </Text>
+      )}
+
+      <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Your plan</Text>
+      <Text style={styles.sectionDescription}>
+        Routines built from your goal, experience, equipment, schedule and session length.
+      </Text>
+      <HapticPressable
+        accessibilityRole="button"
+        accessibilityHint="Adds a routine for each session of your plan to Your Routines"
+        disabled={planBusy}
+        onPress={() => void buildPlan()}
+        style={({ pressed }) => [styles.option, pressed && !planBusy && styles.optionPressed]}
+      >
+        <View style={styles.optionCopy}>
+          <Text style={styles.optionTitle}>Build my plan</Text>
+          <Text style={styles.optionDetail}>Adds them next to the routines you already have</Text>
+        </View>
+        {planBusy ? <ActivityIndicator /> : <ChevronRightIcon color={colors.icon} />}
+      </HapticPressable>
+      {planNote && (
+        <Text accessibilityLiveRegion="polite" style={styles.planNote}>
+          {planNote}
+        </Text>
+      )}
+    </>
+  );
+}
+
+function trainingDaysLabel(days: readonly Weekday[]) {
+  return days.length > 0 ? `Training days: ${days.join(', ')}` : 'No training days chosen: reminders come every day';
+}
+
+/** Settings → Notifications: the master switch, one per alert type, and the workout reminder. */
 function NotificationsSection({ social }: { social: boolean }) {
   const styles = useThemedStyles(createStyles);
   const { colors, isDark } = useTheme();
   const push = usePush();
   const { permission, prefs, reminder, active, busy } = push;
+  const schedule = useTrainingSchedule();
+  const [editingSchedule, setEditingSchedule] = useState(false);
   const loading = permission === undefined || prefs === undefined;
   const pushRows = PUSH_ROWS.filter((row) => social || !row.social);
   const denied = permission === 'denied';
@@ -458,7 +711,7 @@ function NotificationsSection({ social }: { social: boolean }) {
     <>
       <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Notifications</Text>
       <Text style={styles.sectionDescription}>
-        Hear from friends and Party Queue, and get a daily preview of your workout.
+        Hear from friends and Party Queue, and get reminders, records and coaching on this device.
       </Text>
 
       {permission === 'unavailable' ? (
@@ -520,10 +773,15 @@ function NotificationsSection({ social }: { social: boolean }) {
                 </View>
               )}
 
-              <View style={[styles.card, styles.cardGap]}>
+              <Text style={[styles.subheading, styles.subheadingSpaced]}>Workout reminders</Text>
+              <View style={styles.card}>
                 <SwitchRow
-                  label="Workout reminders"
-                  detail="A daily preview of today’s workout"
+                  label="Today’s workout reminder"
+                  detail={
+                    schedule.trainingDays.length > 0
+                      ? 'On your training days. Skipped if you already trained'
+                      : 'Every day. Skipped if you already trained'
+                  }
                   on={reminder?.enabled === true}
                   locked={busy}
                   disabled={!reminder}
@@ -534,8 +792,8 @@ function NotificationsSection({ social }: { social: boolean }) {
                     <View style={styles.divider} />
                     <View style={styles.row}>
                       <View style={styles.optionCopy}>
-                        <Text style={styles.optionTitle}>Reminder time</Text>
-                        <Text style={styles.optionDetail}>When the preview arrives each day</Text>
+                        <Text style={styles.optionTitle}>Time</Text>
+                        <Text style={styles.optionDetail}>When the reminder arrives</Text>
                       </View>
                       {Platform.OS === 'ios' ? (
                         <DateTimePicker
@@ -576,7 +834,41 @@ function NotificationsSection({ social }: { social: boolean }) {
                     </View>
                   </>
                 )}
+                <View style={styles.divider} />
+                <View style={styles.row}>
+                  <View style={styles.optionCopy}>
+                    <Text style={styles.optionTitle}>Reminders only on your training days</Text>
+                    <View style={styles.dayChips} accessible accessibilityLabel={trainingDaysLabel(schedule.trainingDays)}>
+                      {DAY_LETTERS.map(({ day, letter }) => {
+                        const on = schedule.trainingDays.includes(day);
+                        return (
+                          <View key={day} style={[styles.dayChip, on && styles.dayChipOn]}>
+                            <Text style={[styles.dayChipText, on && styles.dayChipTextOn]}>{letter}</Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <HapticPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit schedule"
+                    onPress={() => setEditingSchedule(true)}
+                    hitSlop={8}
+                    style={({ pressed }) => pressed && styles.optionPressed}
+                  >
+                    <Text style={styles.editSchedule}>Edit schedule</Text>
+                  </HapticPressable>
+                </View>
               </View>
+              <Text style={styles.reminderCaption}>
+                Days come from Profile → This week → Schedule. They only time reminders and never affect
+                your streak.
+              </Text>
+              <TrainingScheduleSheet
+                visible={editingSchedule}
+                schedule={schedule}
+                onClose={() => setEditingSchedule(false)}
+              />
             </>
           )}
         </>
@@ -843,6 +1135,27 @@ function createStyles(colors: ThemeColors) {
     },
     noticeButtonText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
     timePicker: { flexShrink: 0 },
+    dayChips: { flexDirection: 'row', gap: 5, marginTop: 6 },
+    dayChip: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.tile,
+    },
+    dayChipOn: { backgroundColor: colors.primary },
+    dayChipText: { fontFamily: fonts.semiBold, fontSize: 11.5, color: colors.icon },
+    dayChipTextOn: { color: '#FFFFFF' },
+    editSchedule: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.brandAccent },
+    reminderCaption: {
+      fontFamily: fonts.medium,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: colors.icon,
+      marginTop: 8,
+      paddingHorizontal: 4,
+    },
     timeButton: {
       flexShrink: 0,
       minHeight: 36,
@@ -875,6 +1188,24 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.iconFaint,
     },
     radioSelected: { borderWidth: 0, backgroundColor: colors.primary },
+    cardioLengthHeading: { marginTop: 18 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: {
+      minWidth: 52,
+      height: 38,
+      paddingHorizontal: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 20,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: colors.inputRule,
+      backgroundColor: colors.surface,
+    },
+    chipSelected: { borderColor: colors.primary, backgroundColor: colors.tile },
+    chipText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.text },
+    chipTextSelected: { color: colors.brandAccent },
+    planNote: { marginTop: 12, fontFamily: fonts.medium, fontSize: 14, color: colors.icon },
     error: {
       marginTop: 14,
       fontFamily: fonts.medium,

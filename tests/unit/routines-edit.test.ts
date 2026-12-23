@@ -76,7 +76,7 @@ describe('editing a saved routine', () => {
     expect(after.created_at).toBe(before.created_at);
     expect(Number(after.updated_at)).toBeGreaterThan(Number(before.updated_at));
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM routines WHERE user_id = ?').get('owner')!.n)
-      .toBe(4); // the three seeded starters plus this one
+      .toBe(1); // a fresh install seeds no starter routines
 
     const writes = await routineWrites(history);
     expect(writes).toHaveLength(1);

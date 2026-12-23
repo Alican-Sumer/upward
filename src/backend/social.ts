@@ -28,10 +28,13 @@ import type { MuscleGroup } from '../exerciseLibrary';
 import { EXERCISES } from '../exerciseLibrary';
 import { type PastWorkout, workoutTotals } from '../myWorkoutsData';
 import { localDayKey, workoutStreak } from '../workoutDays';
+import { goalPlanOf } from './trainingPlan';
 import { loadPreference, loadWorkoutHistory, savePreference } from '../workoutHistory';
 import { type CardScene, readScene } from '../../shared/duoScenes';
 import { censorText, textProblem } from '../../shared/moderation';
 import { getFirebaseServices } from './firebase';
+import { memberGeneration, primeMemberDoc } from './memberCache';
+import { type PublicProfile, readProfile } from './profileRead';
 
 /** Refused before writing: the text has words we don't allow. `message` is ready to show. */
 export class BlockedTextError extends Error {
@@ -43,23 +46,7 @@ function refuseBlocked(text: string | undefined) {
   if (problem) throw new BlockedTextError(problem);
 }
 
-export type PublicProfile = {
-  uid: string;
-  displayName: string;
-  socialEnabled: boolean;
-  /** Accepted followers, kept by a Cloud Function. 0 when not counted yet. */
-  followerCount: number;
-  /** Accepted follows of other people. 0 when not counted yet. */
-  followingCount: number;
-  /** False on older profiles whose counts haven't been filled in (see recountFollows). */
-  hasCounts: boolean;
-  /** When they joined Upward (the profile's createdAt); null if unknown. */
-  joinedAt: Date | null;
-  /** Total XP, kept by the server (functions/src/xp.ts). 0 when not counted yet. */
-  xp: number;
-  /** False on profiles from before XP that haven't been counted (see recountXp). */
-  hasXp: boolean;
-};
+export { type PublicProfile, readProfile };
 
 export type Follow = {
   followerUid: string;
@@ -223,6 +210,7 @@ export async function searchProfiles(text: string, myUid: string): Promise<Searc
   if (!prefix) return [];
   // Single-field range + orderBy on the same field: no composite index needed.
   const byField = async (field: 'nameLower' | 'handle') => {
+    const since = memberGeneration();
     const snapshot = await getDocs(
       query(
         collection(db(), 'profiles'),
@@ -232,36 +220,23 @@ export async function searchProfiles(text: string, myUid: string): Promise<Searc
         limit(SEARCH_LIMIT),
       ),
     );
-    return snapshot.docs.map((item) => ({
-      ...readProfile(item.id, item.data()),
-      handle: readHandle(item.data()),
-    }));
+    return snapshot.docs.map((item) => {
+      const profile = readProfile(item.id, item.data());
+      // The whole doc is here: cache it, so tapping a result opens their profile at once.
+      primeMemberDoc(item.id, profile, item.data(), { since });
+      return { ...profile, handle: readHandle(item.data()) };
+    });
   };
   const [byName, byHandle] = await Promise.all([byField('nameLower'), byField('handle')]);
   return mergeSearchResults(prefix, byName, byHandle, myUid);
 }
 
-export function readProfile(uid: string, data: Record<string, unknown>): PublicProfile {
-  const count = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.floor(value) : 0);
-  return {
-    uid,
-    displayName: String(data.displayName ?? ''),
-    socialEnabled: data.socialEnabled !== false,
-    followerCount: count(data.followerCount),
-    followingCount: count(data.followingCount),
-    hasCounts: typeof data.followerCount === 'number' && typeof data.followingCount === 'number',
-    joinedAt:
-      data.createdAt && typeof (data.createdAt as Timestamp).toDate === 'function'
-        ? (data.createdAt as Timestamp).toDate()
-        : null,
-    xp: count(data.xp),
-    hasXp: typeof data.xp === 'number',
-  };
-}
-
 export async function loadProfile(uid: string): Promise<PublicProfile | null> {
+  const since = memberGeneration();
   const snapshot = await getDoc(doc(db(), 'profiles', uid));
-  return snapshot.exists() ? readProfile(uid, snapshot.data()) : null;
+  const profile = snapshot.exists() ? readProfile(uid, snapshot.data()) : null;
+  primeMemberDoc(uid, profile, snapshot.data(), { since });
+  return profile;
 }
 
 /** A member's public profile, kept live (null when there isn't one). */
@@ -955,7 +930,7 @@ async function workoutPostBase(myUid: string, workout: PastWorkout, history: Pas
     history.filter((item) => new Date(item.startedAt).getTime() <= until).map(day),
   );
   days.add(day(workout));
-  const streak = workoutStreak(days, new Date(workout.startedAt));
+  const streak = workoutStreak(days, new Date(workout.startedAt), goalPlanOf(account.data()));
 
   return {
     ownerUid: myUid,

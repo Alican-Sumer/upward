@@ -19,9 +19,11 @@ type Props = {
    * is underneath either way.
    */
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+  /** Red for something destructive (the default), brand blue for a change that isn't. */
+  tone?: 'danger' | 'brand';
 };
 
-/** A destructive confirmation centered over the blurred screen: a red button, ✕ to cancel. */
+/** A confirmation centered over the blurred screen: a red (or brand) button, ✕ to cancel. */
 export function ConfirmDialog({
   visible,
   title,
@@ -30,6 +32,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   blurTarget,
+  tone = 'danger',
 }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
@@ -92,7 +95,11 @@ export function ConfirmDialog({
           <HapticPressable
             accessibilityRole="button"
             onPress={onConfirm}
-            style={({ pressed }) => [styles.confirm, pressed && styles.confirmPressed]}
+            style={({ pressed }) =>
+              tone === 'brand'
+                ? [styles.confirm, styles.confirmBrand, pressed && styles.confirmBrandPressed]
+                : [styles.confirm, pressed && styles.confirmPressed]
+            }
           >
             <Text style={styles.confirmText} maxFontSizeMultiplier={1.2}>
               {confirmLabel}
@@ -168,6 +175,12 @@ function createStyles(colors: ThemeColors) {
     boxShadow: `0 12px 32px ${colors.dangerShadow}`,
   },
   confirmPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.dangerPressed },
+  confirmBrand: {
+    borderColor: colors.primaryRim,
+    backgroundColor: colors.brandDeep,
+    boxShadow: colors.brandShadow,
+  },
+  confirmBrandPressed: { transform: [{ scale: 0.98 }], backgroundColor: colors.primaryPressed },
   confirmText: { fontFamily: fonts.semiBold, fontSize: 17, color: colors.onPrimary },
   cancel: {
     width: 48,

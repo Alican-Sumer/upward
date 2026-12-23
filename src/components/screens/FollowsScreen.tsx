@@ -20,6 +20,7 @@ import {
   requestFollow,
   unfollow,
 } from '../../backend/social';
+import { memberGeneration, primeMember, primeMemberSnapshot } from '../../backend/profile';
 import { useBlocks, useFollows, useProfileCounts } from '../../backend/useSocial';
 import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
@@ -39,10 +40,13 @@ function useProfileCards(uids: string[]) {
     if (!key) return;
     let active = true;
     const { db } = getFirebaseServices();
+    const since = memberGeneration();
     Promise.all(
       key.split(',').map((uid) =>
         getDoc(doc(db, 'profiles', uid))
           .then((snapshot) => {
+            // The whole profile is here: cache it, so opening this person is instant.
+            primeMemberSnapshot(uid, snapshot.exists() ? snapshot.data() : undefined, { since });
             if (!snapshot.exists()) return null;
             const name = snapshot.get('displayName');
             const handle = snapshot.get('handle');
@@ -110,8 +114,14 @@ export function FollowsScreen({ uid, tab }: { uid: string; tab: FollowList }) {
   useEffect(() => {
     if (self || !myUid) return;
     let active = true;
+    const since = memberGeneration();
     loadFollowList(uid, tab)
       .then((result) => {
+        // Names and usernames only: they fill in what isn't cached yet, so opening one of
+        // these people shows their name at once while the rest loads.
+        for (const person of result.people) {
+          primeMember(person.uid, { displayName: person.displayName, handle: person.handle?.toLowerCase() ?? null }, { fill: true, since });
+        }
         if (!active) return;
         setLoaded((current) => ({ ...current, [tab]: { key: loadKey, ...result } }));
         setLoadError(null);

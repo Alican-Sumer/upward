@@ -7,17 +7,16 @@ import {
   loadProfile,
   type Post,
   type Presence,
-  type PublicProfile,
   recountFollows,
   setKudos,
   subscribeBlocks,
   subscribeFeed,
   subscribeFollows,
   subscribePresence,
-  subscribeProfile,
   subscribeSocialEnabled,
   subscribeUserPosts,
 } from './social';
+import { useMemberProfile } from './profile';
 
 const NO_FOLLOWS = { outgoing: [] as Follow[], incoming: [] as Follow[] };
 
@@ -265,31 +264,25 @@ export type ProfileCounts = { followerCount: number; followingCount: number; loa
 export function useProfileCounts(uid: string | null | undefined): ProfileCounts {
   const { user } = useAuth();
   const myUid = user?.uid ?? null;
-  const [state, setState] = useState<{ uid: string; profile: PublicProfile | null } | null>(null);
+  // The shared member cache: primed by search, lists and avatars, and kept live from the
+  // profile's snapshot listener while shown, so a new follow shows up in the counts.
+  const cached = useMemberProfile(uid, !!myUid);
+  const profile = uid && myUid && cached && !cached.missing ? cached : null;
   const recounted = useRef<string | null>(null);
+  const needsRecount = !!profile?.complete && profile.hasCounts === false;
 
   useEffect(() => {
-    if (!uid || !myUid) return;
-    return subscribeProfile(
-      uid,
-      (profile) => {
-        setState({ uid, profile });
-        if (profile && !profile.hasCounts && recounted.current !== uid) {
-          recounted.current = uid;
-          recountFollows(uid === myUid ? undefined : uid).catch((cause) => console.warn('Could not recount follows', cause));
-        }
-      },
-      (cause) => console.warn('Could not load profile counts', cause),
-    );
-  }, [uid, myUid]);
+    if (!uid || !myUid || !needsRecount || recounted.current === uid) return;
+    recounted.current = uid;
+    recountFollows(uid === myUid ? undefined : uid).catch((cause) => console.warn('Could not recount follows', cause));
+  }, [uid, myUid, needsRecount]);
 
-  const profile = state && state.uid === uid ? state.profile : null;
   return {
     followerCount: profile?.followerCount ?? 0,
     followingCount: profile?.followingCount ?? 0,
     // Counts never filled in (older profiles) aren't shown as zeros: they stay unloaded until the
     // server recounts them, which the first look at the profile asks for.
-    loaded: !!state && state.uid === uid && !!profile?.hasCounts,
+    loaded: profile?.hasCounts === true,
   };
 }
 

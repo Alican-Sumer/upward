@@ -1,14 +1,12 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   acceptFollower,
-  loadProfile,
-  type PublicProfile,
   removeFollower,
   requestFollow,
   unblockUser,
@@ -25,8 +23,7 @@ import {
 } from '../../backend/useSocial';
 import { PostOptionsSheet, ProfileOptionsSheet } from '../social/SocialSheets';
 import { HapticPressable } from '../common/HapticPressable';
-import { useMemberHandle } from '../../backend/memberHandle';
-import { useMemberPhoto } from '../../backend/profile';
+import { useMemberProfile } from '../../backend/profile';
 import { useProfileLevel } from '../../backend/useXp';
 import { ChevronLeftIcon, ClockIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
@@ -36,6 +33,9 @@ import { Appear, MilestoneCard, MoreIcon, postLinks, toCard, WorkoutCard } from 
 import { CalendarIcon } from './ProfileScreen';
 
 const MAX_FONT_SCALE = 1.15;
+
+// Keeps a placeholder out of VoiceOver and TalkBack.
+const HIDDEN = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
 
 function initials(name: string) {
   return name
@@ -52,13 +52,16 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const myUid = user?.uid ?? '';
-  const photo = useMemberPhoto(theirUid);
-  const handle = useMemberHandle(theirUid);
+  // Everything about them comes from one cached profile entry (src/backend/memberCache.ts),
+  // primed by search, follow lists and avatars, and kept live by one listener while shown. So
+  // the name, photo, counts and level arrive in the same render.
+  const member = useMemberProfile(theirUid);
+  const photo = member?.photo;
+  const handle = member?.handle;
   // Their level and join date, from the public profile (XP is kept by the server).
   const level = useProfileLevel(theirUid);
+  const counts = useProfileCounts(theirUid);
   const follows = useFollows();
-  // undefined while loading, null when there's no one to show.
-  const [person, setPerson] = useState<PublicProfile | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [confirmUnfollow, setConfirmUnfollow] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,22 +69,24 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
   const [menuPost, setMenuPost] = useState<FeedItem | null>(null);
   const { blocked: blockedSet, loaded: blocksLoaded } = useBlocks();
   const blocked = blockedSet.has(theirUid);
-  const counts = useProfileCounts(theirUid);
 
-  useEffect(() => {
-    let active = true;
-    loadProfile(theirUid)
-      .then((loaded) => {
-        if (active) setPerson(loaded && loaded.displayName && loaded.socialEnabled ? loaded : null);
-      })
-      .catch((cause) => {
-        console.warn('Could not load the profile', cause);
-        if (active) setPerson(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [theirUid]);
+  // undefined while loading, null when there's no one to show. A name primed from a list shows
+  // straight away; the full read then confirms them (or that they've turned social off).
+  const person = !member
+    ? undefined
+    : member.missing
+      ? null
+      : member.complete
+        ? member.displayName && member.socialEnabled
+          ? member
+          : null
+        : member.failed
+          ? null
+          : member.displayName && member.socialEnabled !== false
+            ? member
+            : undefined;
+  // The whole profile has been read, so counts, level and join date are known.
+  const confirmed = !!person && person.complete;
 
   const mine = follows.outgoing.find((follow) => follow.followeeUid === theirUid);
   const theirs = follows.incoming.find((follow) => follow.followerUid === theirUid);
@@ -90,7 +95,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
   const { posts: items, loading, error: postsError } = useUserPosts(
     theirUid,
     following,
-    follows.loaded && blocksLoaded && !!person && !blocked,
+    follows.loaded && blocksLoaded && confirmed && !blocked,
   );
   const kudos = useKudos(items.map((item) => item.id));
   const training = usePresence(following && !blocked ? [theirUid] : [])[0];
@@ -180,9 +185,12 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 accessibilityRole="button"
                 accessibilityLabel="More options"
                 accessibilityHint={`Block or report ${name}`}
+                // Not until the full profile has confirmed who this is.
+                accessibilityState={{ disabled: !confirmed }}
+                disabled={!confirmed}
                 hitSlop={8}
                 onPress={() => setMenuOpen(true)}
-                style={({ pressed }) => [styles.more, pressed && styles.backPressed]}
+                style={({ pressed }) => [styles.more, (pressed || !confirmed) && styles.backPressed]}
               >
                 <MoreIcon color={colors.onPrimary} />
               </HapticPressable>
@@ -205,7 +213,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                   )}
                 </View>
               </View>
-              {level.loaded && (
+              {confirmed && level.loaded && (
                 <View
                   style={styles.levelBadge}
                   accessible
@@ -233,12 +241,28 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
             >
               {name}
             </Text>
-            {handle && (
+            {handle ? (
               <Text style={styles.handle} numberOfLines={1} maxFontSizeMultiplier={1.2}>
                 @{handle.toLowerCase()}
               </Text>
+            ) : (
+              handle === undefined &&
+              !confirmed && (
+                // Holds the username's line until the profile is read, so nothing jumps.
+                <Text style={[styles.handle, styles.placeholder]} maxFontSizeMultiplier={1.2} {...HIDDEN}>
+                  @
+                </Text>
+              )
             )}
-            {counts.loaded && (
+            {!counts.loaded && !confirmed ? (
+              // Nothing read yet: an invisible row the same height as the counts, so they and the
+              // join date appear together, in place, without moving what's below.
+              <View style={[styles.counts, styles.placeholder]} {...HIDDEN}>
+                <Text style={styles.count} maxFontSizeMultiplier={1.2}>
+                  <Text style={styles.countValue}>0</Text> Following
+                </Text>
+              </View>
+            ) : counts.loaded && (
               <View style={styles.counts}>
                 <HapticPressable
                   accessibilityRole="button"
@@ -275,7 +299,14 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 </HapticPressable>
               </View>
             )}
-            {level.joinedAt && (
+            {!confirmed ? (
+              <View style={[styles.joinedRow, styles.placeholder]} {...HIDDEN}>
+                <CalendarIcon color={colors.onPrimaryMuted} />
+                <Text style={styles.status} maxFontSizeMultiplier={1.2}>
+                  Joined
+                </Text>
+              </View>
+            ) : level.joinedAt && (
               <View style={styles.joinedRow}>
                 <CalendarIcon color={colors.onPrimaryMuted} />
                 <Text style={styles.status} maxFontSizeMultiplier={1.2}>
@@ -299,6 +330,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 </View>
               ) : blocked ? (
                 <PillButton
+                  disabled={!confirmed}
                   label="Unblock"
                   a11y={`Unblock ${name}`}
                   filled
@@ -307,12 +339,14 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
               ) : theirs?.status === 'pending' ? (
                 <>
                   <PillButton
+                    disabled={!confirmed}
                     label="Accept"
                     a11y={`Accept ${name}'s follow request`}
                     filled
                     onPress={() => void act(() => acceptFollower(myUid, theirUid))}
                   />
                   <PillButton
+                    disabled={!confirmed}
                     label="Decline"
                     a11y={`Decline ${name}'s follow request`}
                     onPress={() => void act(() => removeFollower(myUid, theirUid))}
@@ -320,6 +354,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 </>
               ) : !mine ? (
                 <PillButton
+                  disabled={!confirmed}
                   label={theirs ? 'Follow back' : 'Follow'}
                   a11y={`${theirs ? 'Follow back' : 'Follow'} ${name}`}
                   filled
@@ -327,6 +362,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 />
               ) : requested ? (
                 <PillButton
+                  disabled={!confirmed}
                   label="Requested"
                   a11y={`Follow request sent to ${name}. Tap to cancel the request`}
                   soft
@@ -336,12 +372,14 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
               ) : confirmUnfollow ? (
                 <>
                   <PillButton
+                    disabled={!confirmed}
                     label="Unfollow"
                     a11y={`Confirm unfollow ${name}`}
                     danger
                     onPress={() => void act(() => unfollow(myUid, theirUid))}
                   />
                   <PillButton
+                    disabled={!confirmed}
                     label="Keep following"
                     a11y="Keep following"
                     onPress={() => setConfirmUnfollow(false)}
@@ -349,6 +387,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                 </>
               ) : (
                 <PillButton
+                  disabled={!confirmed}
                   label="Following"
                   a11y={`Following ${name}. Tap to unfollow`}
                   onPress={() => setConfirmUnfollow(true)}
@@ -402,29 +441,35 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
             </View>
           ) : (
             <>
-              <Text style={styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                {following ? 'Workouts' : 'Shared with everyone'}
-              </Text>
+              {/*
+                Never says how they share: a "Workouts" heading when there's something to see,
+                and when there isn't, just "Profile Private" (or "Request Sent").
+              */}
+              {(following || posts.length > 0) && (
+                <Text style={styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                  Workouts
+                </Text>
+              )}
               {loading ? (
                 <ActivityIndicator color={colors.primary} style={styles.loading} />
-              ) : posts.length === 0 ? (
+              ) : posts.length === 0 && following ? (
                 <View style={styles.emptyCard}>
-                  {requested && (
-                    <View style={styles.requestBadge}>
-                      <ClockIcon color={colors.primary} size={20} />
-                    </View>
-                  )}
                   <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {following
-                      ? 'Nothing shared yet'
-                      : requested
-                        ? 'Request sent'
-                        : `Follow ${first} to see their workouts`}
+                    Nothing shared yet
                   </Text>
                   <Text style={styles.emptyBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                    {following
-                      ? `${first}’s workouts will show up here when they share them.`
-                      : `Once ${first} accepts, you’ll see what they share with followers.`}
+                    {`${first}’s workouts will show up here when they share them.`}
+                  </Text>
+                </View>
+              ) : posts.length === 0 ? (
+                <View style={styles.locked} accessible accessibilityRole="text">
+                  <Text style={styles.lockedTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {requested ? 'Request Sent' : 'Profile Private'}
+                  </Text>
+                  <Text style={styles.lockedBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {requested
+                      ? `Once ${first} accepts, you’ll see what they share with followers.`
+                      : `Follow ${first} to see their workouts and progress.`}
                   </Text>
                 </View>
               ) : (
@@ -447,13 +492,6 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
                     </Appear>
                   );
                 })
-              )}
-              {!following && posts.length > 0 && (
-                <Text style={styles.hint} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {requested
-                    ? `Once ${first} accepts, you’ll also see what they share with followers.`
-                    : `Follow ${first} to see the workouts they share with followers.`}
-                </Text>
               )}
             </>
           )}
@@ -479,6 +517,7 @@ function PillButton({
   danger,
   soft,
   icon,
+  disabled = false,
   onPress,
 }: {
   label: string;
@@ -488,6 +527,8 @@ function PillButton({
   /** A waiting state: dimmer glass than Following, so it reads as "not yet". */
   soft?: boolean;
   icon?: ReactNode;
+  /** While the profile is only partly loaded: shown, but not tappable yet. */
+  disabled?: boolean;
   onPress: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -495,13 +536,15 @@ function PillButton({
     <HapticPressable
       accessibilityRole="button"
       accessibilityLabel={a11y}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.pill,
         filled && styles.pillFilled,
         danger && styles.pillDanger,
         soft && styles.pillSoft,
-        pressed && styles.pressed,
+        (pressed || disabled) && styles.pressed,
       ]}
     >
       {icon}
@@ -537,6 +580,7 @@ function createStyles(colors: ThemeColors) {
     },
     backPressed: { opacity: 0.5 },
     pressed: { opacity: 0.7 },
+    placeholder: { opacity: 0 },
     topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     // The dots sit bare too, mirroring the chevron at the right edge.
     more: {
@@ -573,6 +617,10 @@ function createStyles(colors: ThemeColors) {
     avatarText: { fontFamily: fonts.display, fontSize: 30, paddingHorizontal: 4, color: '#0045F5' },
     name: {
       marginTop: 16,
+      // The italic display face leans past its box on both sides (the tail of a "j" most of all)
+      // and the Text clips it, so it gets room each side; the negative margin keeps it lined up.
+      marginLeft: -6,
+      paddingLeft: 6,
       paddingRight: 6,
       fontFamily: fonts.display,
       fontSize: 30,
@@ -630,17 +678,6 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.surfaceBorder,
       backgroundColor: colors.surface,
     },
-    // A small brand-tinted clock over "Request sent".
-    requestBadge: {
-      alignSelf: 'center',
-      width: 40,
-      height: 40,
-      marginBottom: 4,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 20,
-      backgroundColor: 'rgba(0, 69, 245, 0.08)',
-    },
     emptyTitle: {
       fontFamily: fonts.semiBold,
       fontSize: 16.5,
@@ -654,12 +691,22 @@ function createStyles(colors: ThemeColors) {
       color: colors.icon,
       textAlign: 'center',
     },
-    hint: {
-      marginTop: 4,
+    // No card and no icon: centred text, set well below the header.
+    locked: { alignItems: 'center', gap: 8, paddingTop: 56, paddingHorizontal: 24 },
+    lockedTitle: {
+      fontFamily: fonts.semiBold,
+      fontSize: 21,
+      letterSpacing: -0.5,
+      color: colors.text,
       textAlign: 'center',
+    },
+    lockedBody: {
+      maxWidth: 300,
       fontFamily: fonts.medium,
-      fontSize: 13,
+      fontSize: 15,
+      lineHeight: 21,
       color: colors.icon,
+      textAlign: 'center',
     },
     // Level: a glass tile across from the photo, where your own profile has Edit profile.
     levelBadge: {

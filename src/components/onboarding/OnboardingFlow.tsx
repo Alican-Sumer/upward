@@ -36,7 +36,7 @@ import { BrandFill } from '../common/BrandFill';
 import { HapticPressable } from '../common/HapticPressable';
 import { CheckIcon } from '../common/icons';
 import { useAuth } from '../providers/AuthProvider';
-import { type EquipmentId, EQUIPMENT, type SetupId } from '../../equipment';
+import { type EquipmentId, type SetupId } from '../../equipment';
 import { rememberSetup } from '../../lastSetup';
 import {
   type Answers,
@@ -69,8 +69,9 @@ import { HEALTH_SOURCE, requestHealthProfile, type HealthProfile } from '../../o
 import { enableWorkoutPreviews } from '../../onboarding/notifications';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
-import { EquipmentTile } from './EquipmentTile';
+import { EquipmentList } from './EquipmentTile';
 import { AccountScreen, type AuthMethod, EmailScreen, ProgramScreen } from './FinishScreens';
+import { AdaptsScreen, ScienceScreen } from './IntroScreens';
 import {
   BackButton,
   GlassInput,
@@ -112,7 +113,17 @@ const QUESTIONS = [
   'referral',
 ] as const;
 type Question = (typeof QUESTIONS)[number];
-type Step = 'start' | 'login' | 'email' | Question | 'preparing' | 'program' | 'account';
+// Two intro slides (no question) play between Start and the first question.
+type Step =
+  | 'start'
+  | 'adapts'
+  | 'science'
+  | 'login'
+  | 'email'
+  | Question
+  | 'preparing'
+  | 'program'
+  | 'account';
 
 const U_ICON = require('../../../assets/brand/upward-u-white.png');
 
@@ -337,14 +348,20 @@ export function OnboardingFlow() {
   let body: React.ReactNode;
   switch (step) {
     case 'start':
-      body = <StartScreen onStart={() => go('goal')} onLogIn={() => go('login')} />;
+      body = <StartScreen onStart={() => go('adapts')} onLogIn={() => go('login')} />;
+      break;
+    case 'adapts':
+      body = <AdaptsScreen onBack={back} onNext={() => go('science')} />;
+      break;
+    case 'science':
+      body = <ScienceScreen onBack={back} onNext={() => go('goal')} />;
       break;
     case 'login':
       body = (
         <AccountScreen
           mode="login"
           onBack={back}
-          onSwitch={() => go('goal')}
+          onSwitch={() => go('adapts')}
           onApple={() => apple('login')}
           onGoogle={() => google('login')}
           onEmail={() => openEmail('login')}
@@ -700,7 +717,7 @@ function questionContent({
             <HealthAppIcon />
             <StepTitle
               title={`Connect ${HEALTH_SOURCE}`}
-              subtitle={`Upward can read your sex, birthday, height and weight from ${HEALTH_SOURCE} to set things up faster.`}
+              subtitle={`Upward can read your sex, birthday, height, weight and sleep from ${HEALTH_SOURCE} to set things up faster and adjust your targets.`}
             />
           </View>
         ),
@@ -892,6 +909,8 @@ function questionContent({
       };
     case 'equipment':
       return {
+        // The title stays put and only the list scrolls (see EquipmentPicker).
+        scroll: false,
         content: <EquipmentPicker answers={answers} set={set} />,
         footer: (
           <>
@@ -915,7 +934,8 @@ function questionContent({
               label="Enable Notifications"
               onPress={async () => {
                 const { hour, minute } = answers.notifications;
-                const enabled = await enableWorkoutPreviews(hour, minute).catch(() => false);
+                // Only on the days they just picked; Profile → This week → Schedule changes them.
+                const enabled = await enableWorkoutPreviews(hour, minute, answers.trainingDays).catch(() => false);
                 set({ notifications: { ...answers.notifications, enabled } });
                 next();
               }}
@@ -1278,17 +1298,13 @@ function EquipmentPicker({ answers, set }: { answers: Answers; set: (patch: Part
         title="Personalize your equipment"
         subtitle={`Optional. We picked what a ${placeName} usually has; tap anything to change it.`}
       />
-      <View style={styles.kit}>
-        {EQUIPMENT.filter((item) => item.id !== 'strongman').map((item) => (
-          <EquipmentTile
-            key={item.id}
-            id={item.id}
-            name={item.name}
-            on={selected.includes(item.id)}
-            onPress={() => toggle(item.id)}
-          />
-        ))}
-      </View>
+      <ScrollView
+        style={styles.kitScroll}
+        contentContainerStyle={styles.kitList}
+        showsVerticalScrollIndicator={false}
+      >
+        <EquipmentList selected={selected} onToggle={toggle} />
+      </ScrollView>
     </>
   );
 }
@@ -1516,7 +1532,9 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.78)',
   },
 
-  kit: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  // Runs to the screen's edges so rows scroll cleanly under the fixed title.
+  kitScroll: { flex: 1, marginHorizontal: -20 },
+  kitList: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 20 },
   chipPressed: { transform: [{ scale: 0.96 }] },
   chipText: { fontFamily: fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
 

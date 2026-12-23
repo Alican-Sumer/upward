@@ -15,7 +15,8 @@ import {
 import { HapticPressable } from '../common/HapticPressable';
 import { ChevronRightIcon, ProfileIcon } from '../common/icons';
 import { useMemberPhoto } from '../../backend/profile';
-import { localDayKey, workoutStreak } from '../../workoutDays';
+import { localDayKey } from '../../workoutDays';
+import { useStreak } from '../../backend/trainingSchedule';
 import { openWorkoutDay, shortDayLabel } from '../../workoutDayLinks';
 import { useAuth } from '../providers/AuthProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
@@ -100,7 +101,7 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
   const photo = useMemberPhoto(user?.uid);
   const summary = useWorkoutDays();
   const month = useMemo(() => buildMonth(new Date(), summary?.days), [summary]);
-  const streak = summary ? workoutStreak(summary.days, new Date()) : 0;
+  const streak = useStreak()?.current ?? 0;
   const dragDistance = MONTH_ROW + (month.rows.length - 1) * DATE_ROW;
 
   // Tapping an empty date says so in a small bubble under the sheet.

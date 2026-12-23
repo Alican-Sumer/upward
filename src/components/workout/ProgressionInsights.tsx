@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Polyline } from 'react-native-svg';
 
 import type { MuscleGroupKey } from '../../../shared/exerciseMeta';
 import {
@@ -16,22 +16,14 @@ import {
   loadWeeklyFractionalVolume,
   subscribeWorkoutDataChanges,
 } from '../../workoutHistory';
+import { TrendChart, type TrendChartPoint } from '../charts/TrendChart';
 import { HapticPressable } from '../common/HapticPressable';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
+import { ProgressionNudge } from './ProgressionUI';
+import { WeeklySetsCard } from './WeeklySets';
 
-const MUSCLE_ORDER: { key: MuscleGroupKey; label: string }[] = [
-  { key: 'chest', label: 'Chest' },
-  { key: 'back', label: 'Back' },
-  { key: 'shoulders', label: 'Shoulders' },
-  { key: 'arms', label: 'Arms' },
-  { key: 'legs', label: 'Legs' },
-  { key: 'core', label: 'Core' },
-];
 
-const CHART_W = 280;
-const CHART_H = 88;
-const CHART_PAD = 10;
 
 type Props = {
   userId: string;
@@ -44,12 +36,9 @@ type Props = {
  * Milestone 2 insights mounted on My Workouts:
  * 1) Optional Active Deload banner when >=2 compound lifts dip >=4%
  * 2) Fractional weekly muscle-volume bars vs. experience sweet spot
- * 3) e1RM + EWMA trend sparkline per lift (gold highlight when at peak)
+ * 3) e1RM + EWMA trend chart per lift
  */
 export function ProgressionInsights({ userId, tier, goal, unit }: Props) {
-  const { colors } = useTheme();
-  const styles = useStyles();
-
   const [volume, setVolume] = useState<Record<MuscleGroupKey, number> | null>(null);
   const [trends, setTrends] = useState<ExerciseTrendSummary[]>([]);
   const [selectedLift, setSelectedLift] = useState<string | null>(null);
@@ -85,81 +74,77 @@ export function ProgressionInsights({ userId, tier, goal, unit }: Props) {
     };
   }, [userId, unit, tier]);
 
+  return (
+    <ProgressionInsightsView
+      tier={tier}
+      goal={goal}
+      unit={unit}
+      volume={volume}
+      trends={trends}
+      deload={deloadDismissed ? null : deload}
+      selectedLift={selectedLift}
+      onSelectLift={setSelectedLift}
+      onDismissDeload={() => setDeloadDismissed(true)}
+    />
+  );
+}
+
+export type ProgressionInsightsViewProps = {
+  tier: ExperienceTier;
+  goal: TrainingGoal;
+  unit: 'kg' | 'lb';
+  /** Fractional weekly sets per muscle group, or null while loading. */
+  volume: Record<MuscleGroupKey, number> | null;
+  trends: ExerciseTrendSummary[];
+  /** The recharge-week suggestion; pass null once dismissed. */
+  deload: ActiveDeloadRecommendation | null;
+  selectedLift: string | null;
+  onSelectLift: (exerciseName: string) => void;
+  onDismissDeload: () => void;
+  /** "Now" for the chart's range cut-offs (the dev gallery pins it). Default Date.now(). */
+  now?: number;
+};
+
+/** The insights render on its own, with every input passed in (used by the dev gallery too). */
+export function ProgressionInsightsView({
+  tier,
+  goal,
+  unit,
+  volume,
+  trends,
+  deload,
+  selectedLift,
+  onSelectLift,
+  onDismissDeload,
+  now,
+}: ProgressionInsightsViewProps) {
+  const styles = useThemedStyles(createStyles);
+
   const band = weeklyVolumeBand(tier, goal);
   const activeTrend = trends.find((t) => t.exerciseName === selectedLift) ?? trends[0] ?? null;
   const hasAnyVolume = volume !== null && Object.values(volume).some((v) => v > 0);
+  const chartPoints = useMemo<TrendChartPoint[]>(
+    () => activeTrend?.points.map((p) => ({ t: p.completedAt, value: p.ewma })) ?? [],
+    [activeTrend],
+  );
 
   if (!hasAnyVolume && trends.length === 0 && !deload) return null;
 
   return (
     <View style={styles.container}>
-      {deload && !deloadDismissed && (
-        <View style={styles.deloadCard} accessibilityRole="summary">
-          <View style={styles.deloadHeader}>
-            <Text style={styles.deloadTitle} maxFontSizeMultiplier={1.15}>
-              {deload.headline}
-            </Text>
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss deload suggestion"
-              hitSlop={8}
-              onPress={() => setDeloadDismissed(true)}
-            >
-              <Text style={styles.dismissText} maxFontSizeMultiplier={1.15}>
-                Skip
-              </Text>
-            </HapticPressable>
-          </View>
-          <Text style={styles.deloadReason} maxFontSizeMultiplier={1.15}>
-            {deload.reason}
-          </Text>
-          <Text style={styles.deloadProtocol} maxFontSizeMultiplier={1.15}>
-            {deload.protocol}
-          </Text>
-        </View>
+      {deload && (
+        <ProgressionNudge
+          title={deload.headline}
+          subtitle={deload.reason}
+          detail={deload.protocol}
+          dismissLabel="Skip"
+          onDismiss={onDismissDeload}
+          dismissAccessibilityLabel="Dismiss deload suggestion"
+        />
       )}
 
       {volume && hasAnyVolume && (
-        <View style={styles.card}>
-          <View style={styles.cardHead}>
-            <Text style={styles.cardTitle} maxFontSizeMultiplier={1.15}>
-              Weekly sets
-            </Text>
-            <Text style={styles.cardBadge} maxFontSizeMultiplier={1.15}>
-              {goal === 'loseFat' ? 'Cut · ' : ''}
-              {band.min}–{band.max} goal
-            </Text>
-          </View>
-          <View style={styles.bars}>
-            {MUSCLE_ORDER.map(({ key, label }) => {
-              const sets = Math.round((volume[key] ?? 0) * 10) / 10;
-              const pct = Math.min(100, Math.round((sets / Math.max(band.max, 1)) * 100));
-              const inSweetSpot = sets >= band.min;
-              return (
-                <View key={key} style={styles.barRow}>
-                  <Text style={styles.barLabel} maxFontSizeMultiplier={1.15}>
-                    {label}
-                  </Text>
-                  <View style={styles.barTrack}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        { width: `${pct}%` },
-                        inSweetSpot && styles.barFillSweetSpot,
-                      ]}
-                    />
-                  </View>
-                  <Text
-                    style={[styles.barCount, inSweetSpot && styles.barCountSweetSpot]}
-                    maxFontSizeMultiplier={1.15}
-                  >
-                    {sets % 1 === 0 ? sets : sets.toFixed(1)}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        </View>
+        <WeeklySetsCard volume={volume} min={band.min} max={band.max} cut={goal === 'loseFat'} />
       )}
 
       {activeTrend && (
@@ -168,108 +153,68 @@ export function ProgressionInsights({ userId, tier, goal, unit }: Props) {
             <Text style={styles.cardTitle} maxFontSizeMultiplier={1.15}>
               Strength trend
             </Text>
-            <View style={[styles.trendBadge, activeTrend.atPeak && styles.trendBadgeGold]}>
-              <Text
-                style={[styles.trendBadgeText, activeTrend.atPeak && styles.trendBadgeTextGold]}
-                maxFontSizeMultiplier={1.15}
-              >
-                {activeTrend.atPeak
-                  ? `Peak · ${Math.round(activeTrend.latestEwma)} ${unit}`
-                  : `${activeTrend.changePct >= 0 ? '+' : ''}${activeTrend.changePct}%`}
-              </Text>
-            </View>
           </View>
 
           {trends.length > 1 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              style={styles.chipScroll}
               contentContainerStyle={styles.chips}
             >
-              {trends.map((item) => {
-                const selected = item.exerciseName === activeTrend.exerciseName;
-                return (
-                  <HapticPressable
-                    key={item.exerciseName}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => setSelectedLift(item.exerciseName)}
-                    style={[styles.chip, selected && styles.chipSelected]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.chipText, selected && styles.chipTextSelected]}
-                      maxFontSizeMultiplier={1.1}
-                    >
-                      {item.exerciseName}
-                    </Text>
-                  </HapticPressable>
-                );
-              })}
+              {trends.map((item) => (
+                <LiftChip
+                  key={item.exerciseName}
+                  name={item.exerciseName}
+                  selected={item.exerciseName === activeTrend.exerciseName}
+                  onPress={() => onSelectLift(item.exerciseName)}
+                />
+              ))}
             </ScrollView>
           )}
 
-          <TrendSparkline
-            trend={activeTrend}
-            lineColor={activeTrend.atPeak ? colors.gold : colors.primary}
-            dotColor={colors.brandAccent}
+          <TrendChart
+            style={styles.chart}
+            points={chartPoints}
+            unit={unit}
+            title="Estimated max"
+            now={now}
+            formatValue={(v) => String(Math.round(v))}
           />
-          <Text style={styles.trendCaption} maxFontSizeMultiplier={1.15}>
-            Estimated max: {Math.round(activeTrend.latestEwma)} {unit} (smoothed across{' '}
-            {activeTrend.points.length} sessions)
-          </Text>
         </View>
       )}
     </View>
   );
 }
 
-function TrendSparkline({
-  trend,
-  lineColor,
-  dotColor,
-}: {
-  trend: ExerciseTrendSummary;
-  lineColor: string;
-  dotColor: string;
-}) {
-  const values = trend.points.flatMap((p) => [p.rawE1rm, p.ewma]);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = Math.max(max - min, 1);
-
-  const xAt = (i: number) =>
-    CHART_PAD + (i / Math.max(trend.points.length - 1, 1)) * (CHART_W - CHART_PAD * 2);
-  const yAt = (v: number) => CHART_H - CHART_PAD - ((v - min) / span) * (CHART_H - CHART_PAD * 2);
-
-  const ewmaLine = trend.points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.ewma).toFixed(1)}`).join(' ');
-
+/** One lift in the selector: brand gradient with a sheen when selected, light glass otherwise. */
+function LiftChip({ name, selected, onPress }: { name: string; selected: boolean; onPress: () => void }) {
+  const styles = useThemedStyles(createStyles);
+  const { colors } = useTheme();
   return (
-    <View style={{ alignItems: 'center', marginTop: 10 }}>
-      <Svg width="100%" height={CHART_H} viewBox={`0 0 ${CHART_W} ${CHART_H}`}>
-        <Polyline
-          points={ewmaLine}
-          fill="none"
-          stroke={lineColor}
-          strokeWidth={3}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {trend.points.map((p, i) => (
-          <Circle
-            key={`${p.workoutId}-${i}`}
-            cx={xAt(i)}
-            cy={yAt(p.rawE1rm)}
-            r={3.5}
-            fill={dotColor}
-          />
-        ))}
-      </Svg>
-    </View>
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={name}
+      onPress={onPress}
+      style={({ pressed }) => [styles.chipOuter, pressed && styles.chipPressed]}
+    >
+      {selected ? (
+        <LinearGradient colors={colors.brandGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.chip}>
+          <Text numberOfLines={1} style={[styles.chipText, styles.chipTextSelected]} maxFontSizeMultiplier={1.1}>
+            {name}
+          </Text>
+        </LinearGradient>
+      ) : (
+        <View style={[styles.chip, styles.chipPlain]}>
+          <Text numberOfLines={1} style={styles.chipText} maxFontSizeMultiplier={1.1}>
+            {name}
+          </Text>
+        </View>
+      )}
+    </HapticPressable>
   );
 }
-
-const useStyles = () => useThemedStyles(createStyles);
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
@@ -300,112 +245,20 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12.5,
       color: colors.icon,
     },
-    bars: { marginTop: 12, gap: 8 },
-    barRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    barLabel: {
-      width: 72,
-      fontFamily: fonts.medium,
-      fontSize: 13.5,
-      color: colors.text,
-    },
-    barTrack: {
-      flex: 1,
-      height: 10,
-      borderRadius: 5,
-      overflow: 'hidden',
-      backgroundColor: colors.tile,
-    },
-    barFill: {
-      height: '100%',
-      borderRadius: 5,
-      backgroundColor: colors.primary,
-    },
-    barFillSweetSpot: { backgroundColor: colors.gold },
-    barCount: {
-      width: 30,
-      textAlign: 'right',
-      fontFamily: fonts.semiBold,
-      fontSize: 13,
-      color: colors.icon,
-    },
-    barCountSweetSpot: { color: colors.goldText },
-    trendBadge: {
-      paddingVertical: 4,
-      paddingHorizontal: 10,
-      borderRadius: 999,
-      backgroundColor: colors.tile,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-    },
-    trendBadgeGold: {
-      backgroundColor: colors.goldTint,
-      borderColor: colors.goldBorder,
-      boxShadow: colors.goldShadow,
-    },
-    trendBadgeText: {
-      fontFamily: fonts.semiBold,
-      fontSize: 12.5,
-      color: colors.text,
-    },
-    trendBadgeTextGold: { color: colors.goldText },
-    chips: { marginTop: 10, gap: 6, paddingRight: 4 },
+    chipScroll: { marginTop: 12, marginHorizontal: -16 },
+    chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 4 },
+    chipOuter: { borderRadius: 13, borderCurve: 'continuous' },
+    chipPressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
     chip: {
-      maxWidth: 160,
-      paddingVertical: 5,
-      paddingHorizontal: 10,
-      borderRadius: 999,
-      backgroundColor: colors.tile,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
-    },
-    chipSelected: {
-      backgroundColor: colors.brandTint,
-      borderColor: colors.brandBorder,
-    },
-    chipText: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
-    chipTextSelected: { color: colors.brandAccent, fontFamily: fonts.semiBold },
-    trendCaption: {
-      marginTop: 4,
-      fontFamily: fonts.medium,
-      fontSize: 12.5,
-      color: colors.icon,
-    },
-    deloadCard: {
-      padding: 16,
-      borderRadius: 22,
+      maxWidth: 190,
+      overflow: 'hidden',
+      paddingVertical: 8,
+      paddingHorizontal: 13,
+      borderRadius: 13,
       borderCurve: 'continuous',
-      backgroundColor: colors.goldTint,
-      borderWidth: 1,
-      borderColor: colors.goldBorder,
-      boxShadow: colors.goldShadow,
-      gap: 4,
     },
-    deloadHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
-    },
-    deloadTitle: {
-      fontFamily: fonts.display,
-      fontSize: 17,
-      color: colors.goldText,
-    },
-    dismissText: {
-      fontFamily: fonts.semiBold,
-      fontSize: 13,
-      color: colors.goldText,
-    },
-    deloadReason: {
-      fontFamily: fonts.medium,
-      fontSize: 13.5,
-      lineHeight: 19,
-      color: colors.text,
-    },
-    deloadProtocol: {
-      fontFamily: fonts.semiBold,
-      fontSize: 12.5,
-      lineHeight: 18,
-      color: colors.goldText,
-    },
+    chipPlain: { backgroundColor: colors.tile },
+    chipText: { fontFamily: fonts.semiBold, fontSize: 13, letterSpacing: -0.1, color: colors.icon },
+    chipTextSelected: { color: '#FFFFFF' },
+    chart: { marginTop: 14 },
   });

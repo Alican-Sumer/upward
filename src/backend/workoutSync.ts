@@ -265,6 +265,8 @@ async function pullRoutines(db: Firestore, uid: string, current: () => boolean) 
         nameSnapshot: stringField(exercise.nameSnapshot, 'nameSnapshot', snapshot.id),
         targetSets: numberField(exercise.targetSets, 'targetSets', snapshot.id),
         targetReps: stringField(exercise.targetReps, 'targetReps', snapshot.id),
+        // Optional: routines synced before per-exercise rest have none (the advised rest).
+        ...(typeof exercise.restSeconds === 'number' ? { restSeconds: exercise.restSeconds } : {}),
       })),
       createdAt: timestampMillis(data.createdAt, 'createdAt', snapshot.id),
       updatedAt: timestampMillis(data.updatedAt, 'updatedAt', snapshot.id),

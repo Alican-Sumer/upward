@@ -11,7 +11,7 @@ import { FlameIcon } from '../common/Flame';
 import { HEART_RED, KudosHeart, type KudosHeartHandle } from '../social/KudosHeart';
 import { HapticPressable } from '../common/HapticPressable';
 import { MemberAvatar } from '../common/MemberAvatar';
-import { useMemberPhoto } from '../../backend/profile';
+import { primeMember, useMemberPhoto } from '../../backend/profile';
 import { OverscrollBackdrop, useBrandRefresh } from '../common/PullRefresh';
 import { setSocialEnabled } from '../../backend/social';
 import {
@@ -415,12 +415,21 @@ export type ActionProps = {
 };
 
 /** Where a post links to: the poster's profile (or your own) and the post's page. */
-export function postLinks(post: { id: string; ownerUid: string }, myUid: string | undefined) {
+export function postLinks(
+  post: { id: string; ownerUid: string; ownerName?: string },
+  myUid: string | undefined,
+) {
   return {
-    onProfile: () =>
-      post.ownerUid === myUid
-        ? router.navigate('/profile')
-        : router.push({ pathname: '/user/[uid]', params: { uid: post.ownerUid } }),
+    onProfile: () => {
+      if (post.ownerUid === myUid) {
+        router.navigate('/profile');
+        return;
+      }
+      // Their avatar on the card has usually cached the whole profile already; the name on
+      // the post fills in only what isn't, so the profile opens with a name at once.
+      if (post.ownerName) primeMember(post.ownerUid, { displayName: post.ownerName }, { fill: true });
+      router.push({ pathname: '/user/[uid]', params: { uid: post.ownerUid } });
+    },
     onOpen: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
     onComments: () => router.push({ pathname: '/post/[id]', params: { id: post.id } }),
   };

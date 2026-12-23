@@ -4,6 +4,7 @@ import * as Crypto from 'expo-crypto';
 import type { PartyMember, PastExercise, PastWorkout } from './myWorkoutsData';
 import { type Exercise, MY_ROUTINES, type Routine } from './routines';
 import { EXERCISES } from './exerciseLibrary';
+import { cleanRestSeconds } from './restTimer';
 import { localDayKey } from './workoutDays';
 import type { ThemePreference } from './theme';
 
@@ -31,6 +32,20 @@ export const LOCAL_USER_ID = 'local';
 
 const DATABASE_VERSION = 9;
 const exercisesByName = new Map(EXERCISES.map((exercise) => [exercise.name.toLowerCase(), exercise]));
+
+/**
+ * A routine's exercises as stored (JSON in `routines.exercises`). Routines saved before rest
+ * could be set have no `restSeconds` and keep none, so they follow the advised rest; a bad
+ * stored value is dropped rather than trusted.
+ */
+export function parseStoredRoutineExercises(json: string): Exercise[] {
+  const parsed: unknown = JSON.parse(json);
+  if (!Array.isArray(parsed)) return [];
+  return (parsed as Exercise[]).map(({ restSeconds, ...exercise }) => {
+    const rest = cleanRestSeconds(restSeconds);
+    return rest === undefined ? exercise : { ...exercise, restSeconds: rest };
+  });
+}
 
 let database: Promise<SQLiteDatabase> | null = null;
 let activeUserId: string | null = null;
@@ -65,6 +80,7 @@ async function migrate(handle: SQLiteDatabase) {
   const row = await handle.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
   if (version >= DATABASE_VERSION) return;
+  const fresh = version === 0;
 
   if (version === 0) {
     await handle.execAsync(`
@@ -115,9 +131,10 @@ async function migrate(handle: SQLiteDatabase) {
   }
 
   if (version === 3) {
-    // The starter routines become ordinary saved ones, so the user can delete them. They're
-    // dated at the epoch so anything the user saves always lists ahead of them.
-    for (const [i, routine] of MY_ROUTINES.entries()) {
+    // Installs from before personalized plans got these starter routines as ordinary saved
+    // ones (dated at the epoch, so anything saved lists ahead of them). A fresh install starts
+    // empty instead: its routines come from the plan built from onboarding.
+    for (const [i, routine] of (fresh ? [] : MY_ROUTINES).entries()) {
       const sets = routine.exercises.reduce((sum, exercise) => sum + exercise.sets, 0);
       await handle.runAsync(
         'INSERT INTO routines (user_id, name, summary, session, exercises, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -551,7 +568,7 @@ async function queueRoutine(
     updated_at: number;
   }>('SELECT * FROM routines WHERE id = ?', routineId);
   if (!row?.sync_id) throw new Error(`Routine ${routineId} has no sync identifier.`);
-  const exercises = JSON.parse(row.exercises) as Exercise[];
+  const exercises = parseStoredRoutineExercises(row.exercises);
   await queueSyncWrite(
     handle,
     userId,
@@ -576,6 +593,8 @@ async function queueRoutine(
         order,
         targetSets: exercise.sets,
         targetReps: exercise.reps,
+        // Only when the user set one: absent means the advised rest, on every device.
+        ...(exercise.restSeconds !== undefined ? { restSeconds: exercise.restSeconds } : {}),
       })),
     },
     row.updated_at,
@@ -963,6 +982,7 @@ export async function applyRemoteRoutine(
       nameSnapshot: string;
       targetSets: number;
       targetReps: string;
+      restSeconds?: number;
     }[];
     createdAt: number;
     updatedAt: number;
@@ -979,12 +999,16 @@ export async function applyRemoteRoutine(
       );
       return;
     }
-    const exercises: Exercise[] = routine.exercises.map((exercise) => ({
-      ...(typeof exercise.exerciseId === 'string' ? { id: exercise.exerciseId } : {}),
-      name: exercise.nameSnapshot,
-      sets: exercise.targetSets,
-      reps: exercise.targetReps,
-    }));
+    const exercises: Exercise[] = routine.exercises.map((exercise) => {
+      const rest = cleanRestSeconds(exercise.restSeconds);
+      return {
+        ...(typeof exercise.exerciseId === 'string' ? { id: exercise.exerciseId } : {}),
+        name: exercise.nameSnapshot,
+        sets: exercise.targetSets,
+        reps: exercise.targetReps,
+        ...(rest !== undefined ? { restSeconds: rest } : {}),
+      };
+    });
     await handle.runAsync(
       `INSERT INTO routines
         (user_id, name, summary, session, exercises, created_at, sync_id, updated_at)
@@ -1122,6 +1146,24 @@ export async function logSet(
   });
   notifyWorkoutDataChanged();
   return setId;
+}
+
+/** Records (or with null, clears) the effort rating on a set already logged, e.g. from a Live Activity. */
+export async function updateSetRir(setId: number, rir: number | null, userId = activeUserId ?? LOCAL_USER_ID) {
+  const handle = await db();
+  let changed = false;
+  await writeTransaction(handle, async () => {
+    const value = typeof rir === 'number' && Number.isFinite(rir) ? Math.min(5, Math.max(0, rir)) : null;
+    const result = await handle.runAsync(
+      'UPDATE workout_sets SET rir = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+      value, Date.now(), setId, userId,
+    );
+    if (result.changes === 0) return;
+    changed = true;
+    await queueSet(handle, setId, userId);
+  });
+  if (changed) notifyWorkoutDataChanged();
+  return changed;
 }
 
 /** Removes logged sets, e.g. when an exercise is deleted mid-workout. */
@@ -1453,24 +1495,42 @@ export async function importWorkoutsFromCsv(
 export async function persistRoutine(
   routine: { name: string; summary: string; session: string; exercises: Exercise[] },
   userId = activeUserId ?? LOCAL_USER_ID,
+  /** When it was made, which sets its place in the list (newest first). Defaults to now. */
+  createdAt?: number,
+  /**
+   * A fixed sync id, for routines that must exist once however often they're added (a plan's
+   * routines: the same id on every device, so copies collapse when they sync). If a routine
+   * with it is already stored, nothing changes and its row id comes back.
+   */
+  syncId?: string,
 ) {
   const handle = await db();
   let rowId = 0;
   await writeTransaction(handle, async () => {
-    const now = Date.now();
+    const now = createdAt ?? Date.now();
     const result = await handle.runAsync(
       `INSERT INTO routines
         (user_id, name, summary, session, exercises, created_at, sync_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, sync_id) DO NOTHING`,
       userId,
       routine.name,
       routine.summary,
       routine.session,
       JSON.stringify(routine.exercises),
       now,
-      Crypto.randomUUID(),
+      syncId ?? Crypto.randomUUID(),
       now,
     );
+    if (result.changes === 0) {
+      const existing = await handle.getFirstAsync<{ id: number }>(
+        'SELECT id FROM routines WHERE user_id = ? AND sync_id = ?',
+        userId,
+        syncId ?? '',
+      );
+      rowId = existing?.id ?? 0;
+      return;
+    }
     rowId = result.lastInsertRowId;
     await queueRoutine(handle, rowId, userId);
   });
@@ -1536,7 +1596,7 @@ export async function loadSavedRoutines(userId = activeUserId ?? LOCAL_USER_ID):
         day: 'numeric',
       })}`,
     session: row.session,
-    exercises: JSON.parse(row.exercises) as Exercise[],
+    exercises: parseStoredRoutineExercises(row.exercises),
   }));
 }
 

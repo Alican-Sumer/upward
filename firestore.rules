@@ -542,17 +542,33 @@ service cloud.firestore {
         return prefs is map
           && prefs.keys().hasOnly([
             'enabled', 'followRequests', 'newFollowers', 'comments', 'kudos',
-            'partyInvites', 'partyUpdates', 'workoutReminders'
+            'partyInvites', 'friendTraining', 'restTimer', 'achievements', 'weeklyGoal',
+            'weeklyRecap', 'coaching',
+            // Legacy: the old "party starting" switch (kept in step with partyInvites).
+            'partyUpdates', 'workoutReminders'
           ])
           && prefs.values().hasOnly([true, false]);
       }
 
       allow read, delete: if owns(uid);
-      allow create, update: if owns(uid)
+      // mutedUntil ({friendUid: ms}, "mute for today") is the server's (muteFriendToday): it
+      // may be on the doc, but a client write can't add or change it.
+      allow create: if owns(uid)
         && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt'])
         && (!('tokens' in request.resource.data) || validTokens(request.resource.data.tokens))
         && (!('prefs' in request.resource.data) || validPrefs(request.resource.data.prefs))
         && request.resource.data.updatedAt == request.time;
+      allow update: if owns(uid)
+        && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt', 'mutedUntil'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['mutedUntil'])
+        && (!('tokens' in request.resource.data) || validTokens(request.resource.data.tokens))
+        && (!('prefs' in request.resource.data) || validPrefs(request.resource.data.prefs))
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // Push rate limits and fold windows (functions/src/notifications.ts): server only.
+    match /pushState/{uid}/{document=**} {
+      allow read, write: if false;
     }
 
     match /users/{uid} {

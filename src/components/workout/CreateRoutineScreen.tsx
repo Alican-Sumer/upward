@@ -22,8 +22,16 @@ import { lastSetup, rememberSetup } from '../../lastSetup';
 import { EXERCISES, type LibraryExercise, type MuscleGroup } from '../../exerciseLibrary';
 import { ExercisePicker } from './ExercisePicker';
 import { HapticPressable } from '../common/HapticPressable';
-import { CheckIcon, ChevronLeftIcon, CloseIcon, MinusIcon, PlusIcon } from '../common/icons';
+import { CheckIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MinusIcon, PlusIcon } from '../common/icons';
 import { type Exercise, moveItem, type Routine, savedRoutineRow } from '../../routines';
+import {
+  cleanRestSeconds,
+  defaultRestSeconds,
+  formatRest,
+  REST_STEP_SECONDS,
+  ROUTINE_REST_MAX_SECONDS,
+  ROUTINE_REST_MIN_SECONDS,
+} from '../../restTimer';
 import { refreshSavedRoutines, saveRoutine } from '../../savedRoutines';
 import { getWorkoutDataUser, updateStoredRoutine } from '../../workoutHistory';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
@@ -67,6 +75,8 @@ type Entry = {
    * user changes the number.
    */
   rawReps?: string;
+  /** Rest between sets the user picked. Unset follows the advised rest for the exercise. */
+  restSeconds?: number;
 };
 
 const UNITS: readonly string[] = ['reps', 's', 'min', 'm'];
@@ -116,16 +126,30 @@ function fromExercise(exercise: Exercise): Entry {
     unit: simple && simple[2] && UNITS.includes(simple[2]) ? (simple[2] as Unit) : 'reps',
     custom: !library,
     rawReps: simple ? undefined : exercise.reps,
+    restSeconds: cleanRestSeconds(exercise.restSeconds),
   };
 }
 
-function toExercise({ exercise, sets, amount, unit, custom, rawReps }: Entry): Exercise {
+function toExercise({ exercise, sets, amount, unit, custom, rawReps, restSeconds }: Entry): Exercise {
   return {
     ...(custom ? {} : { id: exercise.id }),
     name: exercise.name,
     sets,
     reps: rawReps ?? (unit === 'reps' ? String(amount) : `${amount} ${unit}`),
+    ...(restSeconds !== undefined ? { restSeconds } : {}),
   };
+}
+
+/** "Rest 2:00, advised" for VoiceOver: minutes and seconds in words. */
+function restWords(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return [
+    minutes > 0 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : '',
+    rest > 0 ? `${rest} seconds` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** The setup a routine was built for, from the end of its summary ("4 exercises · Home Gym"). */
@@ -714,8 +738,10 @@ function EntryCard({
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const { exercise, sets, amount, unit, custom, rawReps } = entry;
+  const { exercise, sets, amount, unit, custom, rawReps, restSeconds } = entry;
   const step = UNIT_STEP[unit];
+  // What the timer will use: the user's pick, or the advice for this exercise and rep target.
+  const advised = defaultRestSeconds(toExercise({ ...entry, restSeconds: undefined }));
   return (
     <View style={styles.entry}>
       <View style={styles.entryTop}>
@@ -811,6 +837,106 @@ function EntryCard({
           step={step}
           onChange={(value) => onChange({ amount: value, rawReps: undefined })}
         />
+      </View>
+      <RestStepper
+        seconds={restSeconds ?? advised}
+        advised={advised}
+        custom={restSeconds !== undefined && restSeconds !== advised}
+        // Landing back on the advice stores nothing, so it keeps following the rep target.
+        onChange={(value) => onChange({ restSeconds: value === advised ? undefined : value })}
+        onReset={() => onChange({ restSeconds: undefined })}
+      />
+    </View>
+  );
+}
+
+/** Rest between sets for one exercise: 15 s steps from 0:30 to 5:00, starting on the advice. */
+function RestStepper({
+  seconds,
+  advised,
+  custom,
+  onChange,
+  onReset,
+}: {
+  seconds: number;
+  advised: number;
+  /** Set by the user to something other than the advised rest. */
+  custom: boolean;
+  onChange: (seconds: number) => void;
+  onReset: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const min = ROUTINE_REST_MIN_SECONDS;
+  const max = ROUTINE_REST_MAX_SECONDS;
+  const nudge = (delta: number) => onChange(Math.min(max, Math.max(min, seconds + delta)));
+  return (
+    <View style={styles.rest}>
+      <View
+        style={styles.restInfo}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Rest between sets"
+        accessibilityValue={{ text: `${restWords(seconds)}${custom ? '' : ', advised'}` }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) =>
+          nudge(e.nativeEvent.actionName === 'increment' ? REST_STEP_SECONDS : -REST_STEP_SECONDS)
+        }
+      >
+        <ClockIcon color={colors.brandAccent} size={18} />
+        <View style={styles.restText}>
+          <Text style={styles.restLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            Rest {formatRest(seconds * 1000)}
+          </Text>
+          <Text style={styles.restHint} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {custom ? `Advised ${formatRest(advised * 1000)}` : 'Advised for this exercise'}
+          </Text>
+        </View>
+      </View>
+      {custom && (
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel={`Reset rest to the advised ${restWords(advised)}`}
+          hitSlop={6}
+          onPress={onReset}
+          style={({ pressed }) => [styles.restReset, pressed && styles.pressedSmall]}
+        >
+          <Text style={styles.restResetText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            Reset
+          </Text>
+        </HapticPressable>
+      )}
+      <View style={styles.restControls}>
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel="Less rest"
+          accessibilityState={{ disabled: seconds <= min }}
+          disabled={seconds <= min}
+          hitSlop={6}
+          onPress={() => nudge(-REST_STEP_SECONDS)}
+          style={({ pressed }) => [
+            styles.miniButton,
+            seconds <= min && styles.miniButtonDisabled,
+            pressed && styles.pressedSmall,
+          ]}
+        >
+          <MinusIcon color={colors.brandAccent} />
+        </HapticPressable>
+        <HapticPressable
+          accessibilityRole="button"
+          accessibilityLabel="More rest"
+          accessibilityState={{ disabled: seconds >= max }}
+          disabled={seconds >= max}
+          hitSlop={6}
+          onPress={() => nudge(REST_STEP_SECONDS)}
+          style={({ pressed }) => [
+            styles.miniButton,
+            seconds >= max && styles.miniButtonDisabled,
+            pressed && styles.pressedSmall,
+          ]}
+        >
+          <PlusIcon color={colors.brandAccent} />
+        </HapticPressable>
       </View>
     </View>
   );
@@ -1135,6 +1261,24 @@ function createStyles(colors: ThemeColors) {
   miniButtonDisabled: { opacity: 0.4 },
   miniValue: { fontFamily: fonts.semiBold, fontSize: 18, color: colors.text },
   miniValueText: { flexShrink: 1, marginHorizontal: 6, fontSize: 15 },
+  rest: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    paddingVertical: 8,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: 16,
+    backgroundColor: colors.tile,
+  },
+  restInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  restText: { flex: 1, gap: 1 },
+  restLabel: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.text },
+  restHint: { fontFamily: fonts.medium, fontSize: 12, color: colors.icon },
+  restReset: { paddingHorizontal: 6, paddingVertical: 4 },
+  restResetText: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.brandAccent },
+  restControls: { flexDirection: 'row', gap: 8 },
   reorder: { flexDirection: 'row', gap: 6 },
   chevronUp: { transform: [{ rotate: '90deg' }] },
   chevronDown: { transform: [{ rotate: '-90deg' }] },

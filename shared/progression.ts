@@ -4,6 +4,7 @@
 import {
   equipmentKindOf,
   floorToStep,
+  roundToStep,
   type EquipmentStepProfile,
   stepForEquipment,
   type TrainingLocation,
@@ -84,7 +85,8 @@ export function selectProgressionMode(params: {
   if (params.tier === 'beginner' && compound && kind === 'barbell') {
     return 'linear';
   }
-  if (params.goal === 'buildStrength' && compound && lowRep) {
+  // RIR-led loading needs trustworthy effort ratings, so beginners stay on rep-based progression.
+  if (params.goal === 'buildStrength' && compound && lowRep && params.tier !== 'beginner') {
     return 'rirAutoregulated';
   }
   return 'dynamicDouble';
@@ -212,6 +214,40 @@ function fmtWeight(weight: number, unit: WeightUnit): string {
   return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} ${unit}`;
 }
 
+// Plate and dumbbell grids gyms commonly use, finest last. A logged weight that isn't on the
+// default step's grid (a 12 kg or 22 kg dumbbell where the default step is 2.5 kg) tells us
+// the gym's real grid, so the next weight is the next one that actually exists.
+const GRID_STEPS: Record<WeightUnit, number[]> = { kg: [2.5, 2, 1.25, 1, 0.5], lb: [5, 2.5, 1.25] };
+
+function onGrid(weight: number, step: number): boolean {
+  const q = weight / step;
+  return Math.abs(q - Math.round(q)) < 1e-6;
+}
+
+/** The increment that fits the weight the lifter actually used. */
+function gridStepFor(weight: number, step: number, unit: WeightUnit): number {
+  if (step <= 0 || onGrid(weight, step)) return step;
+  return GRID_STEPS[unit].find((candidate) => candidate <= step && onGrid(weight, candidate)) ?? step;
+}
+
+/** A lighter load: the nearest real increment to `raw`, always below `from` (0 if none). */
+function snapDown(raw: number, from: number, step: number): number {
+  if (step <= 0) {
+    const rounded = Math.round(raw * 10) / 10;
+    return rounded < from ? rounded : 0;
+  }
+  const snapped = roundToStep(raw, step);
+  if (snapped < from) return snapped;
+  const below = Math.round((from - step) * 10) / 10;
+  return below > 0 ? below : 0;
+}
+
+/** Past this many reps a bodyweight set stops being a good growth stimulus (blueprint: ~5–30). */
+const BODYWEIGHT_REP_CAP = 30;
+
+/** Shown when short sleep holds a compound lift (see evaluateSleepReadiness). */
+const SLEEP_HOLD_REASON = 'Short sleep lately — holding steady today protects your progress.';
+
 function fmtDelta(delta: number, unit: WeightUnit): string {
   return `+${Number.isInteger(delta) ? delta : delta.toFixed(1)} ${unit}`;
 }
@@ -232,6 +268,8 @@ export function recommendNextSet(params: {
   location?: TrainingLocation;
   equipmentProfile?: Partial<EquipmentStepProfile>;
   defaultWeight: number;
+  /** Short sleep lately (evaluateSleepReadiness): compound lifts hold instead of climbing. */
+  lowReadiness?: boolean;
 }): ProgressionRecommendation {
   const {
     exerciseName,
@@ -245,13 +283,16 @@ export function recommendNextSet(params: {
     location,
     equipmentProfile,
     defaultWeight,
+    lowReadiness = false,
   } = params;
 
   const cfg = TIER_CONFIG[tier];
   const mode = selectProgressionMode({ tier, goal, exerciseName, equipment, repRange });
   const targetRir = targetRirFor({ tier, goal, exerciseName });
-  const step = stepForEquipment(equipment, unit, equipmentProfile, location);
+  const defaultStep = stepForEquipment(equipment, unit, equipmentProfile, location);
   const effectiveRange: RepRange = repRange ?? { min: 8, max: 12 };
+  // Beginners' effort ratings are noisy (blueprint RIR weight 0.20): reps decide, RIR doesn't.
+  const trustRir = tier !== 'beginner';
 
   const lastSession = sessions[0];
   const prevSession = sessions[1];
@@ -277,11 +318,41 @@ export function recommendNextSet(params: {
   const lastWeight = convertWeight(lastSetRaw.weight, lastSetRaw.weightUnit, unit);
   const lastReps = lastSetRaw.reps;
   const hasRir = typeof lastSetRaw.rir === 'number' && Number.isFinite(lastSetRaw.rir);
-  const usedRir = hasRir ? clampRir(lastSetRaw.rir as number) : targetRir;
+  // Beginners' ratings are collected but not trusted yet (blueprint "shadow mode"), so their
+  // projections assume the target effort, like a set logged without a rating.
+  const usedRir = hasRir && tier !== 'beginner' ? clampRir(lastSetRaw.rir as number) : targetRir;
   const refE1rm = computeE1rm(lastWeight, lastReps, usedRir);
+  const step = gridStepFor(lastWeight, defaultStep, unit);
 
   // Bodyweight / bands / zero-step equipment always progresses by reps.
   if (step <= 0 || lastWeight <= 0) {
+    // Sleep shield: a bodyweight compound (pull-ups, dips) repeats last time's reps.
+    if (lowReadiness && isCompoundExercise(exerciseName)) {
+      return {
+        action: 'hold',
+        mode: 'dynamicDouble',
+        weight: lastWeight,
+        reps: lastReps,
+        targetRir,
+        headline: `Match ${lastReps} reps`,
+        reason: SLEEP_HOLD_REASON,
+        celebrate: false,
+        referenceE1rm: null,
+      };
+    }
+    if (lastReps >= BODYWEIGHT_REP_CAP) {
+      return {
+        action: 'hold',
+        mode: 'dynamicDouble',
+        weight: lastWeight,
+        reps: BODYWEIGHT_REP_CAP,
+        targetRir,
+        headline: `Match ${BODYWEIGHT_REP_CAP} reps`,
+        reason: `${lastReps} reps is plenty. To keep growing, add weight or try a harder variation.`,
+        celebrate: false,
+        referenceE1rm: null,
+      };
+    }
     const nextReps = lastReps + 1;
     const hitFloor = lastReps >= effectiveRange.min;
     return {
@@ -294,26 +365,68 @@ export function recommendNextSet(params: {
       reason: hitFloor
         ? `Solid ${lastReps} reps last time. Adding 1 rep keeps tension climbing.`
         : `Let’s lock in ${lastReps} clean reps before pushing higher.`,
-      celebrate: hitFloor,
+      celebrate: false,
       referenceE1rm: null,
+    };
+  }
+
+  // Below the floor right after a load jump, or below it but gaining reps at the same weight,
+  // is rebuilding, not failing: keep climbing a rep at a time instead of holding or resetting.
+  const prevSameSet = prevSession?.sets.find((s) => s.setNumber === setNumber);
+  const prevWeight = prevSameSet ? convertWeight(prevSameSet.weight, prevSameSet.weightUnit, unit) : null;
+  const justJumped = prevWeight !== null && lastWeight > prevWeight;
+  const gainingReps = prevWeight !== null && prevWeight === lastWeight && prevSameSet !== undefined && lastReps > prevSameSet.reps;
+  if (
+    lastReps < effectiveRange.min &&
+    lastWeight > 0 &&
+    ((justJumped && lastReps >= effectiveRange.min - 3) || gainingReps) &&
+    !lowReadiness
+  ) {
+    const nextReps = lastReps + 1;
+    return {
+      action: 'addReps',
+      mode,
+      weight: lastWeight,
+      reps: nextReps,
+      targetRir,
+      headline: `Aim for ${nextReps} reps`,
+      reason: justJumped
+        ? `New weight! Build back up a rep at a time toward ${effectiveRange.min}.`
+        : `Up from ${prevSameSet?.reps} to ${lastReps} reps. Keep building toward ${effectiveRange.min}.`,
+      celebrate: false,
+      referenceE1rm: refE1rm,
     };
   }
 
   // Check if the lifter missed the rep floor (or vastly overshot effort) on this set.
   const missedFloor = lastReps < effectiveRange.min;
-  const effortTooHigh = hasRir && usedRir <= targetRir - 1.5;
+  const effortTooHigh = trustRir && hasRir && usedRir <= targetRir - 1.5;
 
   if (missedFloor || effortTooHigh) {
     const prevSetRaw = prevSession?.sets.find((s) => s.setNumber === setNumber);
     const prevMissed =
       prevSetRaw !== undefined &&
       (prevSetRaw.reps < effectiveRange.min ||
-        (typeof prevSetRaw.rir === 'number' && prevSetRaw.rir <= targetRir - 1.5));
+        (trustRir && typeof prevSetRaw.rir === 'number' && prevSetRaw.rir <= targetRir - 1.5));
 
-    // Two consecutive misses → gentle 5–10% local micro-reset.
+    // Two consecutive misses → gentle 5–10% local micro-reset, unless short sleep explains it
+    // (blueprint: resets only "absent acute illness or sleep deprivation").
+    if (prevMissed && lowReadiness) {
+      return {
+        action: 'hold',
+        mode,
+        weight: lastWeight,
+        reps: effectiveRange.min,
+        targetRir,
+        headline: `Hold ${fmtWeight(lastWeight, unit)}`,
+        reason: SLEEP_HOLD_REASON,
+        celebrate: false,
+        referenceE1rm: refE1rm,
+      };
+    }
     if (prevMissed) {
-      const resetWeight = floorToStep(lastWeight * 0.925, step);
-      const safeReset = resetWeight > 0 && resetWeight < lastWeight ? resetWeight : lastWeight;
+      const resetWeight = snapDown(lastWeight * 0.925, lastWeight, step);
+      const safeReset = resetWeight > 0 ? resetWeight : lastWeight;
       return {
         action: 'microReset',
         mode,
@@ -344,6 +457,22 @@ export function recommendNextSet(params: {
     };
   }
 
+  // Sleep shield: after short nights, a compound lift repeats last time's weight and reps
+  // instead of climbing. It never cuts weight, and isolation lifts progress as normal.
+  if (lowReadiness && isCompoundExercise(exerciseName)) {
+    return {
+      action: 'hold',
+      mode,
+      weight: lastWeight,
+      reps: lastReps,
+      targetRir,
+      headline: `Hold ${fmtWeight(lastWeight, unit)}`,
+      reason: SLEEP_HOLD_REASON,
+      celebrate: false,
+      referenceE1rm: refE1rm,
+    };
+  }
+
   // Goal = loseFat with slightly tougher effort: celebrate load retention.
   if (goal === 'loseFat' && lastReps < effectiveRange.max) {
     const nextReps = lastReps + 1;
@@ -361,18 +490,20 @@ export function recommendNextSet(params: {
   }
 
   const clearedCeiling = lastReps >= effectiveRange.max;
-  const rirAcceptable = !hasRir || usedRir >= targetRir - 0.5;
+  const rirAcceptable = !trustRir || !hasRir || usedRir >= targetRir - 0.5;
 
-  // Branch A: RIR-autoregulated strength progression (heavy low-rep compounds).
+  // Branch A: RIR-autoregulated strength progression (heavy low-rep compounds): the top of the
+  // rep target met at or under target effort.
   if (mode === 'rirAutoregulated' && clearedCeiling && hasRir && usedRir >= targetRir) {
     const rirDelta = usedRir - targetRir;
     const rawPct = Math.min(cfg.maxJumpPct, 0.015 + 0.04 * rirDelta * cfg.rirTrust);
     const maxAllowed = lastWeight * (1 + cfg.maxJumpPct);
     const snapped = floorToStep(Math.min(lastWeight * (1 + rawPct), maxAllowed), step);
-    const nextWeight = snapped > lastWeight ? snapped : lastWeight + step;
+    const nextWeight = snapped > lastWeight ? snapped : Math.round((lastWeight + step) * 10) / 10;
     const jumpPct = (nextWeight - lastWeight) / lastWeight;
 
-    if (jumpPct <= cfg.maxJumpPct + 1e-6 && nextWeight > lastWeight) {
+    // The blueprint's snapper allows the single smallest plate up to 1 point past the cap.
+    if (jumpPct <= cfg.maxJumpPct + 0.01 + 1e-6 && nextWeight > lastWeight) {
       const delta = nextWeight - lastWeight;
       return {
         action: 'increaseLoad',
@@ -390,15 +521,16 @@ export function recommendNextSet(params: {
 
   // Branch B: Cleared the top of the rep range (Linear or Dynamic Double Progression).
   if (clearedCeiling && rirAcceptable) {
-    const nextWeight = floorToStep(lastWeight + step, step);
+    const nextWeight = Math.round((lastWeight + step) * 10) / 10;
     const jumpPct = (nextWeight - lastWeight) / lastWeight;
-    const isDumbbell = equipmentKindOf(equipment) === 'dumbbell';
-    const maxJump = isDumbbell ? 0.15 : Math.max(cfg.maxJumpPct, 0.08);
     const projectedReps =
       refE1rm !== null ? projectRepsForLoad(refE1rm, nextWeight, targetRir) : effectiveRange.min;
+    // The blueprint extends e.g. 8–12 to ~13–15 reps before a big jump; past that, take it.
+    const bufferCap = effectiveRange.max + 3;
 
-    // Coarse-jump solver: if the smallest physical jump is too steep, add reps first.
-    if (jumpPct > maxJump || projectedReps < effectiveRange.min - 1) {
+    // Coarse-jump solver: if the smallest physical jump is too steep (>15%, or it projects
+    // below range min − 1), add reps first.
+    if ((jumpPct > MAX_COARSE_JUMP || projectedReps < effectiveRange.min - 1) && lastReps < bufferCap) {
       const bufferReps = lastReps + 1;
       return {
         action: 'addRepsCoarseBuffer',
@@ -452,14 +584,17 @@ export function recommendNextSet(params: {
     action: 'hold',
     mode,
     weight: lastWeight,
-    reps: lastReps,
+    reps: Math.min(lastReps, effectiveRange.max),
     targetRir,
-    headline: `Match ${lastReps} reps`,
+    headline: `Match ${Math.min(lastReps, effectiveRange.max)} reps`,
     reason: 'Last set was a grind — nail the same reps with smoother control today.',
     celebrate: false,
     referenceE1rm: refE1rm,
   };
 }
+
+/** The largest single load jump the double-progression solver takes before buffering reps. */
+const MAX_COARSE_JUMP = 0.15;
 
 export type IntraSessionBackOff = {
   suggestedWeight: number;
@@ -474,6 +609,8 @@ export type IntraSessionBackOff = {
  * rep floor by >= 2 reps). Recommends a 1-tap 5–10% load reduction snapped to equipment.
  */
 export function evaluateIntraSessionBackOff(params: {
+  /** Picks the longer rest bump for lower-body lifts. */
+  exerciseName?: string;
   firstSetReps: number;
   lastSetReps: number;
   lastSetWeight: number;
@@ -484,6 +621,7 @@ export function evaluateIntraSessionBackOff(params: {
   equipmentProfile?: Partial<EquipmentStepProfile>;
 }): IntraSessionBackOff | null {
   const {
+    exerciseName,
     firstSetReps,
     lastSetReps,
     lastSetWeight,
@@ -498,23 +636,23 @@ export function evaluateIntraSessionBackOff(params: {
   const repDropPct = (firstSetReps - lastSetReps) / firstSetReps;
   const missedByTwo = repRange !== null && lastSetReps <= repRange.min - 2;
 
-  if (repDropPct <= 0.3 && !missedByTwo) return null;
+  // A drop of 30% or more (normal set-to-set fatigue is 10–20%).
+  const collapsed = repDropPct >= 0.3 - 1e-9;
+  if (!collapsed && !missedByTwo) return null;
 
-  const step = stepForEquipment(equipment, unit, equipmentProfile, location);
-  const rawTarget = lastSetWeight * 0.9;
-  const snapped = step > 0 ? floorToStep(rawTarget, step) : Math.round(rawTarget * 10) / 10;
-  const suggestedWeight = snapped > 0 && snapped < lastSetWeight ? snapped : lastSetWeight;
-  if (suggestedWeight >= lastSetWeight) return null;
+  const step = gridStepFor(lastSetWeight, stepForEquipment(equipment, unit, equipmentProfile, location), unit);
+  const suggestedWeight = snapDown(lastSetWeight * 0.9, lastSetWeight, step);
+  if (suggestedWeight <= 0) return null;
 
   const actualDropPct = Math.round(((lastSetWeight - suggestedWeight) / lastSetWeight) * 100);
-  const isLower = bodyRegionOf(equipment ?? '') === 'lower';
+  const isLower = bodyRegionOf(exerciseName ?? '') === 'lower';
   return {
     suggestedWeight,
     dropPct: actualDropPct,
     suggestedRestBumpSeconds: isLower ? 60 : 30,
     headline: `Lighten to ${fmtWeight(suggestedWeight, unit)}?`,
     reason:
-      repDropPct > 0.3
+      collapsed
         ? `Reps dropped ${Math.round(repDropPct * 100)}% — a −${actualDropPct}% drop keeps the next set sharp.`
         : `That set was tough — dropping −${actualDropPct}% gets you back in your target zone.`,
   };
@@ -600,6 +738,8 @@ export function buildExerciseTrend(
   return points;
 }
 
+const FOUR_WEEKS_MS = 28 * 24 * 60 * 60 * 1000;
+
 export type ActiveDeloadRecommendation = {
   recommended: true;
   decliningLifts: string[];
@@ -628,13 +768,18 @@ export function evaluateSystemicFatigue(params: {
     const trend = buildExerciseTrend(sessions, unit, tier);
     if (trend.length < 3) continue;
 
-    const peak = Math.max(...trend.map((p) => p.rawE1rm));
+    // Blueprint: the latest session sits >= 4% under the 4-week rolling peak after two
+    // straight session-to-session drops.
+    const latest = trend[trend.length - 1];
+    const window = trend.filter((p) => latest.completedAt - p.completedAt <= FOUR_WEEKS_MS);
+    if (window.length < 3) continue;
+    const peak = Math.max(...window.map((p) => p.rawE1rm));
     if (peak <= 0) continue;
-    const recent = trend.slice(-2);
-    const allBelowThreshold = recent.every((p) => (peak - p.rawE1rm) / peak >= 0.04);
-    const trendingDown = recent[1].rawE1rm <= recent[0].rawE1rm;
+    const [a, b, c] = window.slice(-3);
+    const twoDrops = b.rawE1rm < a.rawE1rm && c.rawE1rm < b.rawE1rm;
+    const offPeak = (peak - latest.rawE1rm) / peak >= 0.04;
 
-    if (allBelowThreshold && trendingDown) {
+    if (offPeak && twoDrops) {
       decliningLifts.push(exerciseName);
     }
   }
@@ -647,7 +792,7 @@ export function evaluateSystemicFatigue(params: {
     setReductionPct: 50,
     loadReductionPct: 10,
     headline: 'Time for a recharge week?',
-    reason: `${decliningLifts.slice(0, 2).join(' & ')} dipped ≥4% over your last couple sessions.`,
+    reason: `${decliningLifts.slice(0, 2).join(' & ')} dropped two sessions in a row, ≥4% under their recent best.`,
     protocol: 'Keep your lifts & schedule · −50% sets · −10% weight · keep it smooth.',
   };
 }
@@ -681,10 +826,9 @@ export function evaluateLayoffEasing(params: {
   if (daysSinceLast <= 14) return null;
 
   const pct = daysSinceLast <= 21 ? 0.05 : daysSinceLast <= 35 ? 0.1 : 0.15;
-  const step = stepForEquipment(equipment, unit, equipmentProfile, location);
-  const raw = weight * (1 - pct);
-  const adjustedWeight = step > 0 ? floorToStep(raw, step) : Math.round(raw * 10) / 10;
-  if (adjustedWeight <= 0 || adjustedWeight >= weight) return null;
+  const step = gridStepFor(weight, stepForEquipment(equipment, unit, equipmentProfile, location), unit);
+  const adjustedWeight = snapDown(weight * (1 - pct), weight, step);
+  if (adjustedWeight <= 0) return null;
 
   const actualPct = Math.round(((weight - adjustedWeight) / weight) * 100);
   return {
@@ -716,7 +860,7 @@ export function evaluateSleepReadiness(recentSleepHours: number[] | null): Sleep
     return {
       lowReadiness: true,
       shortNights,
-      note: 'Short sleep lately — holding steady today protects your progress.',
+      note: SLEEP_HOLD_REASON,
     };
   }
   return { lowReadiness: false, shortNights, note: null };

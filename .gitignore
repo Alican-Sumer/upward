@@ -12,6 +12,7 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 functions/.env*
+functions/.secret.local
 functions/lib/
 functions/lib-scripts/
 

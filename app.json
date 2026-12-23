@@ -13,6 +13,9 @@
       "bundleIdentifier": "com.alicansumer.upward",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
       }
     },
     "android": {
@@ -65,12 +68,52 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "Upward reads your sex, birthday, height and weight from Apple Health to fill in your profile and set starting weights.",
+          "NSHealthShareUsageDescription": "Upward reads your sex, birthday, height and weight from Apple Health to fill in your profile and set starting weights, and your sleep so it can hold your targets steady after short nights.",
           "NSHealthUpdateUsageDescription": false,
           "background": false
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-widgets",
+        {
+          "widgets": [
+            {
+              "name": "UpwardWidget",
+              "displayName": "Upward",
+              "description": "Your streak, today's workout and your week.",
+              "ios": {
+                "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge"],
+                "contentMarginsDisabled": true,
+                "initialLayout": "src/widgets/UpwardWidgets.tsx"
+              },
+              "android": null
+            },
+            {
+              "name": "UpwardWeekRing",
+              "displayName": "This week",
+              "description": "Workouts this week toward your target. Made for StandBy.",
+              "ios": {
+                "supportedFamilies": ["systemSmall"],
+                "contentMarginsDisabled": true,
+                "initialLayout": "src/widgets/UpwardWidgets.tsx"
+              },
+              "android": null
+            },
+            {
+              "name": "UpwardLock",
+              "displayName": "Upward",
+              "description": "Your streak, this week's ring and your next workout.",
+              "ios": {
+                "supportedFamilies": ["accessoryInline", "accessoryCircular", "accessoryRectangular"],
+                "initialLayout": "src/widgets/UpwardWidgets.tsx"
+              },
+              "android": null
+            }
+          ]
+        }
+      ],
+      "./plugins/withNotificationService"
     ],
     "experiments": {
       "typedRoutes": true

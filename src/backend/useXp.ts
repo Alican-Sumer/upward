@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { levelForXp, type LevelProgress } from '../../shared/xp';
 import { useAuth } from '../components/providers/AuthProvider';
 import { getFirebaseServices } from './firebase';
-import { type PublicProfile, subscribeProfile } from './social';
+import { useMemberProfile } from './profile';
 import { recountXp } from './xpSync';
 
 export type ProfileLevel = LevelProgress & {
@@ -23,27 +23,20 @@ export type ProfileLevel = LevelProgress & {
 export function useProfileLevel(uid: string | null | undefined): ProfileLevel {
   const { user } = useAuth();
   const myUid = user?.uid ?? null;
-  const [state, setState] = useState<{ uid: string; profile: PublicProfile | null } | null>(null);
+  // The shared member cache: primed by search, lists and avatars, kept live while shown.
+  const cached = useMemberProfile(uid, !!myUid);
+  const profile = uid && myUid && cached?.complete && !cached.missing ? cached : null;
   const recounted = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!uid || !myUid) return;
-    return subscribeProfile(
-      uid,
-      (profile) => {
-        setState({ uid, profile });
-        if (profile && !profile.hasXp && uid !== myUid && recounted.current !== uid) {
-          recounted.current = uid;
-          recountXp(getFirebaseServices().functions, undefined, uid).catch((cause) =>
-            console.warn('Could not count XP', cause),
-          );
-        }
-      },
-      (cause) => console.warn('Could not load the profile level', cause),
+    if (!uid || !myUid || !profile || profile.hasXp !== false) return;
+    if (uid === myUid || recounted.current === uid) return;
+    recounted.current = uid;
+    recountXp(getFirebaseServices().functions, undefined, uid).catch((cause) =>
+      console.warn('Could not count XP', cause),
     );
-  }, [uid, myUid]);
+  }, [uid, myUid, profile]);
 
-  const profile = state && state.uid === uid ? state.profile : null;
   const xp = profile?.xp ?? 0;
   return {
     ...levelForXp(xp),

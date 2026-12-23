@@ -69,7 +69,8 @@ describe('pushSettings', () => {
   it('accepts a prefs-only document (no tokens yet)', async () => {
     await assertSucceeds(setDoc(doc(as('alice'), 'pushSettings/alice'), {
       prefs: { enabled: true, followRequests: true, newFollowers: true, comments: true, kudos: true,
-        partyInvites: true, partyUpdates: true, workoutReminders: false },
+        partyInvites: true, partyUpdates: true, workoutReminders: false, friendTraining: false,
+        restTimer: true, achievements: true, weeklyGoal: true, weeklyRecap: false, coaching: true },
       updatedAt: serverTimestamp(),
     }));
   });

@@ -23,6 +23,7 @@ import {
   workoutDate,
   workoutTotals,
 } from '../../myWorkoutsData';
+import { trainingPreferencesFrom } from '../../backend/trainingPlan';
 import { exportWorkoutHistoryFile } from '../../backend/workoutExport';
 import { deleteWorkout, loadWorkoutHistory } from '../../workoutHistory';
 import { dayKeyDate, workoutsOnDay } from '../../workoutDayLinks';
@@ -383,8 +384,8 @@ export function MyWorkoutsScreen() {
           {userId && (
             <ProgressionInsights
               userId={userId}
-              tier={profile?.experienceLevel ?? 'beginner'}
-              goal={profile?.goal ?? 'buildMuscle'}
+              tier={trainingPreferencesFrom(profile).experienceLevel}
+              goal={trainingPreferencesFrom(profile).goal}
               unit={profile?.weightUnit === 'lb' ? 'lb' : 'kg'}
             />
           )}

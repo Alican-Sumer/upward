@@ -14,11 +14,12 @@ import {
 import { AppState } from 'react-native';
 
 import { SPARK_PREVIEW } from '../../backend/firebase';
+import { scheduleFrom } from '../../backend/trainingPlan';
+import type { Weekday } from '../../../shared/contracts';
 import {
   DEFAULT_PUSH_PREFS,
   getPushPermission,
   openNotificationSettings,
-  pushUrlToPath,
   registerPushToken,
   requestPushPermission,
   savePushPrefs,
@@ -33,6 +34,9 @@ import {
   getScheduledWorkoutPreview,
   showNotificationsInForeground,
 } from '../../onboarding/notifications';
+import { LocalNotificationsSync } from '../../notifications/LocalNotificationsSync';
+import { handleResponse as handleNotificationResponse } from '../../notifications/runActions';
+import { subscribeOpen } from '../../notifications/store';
 import { useAuth } from './AuthProvider';
 
 /** The daily workout preview: a local notification on this device, so its setting is local too. */
@@ -117,6 +121,12 @@ export function PushProvider({ children }: { children: ReactNode }) {
   const pendingPath = useRef<string | null>(null);
   const [tapCount, setTapCount] = useState(0);
   const handled = useRef(new Set<string>());
+  // Reminders go out on their training days only (Profile → This week → Schedule).
+  const trainingDaysKey = scheduleFrom(profile).trainingDays.join(',');
+  const trainingDays = useMemo(
+    () => (trainingDaysKey ? (trainingDaysKey.split(',') as Weekday[]) : []),
+    [trainingDaysKey],
+  );
 
   const refreshPermission = useCallback(async () => {
     const next = await getPushPermission();
@@ -128,18 +138,21 @@ export function PushProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     let subscription: { remove: () => void } | undefined;
+    // A tap opens its screen; an action button runs (src/notifications/runActions.ts), and any
+    // screen it needs comes back through subscribeOpen below.
     const handle = (response: NotificationResponse, Notifications: typeof import('expo-notifications')) => {
-      if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
-      const id = response.notification.request.identifier;
+      const id = `${response.notification.request.identifier}:${response.actionIdentifier}`;
       if (handled.current.has(id)) return;
       handled.current.add(id);
-      const path = pushUrlToPath(response.notification.request.content.data?.url);
-      if (path) {
-        pendingPath.current = path;
-        setTapCount((count) => count + 1);
-      }
+      void handleNotificationResponse(response).catch((actionError) =>
+        console.warn('Could not handle the notification', actionError),
+      );
       void Notifications.clearLastNotificationResponseAsync().catch(() => {});
     };
+    const unsubscribeOpen = subscribeOpen((path) => {
+      pendingPath.current = path;
+      setTapCount((count) => count + 1);
+    });
     void getPushPermission().then((next) => {
       if (active) setPermission(next);
     });
@@ -161,6 +174,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       subscription?.remove();
+      unsubscribeOpen();
       appState.remove();
     };
   }, [refreshPermission]);
@@ -237,9 +251,9 @@ export function PushProvider({ children }: { children: ReactNode }) {
         await registerPushToken(uid).catch((registerError) =>
           console.warn('Could not register for push notifications', registerError),
         );
-        if (reminder?.enabled) await enableWorkoutPreviews(reminder.hour, reminder.minute);
+        if (reminder?.enabled) await enableWorkoutPreviews(reminder.hour, reminder.minute, trainingDays);
       }),
-    [permission, prefs, refreshPermission, reminder, run, uid],
+    [permission, prefs, refreshPermission, reminder, run, trainingDays, uid],
   );
 
   const setPref = useCallback(
@@ -265,13 +279,13 @@ export function PushProvider({ children }: { children: ReactNode }) {
           return;
         }
         // Permission is already granted here (the switch only shows when it is), so no prompt.
-        const scheduled = await enableWorkoutPreviews(current.hour, current.minute);
+        const scheduled = await enableWorkoutPreviews(current.hour, current.minute, trainingDays);
         const next = { ...current, enabled: scheduled };
         setReminder(next);
         await saveReminder(next);
         if (!scheduled) void refreshPermission();
       }),
-    [refreshPermission, reminder, run],
+    [refreshPermission, reminder, run, trainingDays],
   );
 
   const setReminderTime = useCallback(
@@ -280,13 +294,16 @@ export function PushProvider({ children }: { children: ReactNode }) {
       setReminder(next);
       await saveReminder(next);
       if (next.enabled && permission === 'granted' && prefs?.enabled !== false) {
-        await enableWorkoutPreviews(hour, minute).catch((scheduleError) =>
+        await enableWorkoutPreviews(hour, minute, trainingDays).catch((scheduleError) =>
           console.warn('Could not reschedule the workout preview', scheduleError),
         );
       }
     },
-    [permission, prefs, reminder],
+    [permission, prefs, reminder, trainingDays],
   );
+
+  // A schedule edit moves the reminders to the new days: LocalNotificationsSync reschedules
+  // every local notification when the training days, goal, switches or reminder change.
 
   const openSystemSettings = useCallback(() => {
     openNotificationSettings().catch((openError) => console.warn('Could not open Settings', openError));
@@ -309,7 +326,18 @@ export function PushProvider({ children }: { children: ReactNode }) {
     [busy, error, openSystemSettings, permission, prefs, reminder, setEnabled, setPref, setReminderEnabled, setReminderTime],
   );
 
-  return <PushContext.Provider value={value}>{children}</PushContext.Provider>;
+  return (
+    <PushContext.Provider value={value}>
+      {children}
+      <LocalNotificationsSync
+        uid={uid}
+        onboarded={onboarded}
+        granted={permission === 'granted'}
+        prefs={prefs}
+        reminder={reminder}
+      />
+    </PushContext.Provider>
+  );
 }
 
 export function usePush() {

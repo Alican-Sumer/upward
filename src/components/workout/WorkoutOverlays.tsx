@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,8 @@ import { PartyInvites } from '../party/PartyInvites';
 import { PartyStrip } from '../party/PartyStrip';
 import { useAuth } from '../providers/AuthProvider';
 import { finishPartyWorkout, reportProgress } from '../../backend/party';
+import { endPresence } from '../../backend/social';
+import { useReportActiveWorkout } from '../../widgets/activeWorkout';
 import { PartyTheme } from '../providers/ThemeProvider';
 import type { Friend } from '../../friends';
 import { partyConfetti } from '../../theme';
@@ -29,6 +32,8 @@ type WorkoutOverlaysValue = {
   isWorkoutFlowActive: boolean;
   openStartMenu: () => void;
   openPartyQueue: (partyId?: string) => void;
+  /** Starts a routine straight away (a widget's Start). False if a workout flow is already open. */
+  startRoutine: (routine: Routine) => boolean;
 };
 
 // Long enough for the workout's page to finish sliding in.
@@ -63,6 +68,17 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
   const uid = user?.uid ?? '';
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
+  // No workout is open when the app starts, so a "training now" left over from a workout the
+  // app never closed (killed, crashed) is stale: clear it, or friends keep seeing it and this
+  // member's social notifications stay held back as if they were mid-workout.
+  useEffect(() => {
+    if (!uid) return;
+    endPresence(uid).catch(() => {});
+  }, [uid]);
+
+  // The widgets show "Training now" with Resume while a workout is open (`id` is when it started).
+  useReportActiveWorkout(workout ? { name: workout.routine.name, startedAt: workout.id } : null);
+
   const openStartMenu = useCallback(() => {
     setMenuStep('options');
     setStartMenuOpen(true);
@@ -83,13 +99,23 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
     setPartyKey((key) => key + 1);
     setPartyOpen(true);
   }, []);
+  const busy = startMenuOpen || creating || partyOpen || workout !== null;
+  const startRoutine = useCallback(
+    (routine: Routine) => {
+      if (busy) return false;
+      setWorkout({ routine, id: Date.now() });
+      return true;
+    },
+    [busy],
+  );
   const value = useMemo(
     () => ({
-      isWorkoutFlowActive: startMenuOpen || creating || partyOpen || workout !== null,
+      isWorkoutFlowActive: busy,
       openStartMenu,
       openPartyQueue,
+      startRoutine,
     }),
-    [creating, openPartyQueue, openStartMenu, partyOpen, startMenuOpen, workout],
+    [busy, openPartyQueue, openStartMenu, startRoutine],
   );
 
   return (
@@ -158,6 +184,7 @@ export function WorkoutOverlays({ children }: { children: ReactNode }) {
                   />
                 }
                 confettiPalette={partyConfetti}
+                partyId={workout.party.id}
               />
             </PartyTheme>
           ) : (

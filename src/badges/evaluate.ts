@@ -1,6 +1,7 @@
 import { BADGES, type BadgeMetric } from './definitions';
 import type { PastWorkout } from '../myWorkoutsData';
 import { localDayKey } from '../workoutDays';
+import { DEFAULT_WEEKLY_GOAL, summarizeStreak, type WeeklyGoalPlan } from '../../shared/streak';
 
 const LB_TO_KG = 0.45359237;
 const DAY_MS = 86_400_000;
@@ -26,7 +27,11 @@ function dayIndex(key: string) {
  * Replays the history oldest first and notes the workout at which each badge's threshold was
  * first crossed. Every stat only grows, so a badge never comes undone mid-replay.
  */
-export function evaluateBadges(history: readonly PastWorkout[], now = Date.now()): BadgeEvaluation {
+export function evaluateBadges(
+  history: readonly PastWorkout[],
+  now = Date.now(),
+  plan: WeeklyGoalPlan = { initial: DEFAULT_WEEKLY_GOAL, changes: [] },
+): BadgeEvaluation {
   const stats: Record<BadgeMetric, number> = {
     workouts: 0,
     dayStreak: 0,
@@ -53,9 +58,8 @@ export function evaluateBadges(history: readonly PastWorkout[], now = Date.now()
 
   const workouts = [...history].sort((a, b) => a.startedAt - b.startedAt);
   let lastDay: number | null = null;
-  let dayRun = 0;
-  let lastWeek: number | null = null;
-  let weekRun = 0;
+  // Streaks follow shared/streak.ts: days since the streak began, held by the weekly target.
+  const trainedDays = new Set<string>();
   let seconds = 0;
   const perWeek = new Map<number, number>();
   const perMonth = new Map<string, number>();
@@ -76,14 +80,11 @@ export function evaluateBadges(history: readonly PastWorkout[], now = Date.now()
 
     if (lastDay !== null && day - lastDay >= COMEBACK_DAYS) stats.comebacks += 1;
     if (day !== lastDay) {
-      dayRun = lastDay !== null && day - lastDay === 1 ? dayRun + 1 : 1;
       lastDay = day;
-      stats.dayStreak = Math.max(stats.dayStreak, dayRun);
-    }
-    if (week !== lastWeek) {
-      weekRun = lastWeek !== null && week - lastWeek === 1 ? weekRun + 1 : 1;
-      lastWeek = week;
-      stats.weekStreak = Math.max(stats.weekStreak, weekRun);
+      trainedDays.add(dayKey);
+      const streak = summarizeStreak(trainedDays, dayKey, plan);
+      stats.dayStreak = Math.max(stats.dayStreak, streak.longest);
+      stats.weekStreak = Math.max(stats.weekStreak, streak.longestWeeks);
     }
 
     const inWeek = (perWeek.get(week) ?? 0) + 1;
@@ -133,6 +134,22 @@ export function evaluateBadges(history: readonly PastWorkout[], now = Date.now()
   }
 
   stats.volumeKg = Math.round(stats.volumeKg);
+
+  // A streak keeps growing on rest days, so it can cross a badge's line after the last workout.
+  if (trainedDays.size > 0) {
+    const streak = summarizeStreak(trainedDays, localDayKey(new Date(now)), plan);
+    stats.dayStreak = Math.max(stats.dayStreak, streak.longest);
+    stats.weekStreak = Math.max(stats.weekStreak, streak.longestWeeks);
+    for (const badge of pending) {
+      if (
+        (badge.metric === 'dayStreak' || badge.metric === 'weekStreak') &&
+        !earned.has(badge.id) &&
+        stats[badge.metric] >= badge.threshold
+      ) {
+        earned.set(badge.id, now);
+      }
+    }
+  }
 
   const first = workouts[0];
   if (first) {

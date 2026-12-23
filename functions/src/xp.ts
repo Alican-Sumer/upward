@@ -33,6 +33,7 @@ import {
   type XpState,
   type XpWorkout,
 } from '../../shared/xp';
+import { levelUpTo, notifyLevelUp } from './notifications';
 
 const REGION = 'us-east4';
 /** Most workouts a recount takes from the app in one call. */
@@ -131,8 +132,11 @@ export const onXpWorkoutWritten = onDocumentWritten(
     const deleted = !!before?.exists && !after?.exists;
     if (!created && !deleted) return;
     const r = refs(uid);
+    // Set when this workout's own award (not a replay or a revoke) crosses a level.
+    let reached: number | null = null;
 
     await db.runTransaction(async (tx) => {
+      reached = null;
       const [awardSnap, stateSnap, profile, deleting, current] = await tx.getAll(
         r.award(workoutId),
         r.state,
@@ -188,7 +192,12 @@ export const onXpWorkoutWritten = onDocumentWritten(
         updatedAt: FieldValue.serverTimestamp(),
       });
       if (profile.exists) tx.update(profile.ref, profileFields(next.xp));
+      if (award.xp > 0) reached = levelUpTo(levelForXp(state.xp).level, levelForXp(next.xp).level);
     });
+
+    // Level-up push (pref `achievements`), once per workout. Replays (a member's first award
+    // after XP launched, recounts) never announce: they'd jump several levels at once.
+    if (reached !== null) await notifyLevelUp(uid, reached, workoutId);
   },
 );
 

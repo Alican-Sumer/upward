@@ -9,14 +9,6 @@ export const PROFILE = {
   xpToNext: 1000,
 };
 
-/** Personal bests shown on the profile. Weight in kg; 0 means bodyweight. */
-export const PERSONAL_RECORDS: { lift: string; weight: number; reps: number; daysAgo: number }[] = [
-  { lift: 'Deadlift', weight: 140, reps: 3, daysAgo: 10 },
-  { lift: 'Squat', weight: 110, reps: 5, daysAgo: 2 },
-  { lift: 'Bench Press', weight: 80, reps: 8, daysAgo: 0 },
-  { lift: 'Overhead Press', weight: 50, reps: 6, daysAgo: 8 },
-];
-
 export type Badge = {
   id: string;
   name: string;

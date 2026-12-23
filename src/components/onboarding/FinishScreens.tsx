@@ -27,6 +27,7 @@ import { type Answers, LOCATIONS, type Program, WEEKDAYS } from '../../onboardin
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { BackButton, GlassInput, MAX_FONT_SCALE, PrimaryButton, TextButton } from './parts';
+import { TrialScreen } from './TrialScreen';
 
 /** Content that rises in, one block after another. */
 function Rise({ index, children }: { index: number; children: React.ReactNode }) {
@@ -85,6 +86,12 @@ export function ProgramScreen({
     `Exercises matched to your ${place.toLowerCase()}`,
     program.focus,
     program.cardio,
+    // What happens to the routines, from the workout style (shared/trainingPlan.ts).
+    program.recommendation === 'add'
+      ? `${program.routineCount} ready-made routines in Your Routines`
+      : program.recommendation === 'suggest'
+        ? `${program.routineCount} suggested routines, yours to add`
+        : 'Build your own routines; get this plan any time in Settings',
   ].filter((item): item is string => Boolean(item));
 
   return (
@@ -792,12 +799,15 @@ function trialText(item: PurchasesPackage | undefined) {
 }
 
 /**
- * Get Full Access: the yearly and monthly plans from RevenueCat, purchase, restore, and a
- * testing skip in development builds.
+ * Get Full Access: first the "try Upward for free" screen, then the yearly and monthly plans
+ * from RevenueCat, purchase, restore, and a testing skip in development builds. The trial
+ * screen's button opens the plans with yearly (the plan with the free trial) picked, so the
+ * price and renewal terms are always on screen before the store sheet.
  */
 export function PaywallScreen() {
   const insets = useSafeAreaInsets();
   const { user, refreshEntitlements, skipPaywall } = useAuth();
+  const [stage, setStage] = useState<'trial' | 'plans'>('trial');
   const [plan, setPlan] = useState<Plan>('yearly');
   const [packages, setPackages] = useState<Partial<Record<Plan, PurchasesPackage>>>({});
   const web = Platform.OS === 'web';
@@ -898,21 +908,39 @@ export function PaywallScreen() {
     }
   };
 
+  const skip = PAYWALL_SKIP_ALLOWED ? (
+    <HapticPressable
+      accessibilityRole="button"
+      accessibilityHint="Testing builds only. Opens the app without a subscription."
+      onPress={skipPaywall}
+      style={({ pressed }) => [pay_styles.skip, pressed && pay_styles.skipPressed]}
+    >
+      <Text style={pay_styles.skipText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+        Skip (testing)
+      </Text>
+    </HapticPressable>
+  ) : null;
+
+  if (stage === 'trial') {
+    // Only drop the "free" wording once the store has said the yearly plan has no free trial.
+    const yearly = packages.yearly;
+    return (
+      <TrialScreen
+        freeTrial={!yearly || trialText(yearly) !== null}
+        topBar={skip}
+        onTry={() => {
+          setPlan('yearly');
+          setStage('plans');
+        }}
+      />
+    );
+  }
+
   return (
     <View style={[pay_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 12 }]}>
       <View style={[auth_styles.topBar, pay_styles.topBar]}>
-        {PAYWALL_SKIP_ALLOWED ? (
-          <HapticPressable
-            accessibilityRole="button"
-            accessibilityHint="Testing builds only. Opens the app without a subscription."
-            onPress={skipPaywall}
-            style={({ pressed }) => [pay_styles.skip, pressed && pay_styles.skipPressed]}
-          >
-            <Text style={pay_styles.skipText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              Skip (testing)
-            </Text>
-          </HapticPressable>
-        ) : null}
+        <BackButton onPress={() => setStage('trial')} />
+        {skip}
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={pay_styles.scroll}>
         <Rise index={0}>
@@ -1114,7 +1142,7 @@ const pay_styles = StyleSheet.create({
   planPer: { fontFamily: fonts.semiBold, fontSize: 14, color: 'rgba(255, 255, 255, 0.75)' },
   planPerOn: { color: '#7C838E' },
   footer: { paddingTop: 10, gap: 2 },
-  topBar: { alignItems: 'flex-end' },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   skip: {
     height: 34,
     paddingHorizontal: 14,

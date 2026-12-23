@@ -19,6 +19,7 @@ import {
 } from 'firebase/firestore';
 
 import type { Routine } from '../routines';
+import { cleanRestSeconds } from '../restTimer';
 import { censorText } from '../../shared/moderation';
 import { getFirebaseServices } from './firebase';
 
@@ -68,6 +69,12 @@ function toDate(value: unknown) {
     : new Date();
 }
 
+/** A per-exercise rest the leader set, if any and usable; none means the advised rest. */
+function withRest(value: unknown) {
+  const restSeconds = cleanRestSeconds(value);
+  return restSeconds === undefined ? {} : { restSeconds };
+}
+
 /** The leader's routine as sent; cleaned up so one bad field can't crash a member's workout. */
 function readRoutine(value: unknown): PartyRoutine | null {
   if (!value || typeof value !== 'object') return null;
@@ -85,6 +92,7 @@ function readRoutine(value: unknown): PartyRoutine | null {
         name: String(item.name ?? 'Exercise'),
         sets: Math.max(1, Math.min(20, Math.round(Number(item.sets) || 1))),
         reps: String(item.reps ?? ''),
+        ...withRest(item.restSeconds),
       })),
   } as PartyRoutine;
 }
@@ -213,6 +221,7 @@ export function confirmRoutine(partyId: string, routine: PartyRoutine, version: 
         sets: exercise.sets,
         reps: exercise.reps,
         ...(exercise.id ? { id: exercise.id } : {}),
+        ...(exercise.restSeconds !== undefined ? { restSeconds: exercise.restSeconds } : {}),
       })),
     },
     routineVersion: version,

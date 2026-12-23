@@ -14,8 +14,10 @@ import { BadgeWatcher } from '../components/badges/BadgeWatcher';
 import { AuthProvider, useAuth } from '../components/providers/AuthProvider';
 import { PushProvider } from '../components/providers/PushProvider';
 import { ThemeProvider, useTheme } from '../components/providers/ThemeProvider';
+import { InAppBannerHost } from '../notifications/InAppBannerHost';
 import { loadThemePreference } from '../workoutHistory';
 import type { ThemePreference } from '../theme';
+import { WidgetSyncProvider } from '../widgets/WidgetSyncProvider';
 
 SplashScreen.preventAutoHideAsync().catch((error) => {
   console.warn('Could not keep the splash screen visible', error);
@@ -62,6 +64,8 @@ export default function RootLayout() {
           <PushProvider>
             <AppNavigator />
             <BadgeWatcher />
+            <WidgetSyncProvider />
+            <InAppBannerHost />
           </PushProvider>
         </AuthProvider>
       </ThemeProvider>
@@ -113,6 +117,7 @@ function AppNavigator() {
           <Stack.Screen name="settings" />
           <Stack.Screen name="edit-profile" />
           <Stack.Screen name="badges" />
+          <Stack.Screen name="records" />
           <Stack.Screen name="my-workouts/index" />
           <Stack.Screen name="my-workouts/[id]" />
           <Stack.Screen name="my-workouts/day/[key]" />

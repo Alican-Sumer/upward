@@ -275,3 +275,40 @@ export function ClockIcon({ color, size = 16 }: IconProps) {
     </StrokeIcon>
   );
 }
+
+/** A loaded barbell, side on: the mark for the big barbell lifts. */
+export function BarbellIcon({ color, size = 22 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      strokeWidth={(1.8 * 24) / size}
+    >
+      <Rect x={5} y={6} width={3} height={12} rx={1.2} />
+      <Rect x={8} y={8.5} width={2.5} height={7} rx={1} />
+      <Rect x={13.5} y={8.5} width={2.5} height={7} rx={1} />
+      <Rect x={16} y={6} width={3} height={12} rx={1.2} />
+      <Path d="M1.5 12H5M10.5 12H13.5M19 12H22.5" />
+    </StrokeIcon>
+  );
+}
+
+/** A barbell held overhead with an arrow pushing it up: overhead and shoulder presses. */
+export function OverheadPressIcon({ color, size = 22 }: IconProps) {
+  return (
+    <StrokeIcon
+      color={color}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      strokeWidth={(1.8 * 24) / size}
+    >
+      <Rect x={4.5} y={2.5} width={2.6} height={8} rx={1.1} />
+      <Rect x={16.9} y={2.5} width={2.6} height={8} rx={1.1} />
+      <Path d="M1.5 6.5H4.5M7.1 6.5H16.9M19.5 6.5H22.5" />
+      <Path d="M12 21.5V11.5M8.5 15L12 11.5L15.5 15" />
+    </StrokeIcon>
+  );
+}

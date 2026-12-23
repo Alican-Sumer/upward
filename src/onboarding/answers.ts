@@ -10,6 +10,15 @@ import {
 } from '../../shared/contracts';
 import type { EquipmentId } from '../equipment';
 import type { MuscleGroup } from '../exerciseLibrary';
+import {
+  buildTrainingPlan,
+  cleanCardioMinutes,
+  defaultTrainingDays as sharedDefaultTrainingDays,
+  focusFrom,
+  LOCATION_EQUIPMENT as SHARED_LOCATION_EQUIPMENT,
+  type PlanRecommendation,
+  type TrainingPreferences,
+} from '../../shared/trainingPlan';
 import { savePreference } from '../workoutHistory';
 
 // The answers use the backend's own values, so sending them is mostly a copy.
@@ -122,25 +131,11 @@ export const LOCATIONS: { id: Location; title: string; detail: string }[] = [
 ];
 
 /** What each place usually has, before the user fine-tunes it. */
-export const LOCATION_EQUIPMENT: Record<Location, EquipmentId[]> = {
-  commercialGym: [
-    'bodyweight',
-    'barbell',
-    'dumbbell',
-    'kettlebell',
-    'bands',
-    'ezBar',
-    'cable',
-    'machine',
-    'medicineBall',
-    'stabilityBall',
-    'foamRoller',
-    'specialty',
-  ],
-  smallGym: ['bodyweight', 'barbell', 'dumbbell', 'ezBar', 'cable', 'machine', 'bands'],
-  homeGym: ['bodyweight', 'barbell', 'dumbbell', 'kettlebell', 'bands', 'ezBar', 'foamRoller'],
-  bodyweightOnly: ['bodyweight'],
-};
+export const LOCATION_EQUIPMENT = SHARED_LOCATION_EQUIPMENT as Record<Location, EquipmentId[]>;
+
+export function defaultTrainingDays(count: number): Weekday[] {
+  return sharedDefaultTrainingDays(count);
+}
 
 export const CARDIO: { id: Cardio; title: string; detail: string }[] = [
   { id: 'none', title: 'No cardio', detail: 'Just lifting' },
@@ -193,210 +188,24 @@ export function formatHeightFtIn(inches: number) {
 
 // --- Suggested program ---------------------------------------------------------------------
 
-type Pick = [EquipmentId[], string];
-
-/** The first exercise whose equipment the user has. The last option should be bodyweight. */
-function choose(kit: EquipmentId[], options: Pick[]) {
-  return (options.find(([needs]) => needs.every((id) => kit.includes(id))) ?? options.at(-1)!)[1];
-}
-
-type SessionKind = 'push' | 'pull' | 'legs' | 'upper' | 'lower' | 'full';
-
-const SESSION_TITLES: Record<SessionKind, string> = {
-  push: 'Push',
-  pull: 'Pull',
-  legs: 'Legs',
-  upper: 'Upper Body',
-  lower: 'Lower Body',
-  full: 'Full Body',
-};
-
-function movesFor(kind: SessionKind, kit: EquipmentId[]): { group: MuscleGroup; name: string }[] {
-  const squat = choose(kit, [
-    [['barbell'], 'Barbell Squat'],
-    [['dumbbell'], 'Goblet Squat'],
-    [['bodyweight'], 'Bodyweight Squat'],
-  ]);
-  const hinge = choose(kit, [
-    [['barbell'], 'Romanian Deadlift'],
-    [['dumbbell'], 'Dumbbell Romanian Deadlift'],
-    [['kettlebell'], 'Kettlebell Swing'],
-    [['bodyweight'], 'Glute Bridge'],
-  ]);
-  const press = choose(kit, [
-    [['barbell'], 'Barbell Bench Press'],
-    [['dumbbell'], 'Dumbbell Bench Press'],
-    [['bodyweight'], 'Push-Up'],
-  ]);
-  const incline = choose(kit, [
-    [['dumbbell'], 'Incline Dumbbell Press'],
-    [['machine'], 'Machine Chest Press'],
-    [['bodyweight'], 'Decline Push-Up'],
-  ]);
-  const overhead = choose(kit, [
-    [['barbell'], 'Overhead Press'],
-    [['dumbbell'], 'Seated Dumbbell Press'],
-    [['bodyweight'], 'Pike Push-Up'],
-  ]);
-  const row = choose(kit, [
-    [['barbell'], 'Barbell Row'],
-    [['dumbbell'], 'One Arm Dumbbell Row'],
-    [['bands'], 'Band Row'],
-    [['bodyweight'], 'Inverted Row'],
-  ]);
-  const vertical = choose(kit, [
-    [['cable'], 'Lat Pulldown'],
-    [['bands'], 'Band Pulldown'],
-    [['bodyweight'], 'Pull-Up'],
-  ]);
-  const lateral = choose(kit, [
-    [['cable'], 'Cable Lateral Raise'],
-    [['dumbbell'], 'Dumbbell Lateral Raise'],
-    [['bands'], 'Band Lateral Raise'],
-    [['bodyweight'], 'Plank Shoulder Tap'],
-  ]);
-  const curl = choose(kit, [
-    [['ezBar'], 'EZ Bar Curl'],
-    [['dumbbell'], 'Hammer Curl'],
-    [['bands'], 'Band Curl'],
-    [['bodyweight'], 'Towel Curl'],
-  ]);
-  const triceps = choose(kit, [
-    [['cable'], 'Triceps Pushdown'],
-    [['dumbbell'], 'Overhead Triceps Extension'],
-    [['bodyweight'], 'Bench Dip'],
-  ]);
-  const lunge = choose(kit, [
-    [['dumbbell'], 'Walking Lunge'],
-    [['bodyweight'], 'Reverse Lunge'],
-  ]);
-  const legAccessory = choose(kit, [
-    [['machine'], 'Leg Press'],
-    [['dumbbell'], 'Bulgarian Split Squat'],
-    [['bodyweight'], 'Step-Up'],
-  ]);
-  const core = choose(kit, [
-    [['cable'], 'Cable Crunch'],
-    [['bodyweight'], 'Hanging Leg Raise'],
-  ]);
-  const plank = 'Plank';
-
-  const list: Record<SessionKind, [MuscleGroup, string][]> = {
-    push: [
-      ['chest', press],
-      ['shoulders', overhead],
-      ['chest', incline],
-      ['shoulders', lateral],
-      ['arms', triceps],
-      ['core', plank],
-    ],
-    pull: [
-      ['back', vertical],
-      ['back', row],
-      ['shoulders', lateral],
-      ['arms', curl],
-      ['back', choose(kit, [[['cable'], 'Face Pull'], [['bands'], 'Band Pull-Apart'], [['bodyweight'], 'Superman']])],
-      ['core', core],
-    ],
-    legs: [
-      ['legs', squat],
-      ['legs', hinge],
-      ['legs', legAccessory],
-      ['legs', lunge],
-      ['legs', choose(kit, [[['machine'], 'Standing Calf Raise'], [['bodyweight'], 'Single Leg Calf Raise']])],
-      ['core', core],
-    ],
-    upper: [
-      ['chest', press],
-      ['back', row],
-      ['shoulders', overhead],
-      ['back', vertical],
-      ['arms', curl],
-      ['arms', triceps],
-    ],
-    lower: [
-      ['legs', hinge],
-      ['legs', squat],
-      ['legs', lunge],
-      ['legs', legAccessory],
-      ['core', core],
-      ['core', plank],
-    ],
-    full: [
-      ['legs', squat],
-      ['chest', press],
-      ['back', row],
-      ['legs', hinge],
-      ['shoulders', lateral],
-      ['core', plank],
-    ],
+/** The answers as the training preferences the plan is built from (shared/trainingPlan.ts). */
+export function preferencesFromAnswers(answers: Answers): TrainingPreferences {
+  const cardioPlacement = answers.cardio ?? 'none';
+  return {
+    goal: answers.goal ?? 'buildMuscle',
+    experienceLevel: answers.experience ?? 'beginner',
+    workoutStyle: answers.workoutStyle ?? 'guided',
+    trainingLocation: answers.location ?? 'commercialGym',
+    sessionsPerWeek: Math.min(MAX_DAYS, Math.max(MIN_DAYS, answers.daysPerWeek)),
+    trainingDays: answers.trainingDays ?? [],
+    cardioPlacement,
+    cardioMinutes: cleanCardioMinutes(undefined, cardioPlacement),
+    // As the backend reads it: every group picked is a balanced program.
+    focus: focusFrom(answers.focus),
+    targetSessionMinutes: answers.minutes ?? 60,
+    equipmentIds: equipmentFor(answers),
   };
-  return list[kind].map(([group, name]) => ({ group, name }));
 }
-
-/** A sensible spread of days for each number of days a week. */
-export function defaultTrainingDays(count: number): Weekday[] {
-  return SPLITS[Math.min(MAX_DAYS, Math.max(MIN_DAYS, count))].days.map(([day]) => day as Weekday);
-}
-
-/** Which sessions run on which days, for each number of days a week. */
-const SPLITS: Record<number, { name: string; days: [string, SessionKind][] }> = {
-  1: { name: 'Full Body', days: [['Wed', 'full']] },
-  2: { name: 'Full Body', days: [['Mon', 'full'], ['Thu', 'full']] },
-  3: {
-    name: 'Push Pull Legs',
-    days: [['Mon', 'push'], ['Wed', 'pull'], ['Fri', 'legs']],
-  },
-  4: {
-    name: 'Upper Lower',
-    days: [['Mon', 'upper'], ['Tue', 'lower'], ['Thu', 'upper'], ['Fri', 'lower']],
-  },
-  5: {
-    name: 'Push Pull Legs + Upper Lower',
-    days: [['Mon', 'push'], ['Tue', 'pull'], ['Wed', 'legs'], ['Fri', 'upper'], ['Sat', 'lower']],
-  },
-  6: {
-    name: 'Push Pull Legs ×2',
-    days: [
-      ['Mon', 'push'],
-      ['Tue', 'pull'],
-      ['Wed', 'legs'],
-      ['Thu', 'push'],
-      ['Fri', 'pull'],
-      ['Sat', 'legs'],
-    ],
-  },
-  7: {
-    name: 'Push Pull Legs ×2 + Full Body',
-    days: [
-      ['Mon', 'push'],
-      ['Tue', 'pull'],
-      ['Wed', 'legs'],
-      ['Thu', 'push'],
-      ['Fri', 'pull'],
-      ['Sat', 'legs'],
-      ['Sun', 'full'],
-    ],
-  },
-};
-
-const GOAL_PROGRAM: Record<Goal, { name: string; scheme: string; detail: string }> = {
-  buildStrength: {
-    name: 'Strength Builder',
-    scheme: '4–6 reps',
-    detail: 'Heavy compound lifts first, 2–3 minutes rest, and a little more weight each week.',
-  },
-  buildMuscle: {
-    name: 'Muscle Builder',
-    scheme: '8–12 reps',
-    detail: 'Moderate weights close to failure with 60–90 seconds rest for steady growth.',
-  },
-  loseFat: {
-    name: 'Lean & Defined',
-    scheme: '10–15 reps',
-    detail: 'Supersets and short rest keep the pace up so you hold your muscle and burn more.',
-  },
-};
 
 export type ProgramDay = {
   day: string;
@@ -414,60 +223,39 @@ export type Program = {
   days: ProgramDay[];
   cardio: string | null;
   focus: string | null;
+  /** Whether the routines get added, offered, or left out (see planRecommendation). */
+  recommendation: PlanRecommendation;
+  /** How many routines the plan makes: one per distinct session. */
+  routineCount: number;
 };
 
 export function buildProgram(answers: Answers): Program {
-  const goal = GOAL_PROGRAM[answers.goal ?? 'buildMuscle'];
-  const days = Math.min(MAX_DAYS, Math.max(MIN_DAYS, answers.daysPerWeek));
-  // Three-day fat-loss plans work better as full-body sessions.
-  const split =
-    days === 3 && answers.goal === 'loseFat'
-      ? { name: 'Full Body', days: [['Mon', 'full'], ['Wed', 'full'], ['Fri', 'full']] as [string, SessionKind][] }
-      : SPLITS[days];
-  const minutes = answers.minutes ?? 60;
-  const perSession = minutes <= 45 ? 4 : minutes <= 60 ? 5 : minutes <= 90 ? 6 : 7;
-  const kit = equipmentFor(answers);
-  const focus = answers.focus;
-  const chosenDays =
-    answers.trainingDays?.length === days
-      ? WEEKDAYS.filter((day) => answers.trainingDays.includes(day))
-      : [];
-
+  const plan = buildTrainingPlan(preferencesFromAnswers(answers));
+  const byKind = new Map(plan.sessions.map((session) => [session.kind, session]));
   return {
-    name: goal.name,
-    split: split.name,
-    scheme: goal.scheme,
-    schemeDetail: goal.detail,
-    sets: answers.experience === 'beginner' ? 3 : answers.experience === 'advanced' ? 4 : 3,
-    minutes,
-    // The split's sessions, in order, on the days they picked.
-    days: split.days.map(([fallbackDay, kind], i) => {
-      const day = chosenDays[i] ?? fallbackDay;
-      const moves = movesFor(kind, kit);
-      // Focus groups get moved up so they make the cut on shorter sessions.
-      const ordered = focus.length
-        ? [...moves].sort(
-            (a, b) => Number(focus.includes(b.group)) - Number(focus.includes(a.group)),
-          )
-        : moves;
-      const names = [...new Set(ordered.map((move) => move.name))].slice(0, perSession);
-      return {
-        day,
-        title: SESSION_TITLES[kind],
-        exercises: names,
-      };
-    }),
-    cardio:
-      answers.cardio === 'start'
-        ? '10 min cardio warm-up'
-        : answers.cardio === 'end'
-          ? '10–15 min cardio finisher'
-          : null,
-    focus: focus.length
-      ? `Extra work for ${focus
+    name: plan.name,
+    split: plan.split,
+    scheme: plan.scheme,
+    schemeDetail: plan.schemeDetail,
+    sets: plan.sets,
+    minutes: plan.minutes,
+    days: plan.days.map((day) => ({
+      day: day.day,
+      title: day.title,
+      exercises: byKind.get(day.kind)?.exercises.map((exercise) => exercise.name) ?? [],
+    })),
+    cardio: plan.cardio
+      ? plan.cardio.placement === 'start'
+        ? `${plan.cardio.minutes} min cardio warm-up`
+        : `${plan.cardio.minutes} min cardio finisher`
+      : null,
+    focus: plan.focus.length
+      ? `Extra work for ${plan.focus
           .map((group) => FOCUS.find((item) => item.id === group)?.title.toLowerCase() ?? group)
           .join(', ')}`
       : null,
+    recommendation: plan.recommendation,
+    routineCount: plan.sessions.length,
   };
 }
 

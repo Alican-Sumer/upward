@@ -7,6 +7,12 @@ export type Exercise = {
   sets: number;
   /** Target per set, as lifters write it: "5", "8–12", "AMRAP", "45 s". */
   reps: string;
+  /**
+   * Rest between sets in seconds, as the user set it in the routine editor. Unset means the
+   * advised rest for the exercise (`defaultRestSeconds` in restTimer.ts), so built-in and older
+   * routines follow the advice without storing a number.
+   */
+  restSeconds?: number;
 };
 
 export type CategoryId = 'strength' | 'muscle' | 'balanced' | 'bodyweight';

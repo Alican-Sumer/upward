@@ -5,27 +5,70 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import { Linking, Platform } from 'react-native';
 
 import { getFirebaseServices } from './firebase';
 
-/** The kinds of push the server sends, each with its own switch in Settings. */
+/**
+ * Every notification switch in Settings → Notifications, in display order. Each key is a boolean
+ * in `pushSettings/{uid}.prefs`; a missing key means its default (DEFAULT_PUSH_PREFS).
+ *
+ * Sent by the server (functions/src/notifications.ts and xp.ts): followRequests, newFollowers,
+ * comments, kudos, partyInvites, friendTraining, achievements (level ups only).
+ * Scheduled on the device (local notifications): restTimer, achievements (PRs, badges),
+ * weeklyGoal, weeklyRecap, coaching.
+ */
 export const PUSH_TYPES = [
+  /** Follow requests, and "request accepted" when yours is accepted. */
+  'followRequests',
+  /** Someone followed your public account (grouped within an hour). */
+  'newFollowers',
+  'comments',
+  /** Grouped per post. */
+  'kudos',
+  /** Party Queue invites AND a party you joined going live. */
+  'partyInvites',
+  /** A mutual follow started training (max 2 a day). Off by default. */
+  'friendTraining',
+  /** Rest timer over while the phone is locked (local). */
+  'restTimer',
+  /** PRs, badges (local) and level ups (server). */
+  'achievements',
+  /** Week at risk / week done (local). */
+  'weeklyGoal',
+  /** Sunday recap (local). Off by default. */
+  'weeklyRecap',
+  /** Progression coaching (local). */
+  'coaching',
+] as const;
+export type PushType = (typeof PUSH_TYPES)[number];
+
+/** The switches the server reads before sending. The rest only gate local notifications. */
+export const SERVER_PUSH_TYPES = [
   'followRequests',
   'newFollowers',
   'comments',
   'kudos',
   'partyInvites',
-  'partyUpdates',
-] as const;
-export type PushType = (typeof PUSH_TYPES)[number];
+  'friendTraining',
+  'achievements',
+] as const satisfies readonly PushType[];
+
+/** Social types: never delivered while you're mid-workout (your own party is the exception). */
+export const SOCIAL_PUSH_TYPES = [
+  'followRequests',
+  'newFollowers',
+  'comments',
+  'kudos',
+  'friendTraining',
+] as const satisfies readonly PushType[];
 
 export type PushPrefs = Record<PushType, boolean> & {
   /** The master switch. Off stops every push for the account. */
   enabled: boolean;
 };
 
-/** Everything's on until the user turns it off. */
 export const DEFAULT_PUSH_PREFS: PushPrefs = {
   enabled: true,
   followRequests: true,
@@ -33,7 +76,86 @@ export const DEFAULT_PUSH_PREFS: PushPrefs = {
   comments: true,
   kudos: true,
   partyInvites: true,
-  partyUpdates: true,
+  friendTraining: false,
+  restTimer: true,
+  achievements: true,
+  weeklyGoal: true,
+  weeklyRecap: false,
+  coaching: true,
+};
+
+/** Settings copy for each switch (from the Notifications design board). */
+export const PUSH_LABELS: Record<PushType | 'enabled', { label: string; detail: string }> = {
+  enabled: { label: 'Push notifications', detail: 'Master switch for Upward' },
+  followRequests: { label: 'Follow requests', detail: 'And accepted requests' },
+  newFollowers: { label: 'New followers', detail: 'Grouped within an hour' },
+  comments: { label: 'Comments', detail: 'With inline reply' },
+  kudos: { label: 'Kudos', detail: 'Grouped per post' },
+  partyInvites: { label: 'Party invites and starts', detail: 'Time Sensitive when live' },
+  friendTraining: { label: 'Friends training now', detail: 'Mutual follows, max 2 a day' },
+  restTimer: { label: 'Rest timer', detail: 'When no Live Activity shows' },
+  achievements: { label: 'PRs, badges and levels', detail: 'After a workout' },
+  weeklyGoal: { label: 'Streak and weekly goal', detail: 'At most once a week' },
+  weeklyRecap: { label: 'Weekly recap', detail: 'Sunday evening, if you trained' },
+  coaching: { label: 'Coaching', detail: 'When it is time to add weight or reps' },
+};
+
+/**
+ * Notification categories (iOS) the client registers with expo-notifications
+ * (`setNotificationCategoryAsync`), and the server sets as `categoryId`. Action ids are exact.
+ */
+export const PUSH_CATEGORIES = {
+  follow_request: ['accept', 'decline'],
+  request_accepted: ['view_profile'],
+  /** `reply` is a text-input action. */
+  comment: ['reply', 'kudos_comment'],
+  party_invite: ['join', 'not_now'],
+  party_live: ['join'],
+  friend_training: ['join', 'mute_today'],
+  new_follower: ['follow_back'],
+} as const;
+export type PushCategoryId = keyof typeof PUSH_CATEGORIES;
+export type PushActionId = (typeof PUSH_CATEGORIES)[PushCategoryId][number];
+
+/** What the server sends as `data.type` (one per notification kind, not per switch). */
+export type PushKind =
+  | 'followRequest'
+  | 'followAccepted'
+  | 'newFollower'
+  | 'comment'
+  | 'kudos'
+  | 'partyInvite'
+  | 'partyLive'
+  | 'friendTraining'
+  | 'levelUp';
+
+/**
+ * The `data` every server push carries: `url` (an upward:// link, see pushUrlToPath), `kind`,
+ * `type` (the switch that allowed it) and the ids its actions need:
+ * - followRequest: followId, followerUid · followAccepted: followId, uid (who accepted)
+ * - newFollower: followId, followerUid, uid (= followerUid, for follow-back), count. When
+ *   count > 1 it's the grouped one: no category, url is your Followers list
+ * - comment: postId, commentId, authorUid · kudos: postId, count (count > 1: grouped)
+ * - partyInvite / partyLive: partyId, leaderUid
+ * - friendTraining: friendUid, partyId (only when they lead a party)
+ * - levelUp: level, workoutId
+ */
+export type PushData = {
+  url: string;
+  kind: PushKind;
+  type: PushType;
+  followId?: string;
+  followerUid?: string;
+  uid?: string;
+  postId?: string;
+  commentId?: string;
+  authorUid?: string;
+  partyId?: string;
+  leaderUid?: string;
+  friendUid?: string;
+  level?: number;
+  workoutId?: string;
+  count?: number;
 };
 
 /** What the OS lets the app do. `unavailable`: web, or the module couldn't load. */
@@ -51,12 +173,13 @@ const settingsRef = (uid: string) => doc(db(), 'pushSettings', uid);
 // warning, and this file is loaded on every launch.
 const load = () => import('expo-notifications');
 
-function readPrefs(value: unknown): PushPrefs {
+/** Stored prefs with defaults filled in. Exported for tests. */
+export function readPrefs(value: unknown): PushPrefs {
   const prefs = { ...DEFAULT_PUSH_PREFS };
   if (value && typeof value === 'object') {
+    const stored = value as Record<string, unknown>;
     for (const key of Object.keys(prefs) as (keyof PushPrefs)[]) {
-      const stored = (value as Record<string, unknown>)[key];
-      if (typeof stored === 'boolean') prefs[key] = stored;
+      if (typeof stored[key] === 'boolean') prefs[key] = stored[key];
     }
   }
   return prefs;
@@ -211,17 +334,61 @@ export function subscribePushPrefs(
 }
 
 export async function savePushPrefs(uid: string, prefs: PushPrefs) {
-  await setDoc(settingsRef(uid), { prefs: { ...prefs }, updatedAt: serverTimestamp() }, { merge: true });
+  // `partyUpdates` was the old "party starting" switch; the server still honours a stored
+  // false for party-live pushes, so it's kept in step with partyInvites (which now covers both).
+  await setDoc(
+    settingsRef(uid),
+    { prefs: { ...prefs, partyUpdates: prefs.partyInvites }, updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+}
+
+/**
+ * "Mute {friend} for today" (the friend_training `mute_today` action): no friend-training push
+ * from them until `until` (epoch ms; default: the end of today in the account's timezone; the
+ * server clamps it to the next 36 hours). Kept in `pushSettings/{uid}.mutedUntil`, which only
+ * the server writes.
+ */
+export async function muteFriendToday(friendUid: string, until?: number) {
+  const { functions } = getFirebaseServices();
+  const response = await httpsCallable<
+    { friendUid: string; until?: number },
+    { friendUid: string; mutedUntil: number }
+  >(functions, 'muteFriendToday')(until === undefined ? { friendUid } : { friendUid, until });
+  return response.data;
 }
 
 // --- Deep links ---------------------------------------------------------------------------
 
 const ALLOWED_PATHS = [
-  /^\/friends$/,
+  /^\/friends(\?tab=requests)?$/,
   /^\/workout(\?party=[^&#\s/]+)?$/,
   /^\/user\/[^/?#\s]+$/,
-  /^\/post\/[^/?#\s]+$/,
+  // A comment push opens the post scrolled to it; grouped kudos open its kudos list.
+  /^\/post\/[^/?#\s]+(\?(comment=[^&#\s/]+|focus=kudos))?$/,
+  // Level up opens the profile's level card; week done opens This week.
+  /^\/profile(\?focus=(level|week))?$/,
+  /^\/badges(\?badge=[^&#\s/]+)?$/,
+  // Several new followers at once open your Followers list.
+  /^\/follows\/[^/?#\s]+(\?tab=(followers|following))?$/,
 ];
+
+/** The upward:// links the server sends (pushUrlToPath maps each to an in-app path). */
+export const PUSH_URLS = {
+  friends: 'upward://friends',
+  user: (uid: string) => `upward://user/${encodeURIComponent(uid)}`,
+  post: (postId: string) => `upward://post/${encodeURIComponent(postId)}`,
+  comment: (postId: string, commentId: string) =>
+    `upward://post/${encodeURIComponent(postId)}?comment=${encodeURIComponent(commentId)}`,
+  followers: (uid: string) => `upward://follows/${encodeURIComponent(uid)}?tab=followers`,
+  postKudos: (postId: string) => `upward://post/${encodeURIComponent(postId)}?focus=kudos`,
+  party: (partyId: string) => `upward://workout?party=${encodeURIComponent(partyId)}`,
+  workout: 'upward://workout',
+  profileLevel: 'upward://profile?focus=level',
+  profileWeek: 'upward://profile?focus=week',
+  badges: (badgeId?: string) =>
+    badgeId ? `upward://badges?badge=${encodeURIComponent(badgeId)}` : 'upward://badges',
+} as const;
 
 /**
  * The in-app path for a notification's `data.url` (`upward://post/abc` → `/post/abc`), or null

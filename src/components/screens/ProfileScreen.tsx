@@ -18,17 +18,24 @@ import {
 } from '../common/Flame';
 import { HapticPressable } from '../common/HapticPressable';
 import { MemberAvatar } from '../common/MemberAvatar';
-import { ChevronRightIcon, SettingsIcon } from '../common/icons';
+import {
+  ChevronRightIcon,
+  SettingsIcon,
+} from '../common/icons';
 import { useBrandRefresh } from '../common/PullRefresh';
 import { TAB_BAR_HEIGHT, tabBarBottomOffset } from '../navigation/TabBar';
 import { HeroBackdrop, useHeroBanner } from '../profile/ProfileBanner';
+import { PrGrid } from '../profile/PrPanel';
 import { useAuth } from '../providers/AuthProvider';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
+import { usePersonalRecords } from '../providers/usePersonalRecords';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
 import { useProfileLevel } from '../../backend/useXp';
 // Records are still mock until the backend tracks them.
-import { PERSONAL_RECORDS } from '../../profileData';
-import { localDayKey, workoutStreak } from '../../workoutDays';
+import { localDayKey } from '../../workoutDays';
+import { useStreak, useTrainingSchedule } from '../../backend/trainingSchedule';
+import type { StreakSummary } from '../../../shared/streak';
+import { TrainingScheduleSheet } from '../profile/TrainingScheduleSheet';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 
@@ -37,12 +44,6 @@ const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 function formatNumber(value: number) {
   return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-function prWhen(daysAgo: number) {
-  if (daysAgo === 0) return 'Today';
-  if (daysAgo === 1) return 'Yesterday';
-  return `${daysAgo}d ago`;
 }
 
 /** Sunday to Saturday of the current week. */
@@ -68,6 +69,7 @@ export function ProfileScreen() {
   // Who they are and how they've trained, from their account and workout history.
   const { user, profile } = useAuth();
   const summary = useWorkoutDays();
+  const records = usePersonalRecords();
   const badges = useBadges();
   // Level and XP are kept by the server from finished workouts (shared/xp.ts).
   const level = useProfileLevel(user?.uid);
@@ -80,7 +82,10 @@ export function ProfileScreen() {
   const handle = typeof profile?.handle === 'string' && profile.handle ? profile.handle : null;
   const workouts = summary?.count ?? 0;
   const trainedDays = summary?.days ?? new Set<string>();
-  const streak = workoutStreak(trainedDays, new Date());
+  const streakSummary = useStreak();
+  const streak = streakSummary?.current ?? 0;
+  const schedule = useTrainingSchedule();
+  const [editingSchedule, setEditingSchedule] = useState(false);
   // Followers and following show only while social features are on.
   const social = useSocialEnabled();
   const profileCounts = useProfileCounts(social ? user?.uid : null);
@@ -216,74 +221,86 @@ export function ProfileScreen() {
         <View style={styles.body}>
           <MyWorkoutsCard workouts={workouts} />
 
-          <WeekCard trainedDays={trainedDays} streak={streak} />
+          <WeekCard
+            trainedDays={trainedDays}
+            streak={streakSummary}
+            onEditSchedule={() => setEditingSchedule(true)}
+          />
 
-          <View style={styles.card}>
-            <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              Personal records
-            </Text>
-            <View style={styles.prList}>
-              {PERSONAL_RECORDS.map((record, i) => (
-                <View
-                  key={record.lift}
-                  style={[styles.prRow, i > 0 && styles.prRowDivided]}
-                  accessible
-                  accessibilityLabel={`${record.lift}, ${record.weight} kilograms for ${record.reps}, ${prWhen(record.daysAgo)}`}
-                >
-                  <PrMark />
-                  <View style={styles.prCopy}>
-                    <Text style={styles.prLift} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                      {record.lift}
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text accessibilityRole="header" style={styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Personal records
+              </Text>
+              {!!records?.length && (
+                <View style={styles.seeAll}>
+                  <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {records.length} {records.length === 1 ? 'lift' : 'lifts'}
+                  </Text>
+                  <HapticPressable
+                    accessibilityRole="link"
+                    accessibilityLabel={`View all ${records.length} personal records`}
+                    hitSlop={10}
+                    onPress={() => router.push('/records')}
+                    style={({ pressed }) => pressed && styles.seeAllPressed}
+                  >
+                    <Text style={styles.seeAllText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                      View all
                     </Text>
-                    <Text style={styles.prMeta} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                      {record.reps} {record.reps === 1 ? 'rep' : 'reps'}
-                      {' · '}
-                      <Text style={styles.prWhen}>{prWhen(record.daysAgo)}</Text>
-                    </Text>
-                  </View>
-                  <View style={styles.prValueRow}>
-                    <Text style={styles.prValue} maxFontSizeMultiplier={1}>
-                      {record.weight}
-                    </Text>
-                    <Text style={styles.prUnit} maxFontSizeMultiplier={1}>
-                      kg
-                    </Text>
-                  </View>
+                  </HapticPressable>
                 </View>
-              ))}
+              )}
             </View>
+            {records?.length === 0 && (
+              <Text style={styles.sectionEmpty} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                Log a weighted set and your best lifts show up here.
+              </Text>
+            )}
+            {!!records?.length && <PrGrid records={records.slice(0, 4)} />}
           </View>
 
-          <View style={styles.card}>
-            <HapticPressable
-              accessibilityRole="button"
-              accessibilityLabel={`Badges, ${badges.earnedCount} of ${badges.badges.length} earned. See all`}
-              onPress={() => router.push('/badges')}
-              style={styles.cardHeader}
-            >
-              <Text accessibilityRole="header" style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text accessibilityRole="header" style={styles.sectionTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                 Badges
               </Text>
               <View style={styles.seeAll}>
-                <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                  {badges.earnedCount} of {badges.badges.length}
-                </Text>
-                <ChevronRightIcon color={colors.iconFaint} />
+                {badges.badges.length > 0 && (
+                  <Text style={styles.cardMeta} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    {badges.earnedCount} of {badges.badges.length}
+                  </Text>
+                )}
+                <HapticPressable
+                  accessibilityRole="link"
+                  accessibilityLabel={`See all badges, ${badges.earnedCount} of ${badges.badges.length} earned`}
+                  hitSlop={10}
+                  onPress={() => router.push('/badges')}
+                  style={({ pressed }) => pressed && styles.seeAllPressed}
+                >
+                  <Text style={styles.seeAllText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                    See all
+                  </Text>
+                </HapticPressable>
               </View>
-            </HapticPressable>
-            <BadgeGrid badges={featuredBadges(badges.badges, 6)} />
+            </View>
+            <BadgeGrid badges={featuredBadges(badges.badges, 3)} />
           </View>
 
         </View>
       </Animated.ScrollView>
+      <TrainingScheduleSheet
+        visible={editingSchedule}
+        schedule={schedule}
+        onClose={() => setEditingSchedule(false)}
+      />
     </View>
   );
 }
 
 /** A pencil, for editing the profile. */
-function PencilIcon({ color }: { color: string }) {
+function PencilIcon({ color, size = 21 }: { color: string; size?: number }) {
   return (
-    <Svg width={21} height={21} viewBox="0 0 24 24" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
         d="M4 20h4L18.6 9.4a2.83 2.83 0 0 0-4-4L4 16v4Z"
         stroke={color}
@@ -400,30 +417,6 @@ function GradientDumbbell({ size }: { size: number }) {
   );
 }
 
-/** A personal best's mark: the app's upward chevrons, stroked in the brand gradient. */
-function PrMark() {
-  const { colors } = useTheme();
-  const [from, via, to] = colors.brandGradient;
-  return (
-    <Svg width={26} height={26} viewBox="0 0 24 24" fill="none">
-      <Defs>
-        <SvgGradient id="prMarkStroke" x1="0" y1="1" x2="1" y2="0">
-          <Stop offset="0" stopColor={from} />
-          <Stop offset="0.55" stopColor={via} />
-          <Stop offset="1" stopColor={to ?? via} />
-        </SvgGradient>
-      </Defs>
-      <Path
-        d="M5 12.5 12 5.5l7 7M5 19l7-7 7 7"
-        stroke="url(#prMarkStroke)"
-        strokeWidth={2.2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
 /**
  * The way into My Workouts: a large gradient line dumbbell set at an angle,
  * the session count, and a round gradient arrow.
@@ -471,8 +464,18 @@ function openDay(key: string) {
  * This week, the way the home calendar shows it: a living flame on every day trained,
  * today ringed in white, and the streak up top.
  */
-function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; streak: number }) {
+function WeekCard({
+  trainedDays,
+  streak: summary,
+  onEditSchedule,
+}: {
+  trainedDays: ReadonlySet<string>;
+  streak: StreakSummary | null;
+  onEditSchedule: () => void;
+}) {
   const styles = useStyles();
+  const { colors } = useTheme();
+  const streak = summary?.current ?? 0;
   const today = new Date();
   const days = thisWeek(today);
   const trainedOn = (day: Date) => trainedDays.has(localDayKey(day));
@@ -488,11 +491,25 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
         >
           This week
         </Text>
-        <View style={styles.streakPill} accessibilityLabel={`${streak} day streak`}>
-          <FlameIcon size={12} />
-          <Text style={styles.streakPillText} maxFontSizeMultiplier={1}>
-            {streak}
-          </Text>
+        <View style={styles.cardActions}>
+          <View style={styles.streakPill} accessibilityLabel={`${streak} day streak`}>
+            <FlameIcon size={12} />
+            <Text style={styles.streakPillText} maxFontSizeMultiplier={1}>
+              {streak}
+            </Text>
+          </View>
+          <HapticPressable
+            accessibilityRole="button"
+            accessibilityLabel="Edit training schedule"
+            hitSlop={6}
+            onPress={onEditSchedule}
+            style={({ pressed }) => [styles.streakPill, pressed && styles.schedulePressed]}
+          >
+            <PencilIcon color={colors.onPrimary} size={14} />
+            <Text style={styles.streakPillText} maxFontSizeMultiplier={1}>
+              Schedule
+            </Text>
+          </HapticPressable>
         </View>
       </View>
       <View style={styles.week}>
@@ -536,12 +553,29 @@ function WeekCard({ trainedDays, streak }: { trainedDays: ReadonlySet<string>; s
         })}
       </View>
       <Text style={styles.weekHint} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-        {trained > 0
-          ? `${trained} of 7 days this week${streak > 1 ? ` · ${streak}-day streak, keep it going` : ''}`
-          : 'Log a workout to light your first flame.'}
+        {weekHint(summary, trained)}
       </Text>
     </View>
   );
+}
+
+/** The line under the week: progress toward this week's target and what it means for the streak. */
+function weekHint(summary: StreakSummary | null, trained: number) {
+  if (!summary || (summary.current === 0 && trained === 0)) return 'Log a workout to start your streak.';
+  const { count, target, remaining, reachable } = summary.thisWeek;
+  const progress = `${count} of ${target} ${target === 1 ? 'workout' : 'workouts'} this week`;
+  const startedThisWeek =
+    summary.startDay !== null && summary.current <= 7 && summary.startDay >= mondayKey(new Date());
+  if (startedThisWeek) return `${progress} · your streak has started`;
+  if (remaining === 0) return `${progress} · streak safe`;
+  if (!reachable) return `${progress} · streak ends Sunday`;
+  return `${progress} · ${remaining} to go`;
+}
+
+function mondayKey(today: Date) {
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  return localDayKey(monday);
 }
 
 function useStyles() {
@@ -604,7 +638,11 @@ function createStyles(colors: ThemeColors) {
 
     name: {
       marginTop: 16,
-      paddingRight: 6,
+      // The black italic overhangs its box on both sides (the tail of a leading "j", the lean
+      // of the last letter), so it gets room either side, and the matching negative margin
+      // keeps it lined up with the handle and the rest of the hero.
+      paddingHorizontal: 8,
+      marginHorizontal: -8,
       fontFamily: fonts.display,
       fontSize: 30,
       lineHeight: 36,
@@ -719,6 +757,8 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: 'rgba(255, 255, 255, 0.16)',
     },
     streakPillText: { fontFamily: fonts.semiBold, fontSize: 14, color: colors.onPrimary },
+    cardActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    schedulePressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
     week: { marginTop: 18, flexDirection: 'row', justifyContent: 'space-between' },
     day: { flex: 1, alignItems: 'center', gap: 2 },
     dayPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
@@ -752,28 +792,28 @@ function createStyles(colors: ThemeColors) {
     dayNumberToday: { color: '#0045F5' },
     weekHint: { marginTop: 12, fontFamily: fonts.medium, fontSize: 13.5, color: colors.onPrimaryMuted },
 
-    // A plain list on the card: no tiles, hairlines between the lifts.
-    prList: { marginTop: 6, marginBottom: -8 },
-    prRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
-    prRowDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.inputRule },
-    prCopy: { flex: 1, gap: 2 },
-    prLift: { fontFamily: fonts.semiBold, fontSize: 15.5, letterSpacing: -0.2, color: colors.text },
-    prMeta: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.icon },
-    prWhen: { fontFamily: fonts.semiBold, color: colors.brandAccent },
-    prValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
-    prValue: {
-      // The black italic leans past its own box; padding keeps the last digit whole.
-      paddingRight: 3,
-      fontFamily: fonts.display,
-      fontSize: 28,
-      lineHeight: 34,
-      letterSpacing: -1,
-      color: colors.text,
-      fontVariant: ['tabular-nums'],
+    // Open sections on the page (no card behind them): a title, then panels or medals.
+    section: { marginTop: 8, gap: 14 },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      paddingRight: 4,
     },
-    prUnit: { fontFamily: fonts.semiBold, fontSize: 13, color: colors.icon },
+    sectionTitle: {
+      paddingHorizontal: 4,
+      fontFamily: fonts.semiBold,
+      fontSize: 19,
+      letterSpacing: -0.4,
+      color: colors.text,
+    },
+    sectionEmpty: { paddingHorizontal: 8, fontFamily: fonts.medium, fontSize: 14, color: colors.icon },
 
-    seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    // Two panels a row; an odd last one stretches across the full width.
+
+    seeAll: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
+    seeAllText: { fontFamily: fonts.semiBold, fontSize: 15, color: colors.brandAccent },
+    seeAllPressed: { opacity: 0.6 },
 
     workoutsCard: {
       height: 104,

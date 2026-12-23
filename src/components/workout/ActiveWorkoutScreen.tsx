@@ -26,6 +26,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { CrossfadeBackdrop, ScreenBackdrop } from '../common/ScreenBackdrop';
 import { BrandFill } from '../common/BrandFill';
+import { CardioCard } from './CardioCard';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ExerciseDemo } from './ExerciseDemo';
 import { HapticPressable, successHaptic } from '../common/HapticPressable';
@@ -53,6 +54,7 @@ import { ExercisePicker } from './ExercisePicker';
 import { type Exercise, FREESTYLE, type Routine } from '../../routines';
 import { saveRoutine } from '../../savedRoutines';
 import { Stepper } from './Stepper';
+import { ProgressionNudge, SuggestionChip, suggestionKindFor } from './ProgressionUI';
 import { useAuth } from '../providers/AuthProvider';
 import {
   endPresence,
@@ -61,11 +63,18 @@ import {
   shareLatestWorkout,
   startPresence,
 } from '../../backend/social';
+import { trainingPreferencesFrom } from '../../backend/trainingPlan';
 import { textProblem } from '../../../shared/moderation';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { Cheer, type CheerMessage, Confetti, nextCheer, nextLevelUpCheer } from './WorkoutCelebration';
+import { usePartyLiveActivity } from '../../liveActivities/usePartyLiveActivity';
+import {
+  useWorkoutLiveActivity,
+  type WorkoutActivityHandlers,
+} from '../../liveActivities/useWorkoutLiveActivity';
+import { EFFORT_PROMPT_MS, formatSet, isSleepShieldHold } from '../../liveActivities/workoutState';
 import {
   deleteSets,
   finishWorkout,
@@ -78,6 +87,7 @@ import {
   savePreference,
   startWorkout,
   type LoggedSet,
+  updateSetRir,
 } from '../../workoutHistory';
 import {
   adjustRest,
@@ -108,7 +118,7 @@ const ALL_EQUIPMENT = new Set(EQUIPMENT.map((item) => item.id));
 // An empty Olympic bar, for loaded lifts the user has never logged.
 const DEFAULT_WEIGHT = 20;
 // Moves that are usually done with just bodyweight start at zero ("BW").
-const BODYWEIGHT_MOVE = /pull-up|push-up|chin-up|\bdip\b|plank|leg raise|inverted row|bodyweight/i;
+const BODYWEIGHT_MOVE = /pull-?ups?|push-?ups?|chin-?ups?|\bdips?\b|plank|leg raise|inverted row|bodyweight/i;
 const EXERCISES_BY_ID = new Map(EXERCISES.map((item) => [item.id, item]));
 const EXERCISES_BY_NAME = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
 const RIR_OPTIONS: { value: number; label: string }[] = [
@@ -194,6 +204,8 @@ type Props = {
   confettiPalette?: readonly string[];
   /** Called as sets are logged, e.g. to show the party how far along this workout is. */
   onProgress?: (setsDone: number) => void;
+  /** The Party Queue party this workout is part of, for its Live Activity. */
+  partyId?: string;
 };
 
 /** The live workout: a running clock up top, then the exercise and set you're on. */
@@ -204,6 +216,7 @@ export function ActiveWorkoutScreen({
   party,
   confettiPalette,
   onProgress,
+  partyId,
 }: Props) {
   const { user, profile } = useAuth();
   const [userId] = useState(user?.uid ?? LOCAL_USER_ID);
@@ -244,28 +257,38 @@ export function ActiveWorkoutScreen({
   const [recentSessions, setRecentSessions] = useState<HistoricalSession[]>([]);
   const [backOff, setBackOff] = useState<IntraSessionBackOff | null>(null);
   const [layoffNote, setLayoffNote] = useState<LayoffAdjustment | null>(null);
-  const [sleepNote, setSleepNote] = useState<string | null>(null);
+  // Passive sleep "Bad Day" shield: read once per workout (null without Apple Health sleep
+  // access). Compound lifts hold their weight after short nights instead of climbing.
+  // Capped at 1.5s: the first set's prefill waits for it, and a slow read means no shield.
+  const [sleepCheck] = useState(() =>
+    Promise.race([
+      loadRecentSleepHours().then(evaluateSleepReadiness),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]).catch(() => null),
+  );
+  const [lowReadiness, setLowReadiness] = useState(false);
   const [resolvedWorkoutId, setResolvedWorkoutId] = useState<number | undefined>(undefined);
+  // The Live Activity's effort check-in for the set just logged (its saved id), and the sets
+  // that beat their engine target, for the "WORKOUT SAVED" summary.
+  const [effortAsk, setEffortAsk] = useState<{ id?: Promise<number | undefined>; at: number } | null>(null);
+  const targetsBeaten = useRef(0);
 
-  // Passive sleep "Bad Day" shield (runs once per workout; no-op in Expo Go).
   useEffect(() => {
     let active = true;
-    loadRecentSleepHours()
-      .then((hours) => {
-        if (!active) return;
-        const status = evaluateSleepReadiness(hours);
-        setSleepNote(status.lowReadiness ? status.note : null);
-      })
-      .catch(() => {});
+    void sleepCheck.then((status) => {
+      if (active) setLowReadiness(status?.lowReadiness === true);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [sleepCheck]);
 
   // User profile hints for automatic progression mode & equipment step selection.
-  const tier: ExperienceTier = profile?.experienceLevel ?? 'beginner';
-  const goal: TrainingGoal = profile?.goal ?? 'buildMuscle';
-  const location: TrainingLocation | undefined = profile?.trainingLocation;
+  // Read once: the onboarding answers live under the account's trainingPreferences.
+  const [preferences] = useState(() => trainingPreferencesFrom(profile));
+  const tier: ExperienceTier = preferences.experienceLevel;
+  const goal: TrainingGoal = preferences.goal;
+  const location: TrainingLocation = preferences.trainingLocation;
 
   // The workout row is created up front so each set can be saved the moment it's done.
   const workoutId = useRef<Promise<number> | null>(null);
@@ -324,6 +347,19 @@ export function ActiveWorkoutScreen({
     exerciseIndex === exercises.length - 1 &&
     setIndex === current.sets - 1;
 
+  // Cardio from Settings: a timer before the first lift, or once the last one is done.
+  const cardio =
+    preferences.cardioPlacement === 'none'
+      ? null
+      : { placement: preferences.cardioPlacement, minutes: preferences.cardioMinutes };
+  const [cardioDone, setCardioDone] = useState(false);
+  const cardioShown =
+    cardio !== null &&
+    !cardioDone &&
+    (cardio.placement === 'start'
+      ? setsDone === 0
+      : allDone || (freestyle && !current && setsDone > 0));
+
   const currentLibrary = current
     ? (current.id ? EXERCISES_BY_ID.get(current.id) : undefined) ??
       EXERCISES_BY_NAME.get(current.name.toLowerCase())
@@ -346,6 +382,7 @@ export function ActiveWorkoutScreen({
           unit: weightUnit,
           location,
           defaultWeight: startingWeight(current, routine.category, weightUnit),
+          lowReadiness,
         })
       : null;
 
@@ -356,8 +393,10 @@ export function ActiveWorkoutScreen({
     Promise.all([
       lastSetOf(current.name, userId),
       recentWorkingSetsOf(current.name, userId, 6, resolvedWorkoutId),
+      // Waits for the sleep check, so the first set's prefill already respects it.
+      sleepCheck,
     ])
-      .then(([previous, sessions]) => {
+      .then(([previous, sessions, sleep]) => {
         if (cancelled) return;
         setWhyOpen(false);
         setBackOff(null);
@@ -382,6 +421,7 @@ export function ActiveWorkoutScreen({
             unit: weightUnit,
             location,
             defaultWeight: startingWeight(current, routine.category, weightUnit),
+            lowReadiness: sleep?.lowReadiness === true,
           });
           // Return-from-layoff easing: gently lighten after >14 days away from this lift.
           const layoff = evaluateLayoffEasing({
@@ -404,7 +444,7 @@ export function ActiveWorkoutScreen({
     return () => {
       cancelled = true;
     };
-  }, [current, routine.category, freestyle, userId, weightUnit, resolvedWorkoutId, tier, goal, location]);
+  }, [current, routine.category, freestyle, userId, weightUnit, resolvedWorkoutId, tier, goal, location, sleepCheck]);
 
   // Freestyle's set bars are sized so five fill a row, like a typical planned exercise.
   const [trackWidth, setTrackWidth] = useState(0);
@@ -477,6 +517,7 @@ export function ActiveWorkoutScreen({
   const completeSet = () => {
     if (!current) return;
     const hitLevelUp = recommendation !== null && beatTarget({ weight, reps }, recommendation);
+    if (hitLevelUp) targetsBeaten.current += 1;
     if (isLastSet || hitLevelUp) {
       // Final set and milestone level-ups get confetti; regular sets get an upbeat cheer.
       if (isLastSet || recommendation?.action === 'increaseLoad') {
@@ -521,6 +562,12 @@ export function ActiveWorkoutScreen({
     });
     setLastSetMs(finishedAt - setStartedAt);
     setSetStartedAt(finishedAt);
+    // Live Activity effort check-in: a set logged without a rating, on a lift where RIR drives the target.
+    setEffortAsk(
+      rir === null && !isTimed(current) && recommendation?.mode === 'rirAutoregulated'
+        ? { id, at: finishedAt }
+        : null,
+    );
     setRir(null);
     // Completing a set during rest ends it; a new one starts unless that was the last set.
     setRest(
@@ -534,6 +581,7 @@ export function ActiveWorkoutScreen({
       // Intra-session fatigue collapse check after Set 1+.
       if (!isTimed(current) && updatedExerciseLog.length >= 2) {
         const drop = evaluateIntraSessionBackOff({
+          exerciseName: current.name,
           firstSetReps: updatedExerciseLog[0].reps,
           lastSetReps: reps,
           lastSetWeight: weight,
@@ -559,8 +607,10 @@ export function ActiveWorkoutScreen({
           unit: weightUnit,
           location,
           defaultWeight: weight,
+          lowReadiness,
         });
-        setWeight(nextRec.weight);
+        // After a layoff, every set stays eased, not just the first.
+        setWeight(layoffNote ? Math.min(nextRec.weight, layoffNote.adjustedWeight) : nextRec.weight);
         setReps(nextRec.reps);
       }
     } else {
@@ -577,6 +627,92 @@ export function ActiveWorkoutScreen({
       }
     }
   };
+
+  const applyBackOff = () => {
+    if (!backOff) return;
+    setWeight(backOff.suggestedWeight);
+    if (rest && !isRestOver(rest, Date.now())) {
+      changeRest(backOff.suggestedRestBumpSeconds);
+    }
+    setBackOff(null);
+  };
+
+  // What the activity's buttons and the rest-over notification do (kept current every render).
+  const activityHandlers = useRef<WorkoutActivityHandlers | null>(null);
+  useEffect(() => {
+    activityHandlers.current = {
+      onAddRest: (seconds, endsAt) => {
+        if (endsAt === undefined) {
+          changeRest(seconds);
+          return;
+        }
+        // The notification already moved its own end: match it, even if the rest had run out.
+        setRest((previous) =>
+          previous ? { ...previous, durationMs: Math.max(previous.durationMs, endsAt - previous.startedAt) } : previous,
+        );
+        setNow(Date.now());
+      },
+      onSkipRest: () => setRest(null),
+      onStartSet: () => setRest(null),
+      onDoneSet: completeSet,
+      onApplyBackOff: applyBackOff,
+      onEffort: (value) => {
+        const saved = effortAsk?.id;
+        setEffortAsk(null);
+        void saved
+          ?.then((setId) => (setId === undefined ? false : updateSetRir(setId, value, userId)))
+          .catch((error) => console.warn('Could not save the effort rating', error));
+      },
+    };
+  });
+
+  // The Lock Screen / Dynamic Island Live Activity, and the rest-over notification when none shows.
+  const activityRest = restOn && rest ? { startedAt: rest.startedAt, endsAt: restEndsAt(rest) } : null;
+  const liveActivity = useWorkoutLiveActivity(
+    {
+      routine: routine.name,
+      startedAt,
+      unit: weightUnit,
+      freestyle,
+      current: current
+        ? {
+            name: current.name,
+            exerciseNumber: exerciseIndex + 1,
+            exerciseCount: exercises.length,
+            setNumber: setIndex + 1,
+            setCount: freestyle ? 0 : current.sets,
+            weight,
+            reps,
+            timed: isTimed(current),
+          }
+        : null,
+      allDone,
+      rest: activityRest,
+      lastSetAt: setStartedAt,
+      recommendation: recommendation && recommendation.action !== 'firstTime' ? recommendation : null,
+      backOff,
+      layoff: layoffNote,
+      sleepShield: isSleepShieldHold(recommendation, lowReadiness),
+      askEffort: effortAsk !== null && now - effortAsk.at < EFFORT_PROMPT_MS,
+    },
+    activityRest && now < activityRest.endsAt
+      ? {
+          endsAt: activityRest.endsAt,
+          exercise: current?.name ?? rest?.exercise ?? '',
+          setNumber: setIndex + 1,
+          setCount: current && !freestyle ? current.sets : 0,
+          nextTarget: current ? formatSet(weight, reps, weightUnit, isTimed(current)) : undefined,
+        }
+      : null,
+    activityHandlers,
+  );
+  const partyActivity = usePartyLiveActivity({
+    partyId: partyId ?? null,
+    myUid: userId,
+    startedAt,
+    mySetsDone: setsDone,
+    myRest: activityRest,
+  });
 
   // Freestyle: Add Exercise opens the exercise library; picked ones queue up after the current.
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
@@ -704,6 +840,18 @@ export function ActiveWorkoutScreen({
   };
   const endWorkout = () => {
     const endedAt = Date.now();
+    // Saved: "WORKOUT SAVED" stays on the Lock Screen for 15 minutes. Nothing logged: gone now.
+    liveActivity.end(
+      setsDone > 0
+        ? {
+            durationMs: endedAt - startedAt,
+            volume: sessionLog.flat().reduce((sum, set) => sum + set.weight * set.reps, 0),
+            sets: setsDone,
+            beaten: targetsBeaten.current,
+          }
+        : undefined,
+    );
+    partyActivity.end(setsDone > 0);
     // A failed end time still leaves the workout to show, so only the warning is kept.
     endSaved.current = (
       workoutId.current?.then((id) => finishWorkout(id, endedAt, userId)) ?? Promise.resolve()
@@ -776,7 +924,9 @@ export function ActiveWorkoutScreen({
         .filter(({ i, sets }) => i !== exerciseIndex && sets.length > 0)
     : [];
   const volume = sessionLog.flat().reduce((sum, set) => sum + set.weight * set.reps, 0);
-  const minutesLeft = Math.ceil((totalSets - setsDone) * MINUTES_PER_SET);
+  const minutesLeft = Math.ceil(
+    (totalSets - setsDone) * MINUTES_PER_SET + (cardio && !cardioDone ? cardio.minutes : 0),
+  );
   const rise = {
     opacity: entrance,
     transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
@@ -862,7 +1012,17 @@ export function ActiveWorkoutScreen({
 
             {party}
 
-            {current ? (
+            {cardioShown && cardio ? (
+              <CardioCard
+                placement={cardio.placement}
+                minutes={cardio.minutes}
+                onDone={() => {
+                  setCardioDone(true);
+                  // The first set's timer starts once the warm-up is over.
+                  setSetStartedAt(Date.now());
+                }}
+              />
+            ) : current ? (
               <View style={styles.card}>
                 <View style={styles.cardTop}>
                   <Text style={styles.cardLabel} maxFontSizeMultiplier={1}>
@@ -911,43 +1071,14 @@ export function ActiveWorkoutScreen({
                 </Text>
 
                 {recommendation && recommendation.action !== 'firstTime' && (
-                  <View style={styles.targetWrap}>
-                    <HapticPressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${layoffNote ? layoffNote.headline : recommendation.headline}. Tap for why.`}
-                      hitSlop={4}
-                      onPress={() => setWhyOpen((open) => !open)}
-                      style={({ pressed }) => [
-                        styles.targetPill,
-                        !layoffNote && recommendation.celebrate && styles.targetPillHighlight,
-                        pressed && styles.targetPillPressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.targetPillText,
-                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
-                        ]}
-                        maxFontSizeMultiplier={MAX_FONT_SCALE}
-                      >
-                        {layoffNote ? layoffNote.headline : recommendation.headline}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.targetWhyHint,
-                          !layoffNote && recommendation.celebrate && styles.targetPillTextHighlight,
-                        ]}
-                        maxFontSizeMultiplier={MAX_FONT_SCALE}
-                      >
-                        {whyOpen ? 'Hide' : 'Why?'}
-                      </Text>
-                    </HapticPressable>
-                    {whyOpen && (
-                      <Text style={styles.targetReason} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        {layoffNote ? layoffNote.reason : (sleepNote ?? recommendation.reason)}
-                      </Text>
-                    )}
-                  </View>
+                  <SuggestionChip
+                    style={styles.targetWrap}
+                    kind={suggestionKindFor(recommendation, layoffNote)}
+                    headline={layoffNote ? layoffNote.headline : recommendation.headline}
+                    reason={layoffNote ? layoffNote.reason : recommendation.reason}
+                    open={whyOpen}
+                    onToggle={() => setWhyOpen((open) => !open)}
+                  />
                 )}
 
                 {/* Planned sets fill in left to right. Freestyle has no plan, so a new square
@@ -1044,31 +1175,13 @@ export function ActiveWorkoutScreen({
                 </View>
 
                 {backOff && (
-                  <View style={styles.backOffBanner}>
-                    <View style={styles.backOffCopy}>
-                      <Text style={styles.backOffTitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        {backOff.headline}
-                      </Text>
-                      <Text style={styles.backOffReason} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        {backOff.reason}
-                      </Text>
-                    </View>
-                    <HapticPressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        setWeight(backOff.suggestedWeight);
-                        if (rest && !isRestOver(rest, Date.now())) {
-                          changeRest(backOff.suggestedRestBumpSeconds);
-                        }
-                        setBackOff(null);
-                      }}
-                      style={({ pressed }) => [styles.backOffApply, pressed && styles.targetPillPressed]}
-                    >
-                      <Text style={styles.backOffApplyText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                        Apply
-                      </Text>
-                    </HapticPressable>
-                  </View>
+                  <ProgressionNudge
+                    style={styles.backOffNudge}
+                    title={backOff.headline}
+                    detail={backOff.reason}
+                    actionLabel="Apply"
+                    onAction={applyBackOff}
+                  />
                 )}
 
                 {restOn && rest && restShown ? (
@@ -1956,43 +2069,8 @@ function createStyles(colors: ThemeColors) {
     lineHeight: 21,
     color: colors.icon,
   },
-  targetWrap: { marginTop: 10, gap: 6 },
-  targetPill: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    backgroundColor: colors.tile,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-  },
-  targetPillHighlight: {
-    backgroundColor: colors.goldTint,
-    borderColor: colors.goldBorder,
-    boxShadow: colors.goldShadow,
-  },
+  targetWrap: { marginTop: 12 },
   targetPillPressed: { opacity: 0.72, transform: [{ scale: 0.98 }] },
-  targetPillText: {
-    fontFamily: fonts.semiBold,
-    fontSize: 13.5,
-    color: colors.text,
-  },
-  targetPillTextHighlight: { color: colors.goldText },
-  targetWhyHint: {
-    fontFamily: fonts.medium,
-    fontSize: 12,
-    color: colors.icon,
-  },
-  targetReason: {
-    fontFamily: fonts.medium,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.icon,
-    paddingHorizontal: 2,
-  },
   rirSection: { marginTop: 8, gap: 6 },
   rirToggle: {
     alignSelf: 'flex-start',
@@ -2026,42 +2104,7 @@ function createStyles(colors: ThemeColors) {
     color: colors.text,
   },
   rirValueSelected: { color: colors.brandAccent },
-  backOffBanner: {
-    marginTop: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    backgroundColor: colors.brandTint,
-    borderWidth: 1,
-    borderColor: colors.brandBorder,
-  },
-  backOffCopy: { flex: 1, gap: 2 },
-  backOffTitle: {
-    fontFamily: fonts.semiBold,
-    fontSize: 14,
-    color: colors.text,
-  },
-  backOffReason: {
-    fontFamily: fonts.medium,
-    fontSize: 12.5,
-    lineHeight: 17,
-    color: colors.icon,
-  },
-  backOffApply: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: colors.primary,
-  },
-  backOffApplyText: {
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-    color: colors.onPrimary,
-  },
+  backOffNudge: { marginTop: 12 },
   setTrack: { marginTop: 16, flexDirection: 'row', gap: SET_GAP },
   setSegment: {
     flex: 1,

@@ -237,8 +237,14 @@ describe('updateProfile saves', () => {
     as(quinn);
     const found = await social.searchProfiles(newName.slice(0, -1), quinn.uid);
     expect(found.map((p) => p.uid)).toContain(pia.uid);
+    // The old name no longer matches her name. Search also matches usernames, and her
+    // auto-made username came from the old name, so she's still found, but only that way.
     const old = await social.searchProfiles(pia.name, quinn.uid);
-    expect(old.map((p) => p.uid)).not.toContain(pia.uid);
+    const match = old.find((p) => p.uid === pia.uid);
+    if (match) {
+      expect(match.displayName).toBe(newName);
+      expect(match.handle?.startsWith(pia.name.toLowerCase())).toBe(true);
+    }
   });
 
   it('their post and lobby party pick up the new name', async () => {
