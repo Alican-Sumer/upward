@@ -210,7 +210,7 @@ export default function SettingsRoute() {
             <View style={styles.headerSpacer} />
           </View>
 
-          <Text style={styles.sectionTitle}>Account</Text>
+          <Text style={[styles.sectionTitle, styles.sectionTitleAlone]}>Account</Text>
           <HapticPressable
             accessibilityRole="button"
             onPress={() => router.push('/account')}
@@ -1087,6 +1087,8 @@ function createStyles(colors: ThemeColors) {
       letterSpacing: -0.7,
       color: colors.text,
     },
+    // A title with no description under it still needs room before its card.
+    sectionTitleAlone: { marginBottom: 16 },
     sectionDescription: {
       marginTop: 6,
       marginBottom: 20,

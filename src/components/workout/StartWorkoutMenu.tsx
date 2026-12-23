@@ -1175,7 +1175,8 @@ function createStyles(colors: ThemeColors) {
   cardStartText: { fontFamily: fonts.semiBold, fontSize: 16, color: colors.brandDeep },
 
   dots: { flexDirection: 'row', gap: 6, marginTop: 16, marginBottom: 6 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.iconFaint },
+  // White on the blue backdrop; the current card's dot is the long accent one.
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' },
   dotActive: { width: 18, backgroundColor: colors.brandAccent },
 
   wash: { position: 'absolute', overflow: 'hidden' },

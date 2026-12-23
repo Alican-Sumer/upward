@@ -133,7 +133,7 @@ export function HomeScreen({
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
+    screen: { flex: 1, backgroundColor: colors.homeBackground },
 
     scrim: {
       position: 'absolute',

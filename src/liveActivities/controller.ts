@@ -53,6 +53,12 @@ export class ActivityController<P extends object> {
   private startWarned = false;
   /** The user dismissed this session's activity (an update failed): don't bring it back. */
   private dismissed = false;
+  /**
+   * The last activity ended with something left showing (WORKOUT SAVED for 15 minutes). The
+   * native list no longer includes ended activities, so it's kept here to take down as soon as
+   * a new one starts: two cards stacked on the Lock Screen would bury the live one.
+   */
+  private lingering: NativeActivity<P> | null = null;
   private factoryLoaded = false;
   private factory: NativeActivityFactory<P> | null = null;
   private tokenListeners = new Set<(token: string) => void>();
@@ -156,7 +162,8 @@ export class ActivityController<P extends object> {
     const factory = this.getFactory();
     if (!factory) return false;
     // No duplicates: anything of this type still around (from a previous run, a reload, or a
-    // crash) is ended before the new one starts.
+    // crash), and the last one's summary, are ended before the new one starts.
+    this.endLingering();
     for (const stray of this.listInstances(factory)) {
       this.enqueue(() => stray.end('immediate'));
     }
@@ -181,7 +188,18 @@ export class ActivityController<P extends object> {
     this.tokenSubscription?.remove();
     this.tokenSubscription = null;
     if (!instance) return this.chain;
+    if (policy !== 'immediate') {
+      this.endLingering();
+      this.lingering = instance;
+    }
     return this.enqueue(() => instance.end(policy, finalProps, new Date(this.now())));
+  }
+
+  /** Takes down the last activity's summary, if one is still showing. */
+  private endLingering() {
+    const lingering = this.lingering;
+    this.lingering = null;
+    if (lingering) this.enqueue(() => lingering.end('immediate'));
   }
 
   /** Forget a dismissal / failed start, e.g. when a new workout begins. */

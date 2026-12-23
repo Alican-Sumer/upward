@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { MuscleGroupKey } from '../../../shared/exerciseMeta';
@@ -156,12 +156,7 @@ export function ProgressionInsightsView({
           </View>
 
           {trends.length > 1 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipScroll}
-              contentContainerStyle={styles.chips}
-            >
+            <ChipRow>
               {trends.map((item) => (
                 <LiftChip
                   key={item.exerciseName}
@@ -170,7 +165,7 @@ export function ProgressionInsightsView({
                   onPress={() => onSelectLift(item.exerciseName)}
                 />
               ))}
-            </ScrollView>
+            </ChipRow>
           )}
 
           <TrendChart
@@ -182,6 +177,72 @@ export function ProgressionInsightsView({
             formatValue={(v) => String(Math.round(v))}
           />
         </View>
+      )}
+    </View>
+  );
+}
+
+// How wide the soft fade is where chips scroll under the card's edge.
+const CHIP_FADE = 36;
+
+/**
+ * The lift selector's scrolling row. Chips scroll off softly under a fade at either edge (shown
+ * only when there's more that way), instead of being sliced off flat at the card's border.
+ */
+function ChipRow({ children }: { children: ReactNode }) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const measure = useRef({ offset: 0, content: 0, width: 0 });
+  const update = () => {
+    const { offset, content, width } = measure.current;
+    const left = offset > 2;
+    const right = offset + width < content - 2;
+    setEdges((current) => (current.left === left && current.right === right ? current : { left, right }));
+  };
+  const solid = colors.surface;
+  const clear = `${colors.surface}00`;
+  return (
+    <View style={styles.chipScroll}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chips}
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          measure.current.offset = event.nativeEvent.contentOffset.x;
+          update();
+        }}
+        onContentSizeChange={(width) => {
+          measure.current.content = width;
+          update();
+        }}
+        onLayout={(event) => {
+          measure.current.width = event.nativeEvent.layout.width;
+          update();
+        }}
+      >
+        {children}
+      </ScrollView>
+      {edges.left && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[solid, solid, clear]}
+          locations={[0, 0.3, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={[styles.chipFade, { left: 0 }]}
+        />
+      )}
+      {edges.right && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[clear, solid, solid]}
+          locations={[0, 0.7, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={[styles.chipFade, { right: 0 }]}
+        />
       )}
     </View>
   );
@@ -246,6 +307,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.icon,
     },
     chipScroll: { marginTop: 12, marginHorizontal: -16 },
+    chipFade: { position: 'absolute', top: 0, bottom: 0, width: CHIP_FADE },
     chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 4 },
     chipOuter: { borderRadius: 13, borderCurve: 'continuous' },
     chipPressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },

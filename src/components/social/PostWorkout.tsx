@@ -3,14 +3,12 @@
 // "Posted to Discover" state with a way to view or take the post down.
 
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Easing,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +17,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { followKeyboard, useKeyboardChanges } from '../common/useKeyboardLift';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -278,9 +277,45 @@ function Sheet({
   const { height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [rise] = useState(() => new Animated.Value(0));
+  const maxHeight = height - insets.top - 24;
+
+  // With the keyboard up, the sheet rides up with it as far as the room above allows; whatever
+  // the keyboard still covers becomes extra scroll room, and the content scrolls up in the same
+  // motion so the caption and Post sit just above the keyboard.
+  const [lift] = useState(() => new Animated.Value(0));
+  const sheetHeight = useRef(0);
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [covered, setCovered] = useState(0);
+  // Where the content is scrolled to and how much of it there is, to glide it back down when
+  // the keyboard goes (dropping the extra room at once would make it jump).
+  const scroll = useRef({ offset: 0, content: 0, viewport: 0 });
+  const dropRoom = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (dropRoom.current) clearTimeout(dropRoom.current);
+  }, []);
+  useKeyboardChanges(({ height: keyboard, duration }) => {
+    if (dropRoom.current) clearTimeout(dropRoom.current);
+    dropRoom.current = null;
+    if (keyboard === 0 || !visible) {
+      followKeyboard(lift, 0, duration);
+      const { offset, content, viewport } = scroll.current;
+      const furthest = Math.max(0, content - viewport);
+      if (offset > furthest) scroller.current?.scrollTo({ y: furthest, animated: true });
+      dropRoom.current = setTimeout(() => setCovered(0), duration + 60);
+      return;
+    }
+    const overlap = Math.max(0, keyboard - insets.bottom);
+    const move = Math.min(overlap, Math.max(0, maxHeight - sheetHeight.current));
+    followKeyboard(lift, -move, duration);
+    const left = overlap - move;
+    setCovered(left);
+    if (left > 0) requestAnimationFrame(() => scroller.current?.scrollToEnd({ animated: true }));
+  });
 
   useEffect(() => {
     if (!visible) return;
+    // Every opening starts at rest, whatever the keyboard did while it was closed.
+    lift.setValue(0);
     rise.setValue(0);
     Animated.timing(rise, {
       toValue: 1,
@@ -288,35 +323,58 @@ function Sheet({
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [visible, rise, reduced]);
+  }, [visible, rise, reduced, lift]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <View style={styles.backdrop}>
         <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose}>
           <View style={styles.scrim} />
         </Pressable>
         <Animated.View
           accessibilityViewIsModal
+          onLayout={(event) => {
+            sheetHeight.current = event.nativeEvent.layout.height;
+          }}
           style={[
             styles.sheet,
-            { maxHeight: height - insets.top - 24 },
-            { transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }) }] },
+            { maxHeight },
+            {
+              transform: [
+                {
+                  translateY: Animated.add(
+                    rise.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }),
+                    lift,
+                  ),
+                },
+              ],
+            },
           ]}
         >
           <View style={styles.grabber} />
           <ScrollView
+            ref={scroller}
+            scrollEventThrottle={16}
+            onScroll={(event) => {
+              scroll.current.offset = event.nativeEvent.contentOffset.y;
+            }}
+            onContentSizeChange={(_, contentHeight) => {
+              scroll.current.content = contentHeight;
+            }}
+            onLayout={(event) => {
+              scroll.current.viewport = event.nativeEvent.layout.height;
+            }}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
             showsVerticalScrollIndicator={false}
+            contentInset={{ bottom: covered }}
+            scrollIndicatorInsets={{ bottom: covered }}
             contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
           >
             {children}
           </ScrollView>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

@@ -2,7 +2,16 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  PanResponder,
+  type PanResponderGestureState,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import {
@@ -22,6 +31,7 @@ import { useAuth } from '../providers/AuthProvider';
 import { useWorkoutDays } from '../providers/useWorkoutDays';
 import { useTheme, useThemedStyles } from '../providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../../theme';
+import { holdTabSwipe } from '../navigation/tabSwipeLock';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
@@ -145,10 +155,37 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
       .catch((error) => console.warn('Could not open the day’s workouts', error));
   };
 
+  // The tab-swipe pause for the finger on the calendar; let go when that touch ends, whether
+  // it became a drag or was just a tap on a date.
+  const [swipeHold] = useState(() => {
+    let release: (() => void) | null = null;
+    return {
+      start() {
+        release?.();
+        release = holdTabSwipe();
+      },
+      end() {
+        release?.();
+        release = null;
+      },
+    };
+  });
+  useEffect(() => swipeHold.end, [swipeHold]);
   const panResponder = useMemo(() => {
     const drag = { start: 0 };
+    const endTouch = swipeHold.end;
+    const vertical = (g: PanResponderGestureState) => Math.abs(g.dy) > 5 && Math.abs(g.dy) > Math.abs(g.dx);
     return PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+      // A finger landing anywhere on the calendar pauses swiping between tabs, so a drag that
+      // drifts sideways stays a calendar drag. Taps still go to the dates and buttons.
+      onStartShouldSetPanResponderCapture: () => {
+        swipeHold.start();
+        return false;
+      },
+      // Capture, so a vertical drag is the calendar's even when it starts on a date or button.
+      onMoveShouldSetPanResponderCapture: (_, g) => vertical(g),
+      onMoveShouldSetPanResponder: (_, g) => vertical(g),
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () =>
         progress.stopAnimation((value) => {
           drag.start = value;
@@ -156,14 +193,18 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
       onPanResponderMove: (_, g) =>
         progress.setValue(Math.min(1, Math.max(0, drag.start + g.dy / dragDistance))),
       onPanResponderRelease: (_, g) => {
+        endTouch();
         let open = drag.start + g.dy / dragDistance > 0.5;
         if (g.vy > 0.4) open = true;
         if (g.vy < -0.4) open = false;
         onExpandedChange(open);
       },
-      onPanResponderTerminate: () => onExpandedChange(drag.start > 0.5),
+      onPanResponderTerminate: () => {
+        endTouch();
+        onExpandedChange(drag.start > 0.5);
+      },
     });
-  }, [progress, dragDistance, onExpandedChange]);
+  }, [progress, dragDistance, onExpandedChange, swipeHold]);
 
   const monthRowHeight = progress.interpolate({
     inputRange: [0, 1],
@@ -187,7 +228,12 @@ export function CalendarHeader({ topInset, progress, expanded, onExpandedChange 
   });
 
   return (
-    <View style={styles.root} {...panResponder.panHandlers}>
+    <View
+      style={styles.root}
+      {...panResponder.panHandlers}
+      onTouchEnd={swipeHold.end}
+      onTouchCancel={swipeHold.end}
+    >
       <View style={styles.sheet}>
         <LinearGradient colors={colors.brandGradient} style={StyleSheet.absoluteFill} />
         <View style={[styles.content, { paddingTop: topInset + TOP_GAP }]}>

@@ -170,6 +170,7 @@ export function AdaptsScreen({ onBack, onNext }: { onBack: () => void; onNext: (
               </View>
               <DemoSwitch progress={toggle} />
             </View>
+            <View style={styles.panelRule} />
             <Text style={styles.panelNote} maxFontSizeMultiplier={1}>
               You hit the top of your rep range, so the weight goes up.
             </Text>
@@ -197,7 +198,7 @@ const SCIENCE_POINTS: TrendChartPoint[] = [25, 25, 25.5, 26, 26, 26.5, 27, 27.5,
  */
 export function ScienceScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const styles = useThemedStyles(createStyles);
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const reduced = useReducedMotion();
   const [enter] = useState(() => new Animated.Value(0));
   const [scrub] = useState(() => new Animated.Value(-1));
@@ -269,7 +270,11 @@ export function ScienceScreen({ onBack, onNext }: { onBack: () => void; onNext: 
                 StyleSheet.absoluteFill,
                 styles.backCard,
                 {
-                  opacity: fan.interpolate({ inputRange: [0, 1], outputRange: [0, depth === 1 ? 0.72 : 0.45] }),
+                  // Navy needs less fading than white to step back, or it turns brand blue.
+                  opacity: fan.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, depth === 1 ? (isDark ? 0.9 : 0.72) : isDark ? 0.75 : 0.45],
+                  }),
                   transform: [
                     { translateX: fan.interpolate({ inputRange: [0, 1], outputRange: [0, 11 * depth] }) },
                     { translateY: fan.interpolate({ inputRange: [0, 1], outputRange: [0, -10 * depth] }) },
@@ -357,29 +362,32 @@ function createStyles(colors: ThemeColors) {
     demo: { width: '100%', maxWidth: 360, alignSelf: 'center', justifyContent: 'center' },
     frost: { overflow: 'hidden', borderRadius: 28, borderCurve: 'continuous' },
     dim: { backgroundColor: 'rgba(0, 40, 150, 0.1)' },
-    panelWrap: { position: 'absolute', left: -8, right: -8, top: '50%', marginTop: -10 },
+    panelWrap: { position: 'absolute', left: -10, right: -10, top: '50%', marginTop: -24 },
+    // Room around the suggestion and its note, with a hairline between them.
     panel: {
-      gap: 10,
-      paddingTop: 12,
-      paddingBottom: 13,
-      paddingHorizontal: 12,
-      borderRadius: 24,
+      paddingTop: 16,
+      paddingBottom: 17,
+      paddingHorizontal: 16,
+      borderRadius: 26,
       borderCurve: 'continuous',
       borderWidth: 1,
       borderColor: colors.brandBorder,
       backgroundColor: colors.surface,
       boxShadow: '0 20px 48px rgba(0, 30, 120, 0.34)',
     },
-    panelRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    panelRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
     panelChip: { flex: 1 },
-    panelNote: { paddingHorizontal: 4, fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 18, color: colors.icon },
+    panelRule: { height: 1, marginVertical: 14, backgroundColor: colors.surfaceBorder },
+    panelNote: { paddingHorizontal: 2, fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 19, color: colors.icon },
 
     // Leaves room on the right for the cards stepping out behind.
     stack: { marginRight: 22 },
+    // The same card colour as the front one (white by day, navy at night), so the stack reads
+    // as one set of cards.
     backCard: {
       borderRadius: 28,
       borderCurve: 'continuous',
-      backgroundColor: '#FFFFFF',
+      backgroundColor: colors.surface,
     },
     tipCard: {
       paddingTop: 20,

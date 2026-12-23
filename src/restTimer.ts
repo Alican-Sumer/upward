@@ -22,6 +22,12 @@ export type RestState = {
   exercise: string;
   startedAt: number;
   durationMs: number;
+  /**
+   * What a full ring stands for: the rest's length when it started, grown only if more time
+   * than that is ever left. Drawing the time left against this fixed scale makes every +15 s
+   * or −15 s move the ring by the same amount, wherever in the rest it's tapped.
+   */
+  scaleMs?: number;
 };
 
 const byName = new Map(EXERCISES.map((item) => [item.name.toLowerCase(), item]));
@@ -105,17 +111,42 @@ export function restSecondsFor(
 }
 
 export function startRest(exercise: string, seconds: number, now: number): RestState {
-  return { exercise, startedAt: now, durationMs: clampSeconds(seconds) * 1000 };
+  const durationMs = clampSeconds(seconds) * 1000;
+  return { exercise, startedAt: now, durationMs, scaleMs: durationMs };
 }
 
 export function restRemainingMs(rest: RestState, now: number) {
   return Math.max(0, rest.startedAt + rest.durationMs - now);
 }
 
-/** 0 at the start of the rest, 1 when it's over. */
+/** A full ring's worth of rest, in ms (see RestState.scaleMs). */
+export function restScaleMs(rest: RestState) {
+  return Math.max(rest.scaleMs ?? rest.durationMs, rest.durationMs > 0 ? 1 : 0);
+}
+
+/**
+ * 0 at the start of the rest, 1 when it's over: the time left against the rest's fixed scale,
+ * so it moves in proportion to time added or taken away.
+ */
 export function restProgress(rest: RestState, now: number) {
-  if (rest.durationMs <= 0) return 1;
-  return Math.min(1, Math.max(0, (now - rest.startedAt) / rest.durationMs));
+  const scale = restScaleMs(rest);
+  if (scale <= 0) return 1;
+  return Math.min(1, Math.max(0, 1 - restRemainingMs(rest, now) / scale));
+}
+
+/**
+ * When the rest's ring and bar start from: the end, less a full scale. The Live Activity draws
+ * its countdown bar from this to the end, so it moves in step with the in-app ring.
+ */
+export function restScaleStartsAt(rest: RestState) {
+  return restEndsAt(rest) - restScaleMs(rest);
+}
+
+/** Moves a rest's end to `endsAt` (as the rest-over notification's +30 s does). */
+export function extendRestTo(rest: RestState, endsAt: number, now: number): RestState {
+  const durationMs = Math.max(rest.durationMs, endsAt - rest.startedAt);
+  const left = Math.max(0, rest.startedAt + durationMs - now);
+  return { ...rest, durationMs, scaleMs: Math.max(restScaleMs(rest), left) };
 }
 
 export function restEndsAt(rest: RestState) {
@@ -137,7 +168,9 @@ export function adjustRest(rest: RestState, deltaSeconds: number, now: number): 
     MAX_REST_SECONDS * 1000,
     Math.max(0, restRemainingMs(rest, now) + deltaSeconds * 1000),
   );
-  return { ...rest, durationMs: elapsed + left };
+  // The scale only grows, when more is left than a full ring: below that, each step is the
+  // same slice of the ring.
+  return { ...rest, durationMs: elapsed + left, scaleMs: Math.max(restScaleMs(rest), left) };
 }
 
 /** The whole rest length to remember for the exercise after an adjustment, in seconds. */

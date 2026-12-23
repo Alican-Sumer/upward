@@ -91,6 +91,7 @@ import {
 } from '../../workoutHistory';
 import {
   adjustRest,
+  extendRestTo,
   formatRest,
   isRestOver,
   REST_DONE_SHOWN_MS,
@@ -100,6 +101,7 @@ import {
   restEndsAt,
   restProgress,
   restRemainingMs,
+  restScaleStartsAt,
   restSecondsFor,
   type RestState,
   restTotalSeconds,
@@ -647,9 +649,7 @@ export function ActiveWorkoutScreen({
           return;
         }
         // The notification already moved its own end: match it, even if the rest had run out.
-        setRest((previous) =>
-          previous ? { ...previous, durationMs: Math.max(previous.durationMs, endsAt - previous.startedAt) } : previous,
-        );
+        setRest((previous) => (previous ? extendRestTo(previous, endsAt, Date.now()) : previous));
         setNow(Date.now());
       },
       onSkipRest: () => setRest(null),
@@ -667,7 +667,9 @@ export function ActiveWorkoutScreen({
   });
 
   // The Lock Screen / Dynamic Island Live Activity, and the rest-over notification when none shows.
-  const activityRest = restOn && rest ? { startedAt: rest.startedAt, endsAt: restEndsAt(rest) } : null;
+  // Its bar runs from the ring's scale start, so it moves like the in-app ring when time changes.
+  const activityRest =
+    restOn && rest ? { startedAt: restScaleStartsAt(rest), endsAt: restEndsAt(rest) } : null;
   const liveActivity = useWorkoutLiveActivity(
     {
       routine: routine.name,

@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -41,6 +42,7 @@ import { useTheme, useThemedStyles } from '../../components/providers/ThemeProvi
 import { fonts, type ThemeColors } from '../../theme';
 
 const MAX_COMMENT = 500;
+const INPUT_MAX_HEIGHT = 120;
 
 function timeAgo(date: Date, now: number) {
   const minutes = Math.max(0, Math.round((now - date.getTime()) / 60000));
@@ -102,6 +104,21 @@ export default function PostRoute() {
   const { blocked } = useBlocks();
   const kudos = useKudos(useMemo(() => (id ? [id] : []), [id]));
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const [inputScrolls, setInputScrolls] = useState(false);
+  // With the keyboard up the composer sits on it, so it drops the home-indicator gap.
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () =>
+      setKeyboardUp(true),
+    );
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () =>
+      setKeyboardUp(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   // "5m ago" on the post is as of opening it, like the feed's.
   const [openedAt] = useState(() => Date.now());
 
@@ -133,6 +150,8 @@ export default function PostRoute() {
     try {
       await addComment(uid, myName, id, body);
       setText('');
+      // Posted: put the keyboard away so the new comment is in view.
+      Keyboard.dismiss();
     } catch (cause) {
       console.warn('Could not post the comment', cause);
       setError(cause instanceof BlockedTextError ? cause.message : 'Your comment didn’t post. Please try again.');
@@ -162,14 +181,21 @@ export default function PostRoute() {
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={[styles.header, { marginTop: insets.top + 12 }]}>
+      <View
+        style={[styles.header, { marginTop: insets.top + 12 }]}
+        onStartShouldSetResponder={() => {
+          Keyboard.dismiss();
+          return false;
+        }}
+      >
         <HapticPressable
           accessibilityRole="button"
           accessibilityLabel="Back"
-          onPress={() => router.back()}
+          hitSlop={6}
+          onPress={() => (router.canGoBack() ? router.back() : router.navigate('/discover'))}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
         >
-          <ChevronLeftIcon color={colors.text} />
+          <ChevronLeftIcon color={colors.text} size={22} />
         </HapticPressable>
         <Text accessibilityRole="header" style={styles.title}>
           Post
@@ -180,7 +206,13 @@ export default function PostRoute() {
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
+        // Tapping anywhere that isn't a button puts the keyboard away (the content fills the
+        // screen, so empty space below short threads counts too).
         keyboardShouldPersistTaps="handled"
+        // Dragging the post either way puts it away, even when the thread is too short to scroll.
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        alwaysBounceVertical
+        onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
       >
         {post === undefined ? (
@@ -241,7 +273,7 @@ export default function PostRoute() {
       </ScrollView>
 
       {post && (
-        <View style={[styles.composer, { paddingBottom: insets.bottom + 10 }]}>
+        <View style={[styles.composer, { paddingBottom: (keyboardUp ? 0 : insets.bottom) + 10 }]}>
           <TextInput
             value={text}
             onChangeText={setText}
@@ -249,6 +281,12 @@ export default function PostRoute() {
             placeholderTextColor={colors.iconFaint}
             maxLength={MAX_COMMENT}
             multiline
+            // A short comment fits the box: it only scrolls once it grows past the maximum,
+            // so the text and cursor can't be dragged around inside a one-line box.
+            scrollEnabled={inputScrolls}
+            onContentSizeChange={(event) =>
+              setInputScrolls(event.nativeEvent.contentSize.height > INPUT_MAX_HEIGHT)
+            }
             ref={input}
             accessibilityLabel="Comment"
             style={styles.input}
@@ -350,21 +388,19 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+    // A bare chevron, lined up with the content edge; the tap area stays 42pt.
     backButton: {
       width: 42,
       height: 42,
-      alignItems: 'center',
+      alignItems: 'flex-start',
       justifyContent: 'center',
-      borderRadius: 21,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.surfaceBorder,
+      marginLeft: -4,
     },
     pressed: { opacity: 0.7 },
     title: { fontFamily: fonts.semiBold, fontSize: 21, letterSpacing: -0.4, color: colors.text },
     headerSpacer: { width: 42 },
     list: { flex: 1 },
-    listContent: { padding: 20, gap: 12 },
+    listContent: { flexGrow: 1, padding: 20, gap: 12 },
     loading: { marginTop: 24 },
     empty: { fontFamily: fonts.medium, fontSize: 14, color: colors.icon, textAlign: 'center' },
     // Past the room kept for the options button, so the card sits centred in the box.
@@ -396,10 +432,11 @@ function createStyles(colors: ThemeColors) {
     input: {
       flex: 1,
       minHeight: 44,
-      maxHeight: 120,
+      maxHeight: INPUT_MAX_HEIGHT,
       paddingHorizontal: 16,
       paddingTop: 12,
       paddingBottom: 12,
+      textAlignVertical: 'center',
       borderRadius: 22,
       borderWidth: 1,
       borderColor: colors.surfaceBorder,

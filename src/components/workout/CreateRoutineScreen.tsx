@@ -247,6 +247,14 @@ export function CreateRoutineScreen({ visible, onClose, onSaved, routine: editin
 
   if (visible && !mounted) setMounted(true);
 
+  // The parent passes onSaved inline, so it changes on every parent render. Kept in a ref so
+  // the entrance below only runs when the screen opens, not again (re-covering the screen in
+  // gradient) each time something above re-renders.
+  const onSavedRef = useRef(onSaved);
+  useEffect(() => {
+    onSavedRef.current = onSaved;
+  });
+
   useEffect(() => {
     if (visible) {
       cover.setValue(1);
@@ -288,10 +296,10 @@ export function CreateRoutineScreen({ visible, onClose, onSaved, routine: editin
       setEntries(initial?.entries ?? []);
       setDiscardOpen(false);
       shift.setValue(0);
-      if (savedRef.current) onSaved?.(savedRef.current);
+      if (savedRef.current) onSavedRef.current?.(savedRef.current);
       savedRef.current = null;
     });
-  }, [visible, cover, rise, presence, shift, onSaved, initial]);
+  }, [visible, cover, rise, presence, shift, initial]);
 
   const chosenSetup = SETUPS.find((s) => s.id === setup) ?? SETUPS[0];
   const setupName = chosenSetup.name;

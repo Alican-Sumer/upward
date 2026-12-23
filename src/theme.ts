@@ -17,6 +17,9 @@ export const lightColors = {
   iconFaint: '#9AA1AB',
 
   background: '#FFFFFF',
+  // The Workout home screen, which is mostly open space: a touch lifted at night so it reads
+  // as deep navy rather than a black void.
+  homeBackground: '#FFFFFF',
 
   surface: '#FFFFFF',
   surfaceBorder: 'rgba(21, 40, 70, 0.08)',
@@ -81,6 +84,7 @@ export const darkColors: typeof lightColors = {
   iconFaint: '#6E7C9C',
 
   background: '#050A18',
+  homeBackground: '#0B1530',
 
   surface: '#0D1630',
   surfaceBorder: 'rgba(140, 180, 255, 0.14)',

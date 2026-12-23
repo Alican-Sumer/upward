@@ -281,6 +281,19 @@ export function MyWorkoutsScreen() {
   const { profile, workoutSyncError, workoutSyncing, retryWorkoutSync } = useAuth();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // Exports what's on this phone, which is what this page shows. The label never follows the
+  // background sync (it re-syncs now and then, which read as the button flickering).
+  const runExport = () => {
+    if (!userId) return;
+    setExportError(null);
+    setExporting(true);
+    exportWorkoutHistoryFile(userId)
+      .catch((error: unknown) => {
+        console.error('Could not export workout history', error);
+        setExportError(error instanceof Error ? error.message : 'Workout history could not be exported.');
+      })
+      .finally(() => setExporting(false));
+  };
 
   const thisMonth = workouts.filter((workout) => {
     const date = workoutDate(workout);
@@ -326,38 +339,23 @@ export function MyWorkoutsScreen() {
           <HapticPressable
             accessibilityRole="button"
             accessibilityLabel="Export workout history as JSON"
-            disabled={exporting || workoutSyncing || !userId}
+            accessibilityState={{ busy: exporting }}
+            disabled={exporting || !userId}
             onPress={() => {
-              if (!userId || exporting || workoutSyncing) return;
-              setExporting(true);
-              setExportError(null);
-              exportWorkoutHistoryFile(userId)
-                .catch((error: unknown) => {
-                  console.error('Could not export workout history', error);
-                  setExportError(
-                    error instanceof Error ? error.message : 'Workout history could not be exported.',
-                  );
-                })
-                .finally(() => setExporting(false));
+              if (!exporting) runExport();
             }}
             style={({ pressed }) => [styles.exportButton, pressed && styles.rowPressed]}
           >
             <Text style={styles.exportButtonText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {workoutSyncing
-                ? 'Loading workout history...'
-                : exporting
-                  ? 'Preparing export...'
-                  : 'Export workout history'}
+              {exporting ? 'Preparing export...' : 'Export workout history'}
             </Text>
           </HapticPressable>
 
-          {(workoutSyncError || workoutSyncing || error || exportError) && (
+          {/* Only problems show here: routine background syncs stay out of sight. */}
+          {(workoutSyncError || error || exportError) && (
             <View style={styles.syncNotice}>
               <Text style={styles.syncNoticeText} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-                {exportError ??
-                  error ??
-                  workoutSyncError ??
-                  'Syncing your workout history...'}
+                {exportError ?? error ?? workoutSyncError}
               </Text>
               {workoutSyncError && (
                 <HapticPressable

@@ -55,6 +55,7 @@
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "firebase-tools": "^15.40.0",
+    "patch-package": "^8.0.1",
     "typescript": "~6.0.3",
     "vitest": "^4.1.12"
   },
@@ -74,7 +75,8 @@
     "dev:spark": "node scripts/start-firebase-dev.cjs spark",
     "dev:emulator": "node scripts/start-firebase-dev.cjs emulator",
     "emulators": "npm run build:functions && firebase emulators:start --project demo-upward --only auth,firestore,functions",
-    "test:e2e": "vitest run tests/e2e"
+    "test:e2e": "vitest run tests/e2e",
+    "postinstall": "patch-package"
   },
   "private": true,
   "engines": {

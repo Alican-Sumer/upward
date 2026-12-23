@@ -15,6 +15,9 @@ function fakeKit() {
   let next = 1;
   const live = new Map<string, FakeActivity>();
   const ended: { id: string; policy?: DismissalPolicy; props?: Props }[] = [];
+  // Ended but still on the Lock Screen until their dismissal time (like ActivityKit, these are
+  // no longer listed by getInstances, but can be ended again to take them down now).
+  const onScreen = new Set<string>();
   class FakeActivity implements NativeActivity<Props> {
     updates: { props: Props; stale?: number }[] = [];
     failUpdates = false;
@@ -28,8 +31,10 @@ function fakeKit() {
       this.updates.push({ props, stale: staleDate?.getTime() });
     }
     async end(policy?: DismissalPolicy, props?: Props) {
-      if (!live.has(this.id)) throw new Error('Activity not found');
+      if (!live.has(this.id) && !onScreen.has(this.id)) throw new Error('Activity not found');
       live.delete(this.id);
+      if (policy === 'immediate' || policy === undefined) onScreen.delete(this.id);
+      else onScreen.add(this.id);
       ended.push({ id: this.id, policy, props });
     }
     async getPushToken() {
@@ -53,12 +58,28 @@ function fakeKit() {
       return [...live.values()];
     },
   };
-  return { factory, live, ended, FakeActivity };
+  return { factory, live, ended, onScreen, FakeActivity };
 }
 
 const quiet = () => {};
 
 describe('ActivityController', () => {
+  it('takes down the last workout’s summary as soon as a new one starts', async () => {
+    const kit = fakeKit();
+    const controller = new ActivityController<Props>({ name: 'T', loadFactory: () => kit.factory, warn: quiet });
+    controller.show({ n: 1 });
+    await controller.end({ after: new Date(Date.now() + 15 * 60_000) }, { n: 99 });
+    const [summary] = [...kit.onScreen];
+    expect(summary).toBe('act-1');
+    // The next workout: only its own card is left on the Lock Screen.
+    controller.reset();
+    controller.show({ n: 2 });
+    await controller.flush();
+    expect(kit.onScreen.size).toBe(0);
+    expect(kit.ended.at(-1)).toEqual({ id: 'act-1', policy: 'immediate', props: undefined });
+    expect([...kit.live.keys()]).toEqual(['act-2']);
+  });
+
   it('starts once, then updates in place, skipping unchanged props', async () => {
     const kit = fakeKit();
     const controller = new ActivityController<Props>({ name: 'T', loadFactory: () => kit.factory, url: 'upward://workout', warn: quiet });

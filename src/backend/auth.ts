@@ -1,6 +1,5 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
-import { FirebaseError } from 'firebase/app';
 import { Platform } from 'react-native';
 import {
   createUserWithEmailAndPassword,
@@ -146,18 +145,4 @@ export async function signOutAccount() {
   await signOutRevenueCat().catch(() => {});
 }
 
-export function authErrorMessage(error: unknown): string {
-  if (error instanceof FirebaseError) {
-    if (error.code === 'auth/invalid-email') return 'Enter a valid email address.';
-    if (error.code === 'auth/weak-password') return 'Choose a stronger password.';
-    if (error.code === 'auth/invalid-credential') return 'Email or password is incorrect.';
-    if (error.code === 'auth/email-already-in-use') return 'An account already uses this email. Sign in instead.';
-    if (error.code === 'auth/account-exists-with-different-credential') {
-      return 'This email uses another sign-in method. Sign in with that method to connect your account.';
-    }
-    if (error.code === 'auth/credential-already-in-use') return 'This sign-in method already belongs to a different account.';
-    if (error.code === 'auth/user-mismatch') return 'Choose the same provider account you use for Upward.';
-    if (error.code === 'auth/network-request-failed') return 'Check your internet connection and try again.';
-  }
-  return error instanceof Error ? error.message : 'Sign-in failed. Please try again.';
-}
+export { authErrorMessage } from './authErrors';

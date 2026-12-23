@@ -7,15 +7,14 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { followKeyboard, useKeyboardChanges } from '../common/useKeyboardLift';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -66,9 +65,15 @@ function Sheet({
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [rise] = useState(() => new Animated.Value(0));
+  // Rides up with the keyboard (it already sits above the home indicator, so less that).
+  const [lift] = useState(() => new Animated.Value(0));
+  useKeyboardChanges(({ height, duration }) =>
+    followKeyboard(lift, height > 0 && visible ? -Math.max(0, height - insets.bottom) : 0, duration),
+  );
 
   useEffect(() => {
     if (!visible) return;
+    lift.setValue(0);
     rise.setValue(0);
     Animated.timing(rise, {
       toValue: 1,
@@ -76,14 +81,11 @@ function Sheet({
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [visible, rise, reduced]);
+  }, [visible, rise, reduced, lift]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <View style={styles.backdrop}>
         <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose}>
           <View style={styles.scrim} />
         </Pressable>
@@ -92,13 +94,22 @@ function Sheet({
           style={[
             styles.panel,
             { paddingBottom: insets.bottom + 16 },
-            { transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }) }] },
+            {
+              transform: [
+                {
+                  translateY: Animated.add(
+                    rise.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }),
+                    lift,
+                  ),
+                },
+              ],
+            },
           ]}
         >
           <View style={styles.grabber} />
           {children}
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

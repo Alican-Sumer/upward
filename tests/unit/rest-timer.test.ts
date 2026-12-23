@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
   adjustRest,
+  extendRestTo,
   defaultRestSeconds,
   formatRest,
   isRestOver,
   MAX_REST_SECONDS,
   restAccessibilityLabel,
+  restEndsAt,
   restProgress,
+  restScaleStartsAt,
   restRemainingMs,
   restSecondsFor,
   restTotalSeconds,
@@ -101,12 +104,40 @@ describe('rest countdown', () => {
     const rest = startRest('Squat', 60, start);
     const huge = adjustRest(rest, MAX_REST_SECONDS + 300, start + 30_000);
     expect(restRemainingMs(huge, start + 30_000)).toBe(MAX_REST_SECONDS * 1000);
-    // The elapsed part is kept, so the ring doesn't jump to empty.
-    expect(restProgress(huge, start + 30_000)).toBeCloseTo(30 / (30 + MAX_REST_SECONDS));
-    // Taking time away moves the ring forward; adding moves it back.
+    // More left than a full ring: the ring's scale grows to it, so the ring shows full.
+    expect(restProgress(huge, start + 30_000)).toBe(0);
+    expect(restScaleStartsAt(huge)).toBe(start + 30_000);
+    // Taking time away moves the ring forward; adding moves it back, against the fixed scale.
     const half = startRest('Row', 60, start);
-    expect(restProgress(adjustRest(half, -15, start + 30_000), start + 30_000)).toBeCloseTo(30 / 45);
-    expect(restProgress(adjustRest(half, 15, start + 30_000), start + 30_000)).toBeCloseTo(30 / 75);
+    expect(restProgress(adjustRest(half, -15, start + 30_000), start + 30_000)).toBeCloseTo(45 / 60);
+    expect(restProgress(adjustRest(half, 15, start + 30_000), start + 30_000)).toBeCloseTo(15 / 60);
+  });
+
+  it('moves the ring by the same amount for every step, wherever it is tapped', () => {
+    const rest = startRest('Bench Press', 120, start);
+    const steps = [30_000, 60_000, 100_000].map((at) => {
+      const before = restProgress(rest, start + at);
+      const after = restProgress(adjustRest(rest, 15, start + at), start + at);
+      return before - after;
+    });
+    for (const step of steps) expect(step).toBeCloseTo(15 / 120);
+    // Several taps in a row add up evenly too.
+    let tapped = rest;
+    const ring = [restProgress(tapped, start + 60_000)];
+    for (let i = 0; i < 3; i++) {
+      tapped = adjustRest(tapped, -15, start + 60_000);
+      ring.push(restProgress(tapped, start + 60_000));
+    }
+    for (let i = 1; i < ring.length; i++) expect(ring[i] - ring[i - 1]).toBeCloseTo(15 / 120);
+  });
+
+  it('extends to a new end from the notification, keeping the ring scale', () => {
+    const rest = startRest('Row', 60, start);
+    const later = extendRestTo(rest, start + 90_000, start + 50_000);
+    expect(restEndsAt(later)).toBe(start + 90_000);
+    expect(restProgress(later, start + 50_000)).toBeCloseTo(1 - 40 / 60);
+    // Never shortens.
+    expect(restEndsAt(extendRestTo(rest, start + 30_000, start + 10_000))).toBe(start + 60_000);
   });
 
   it('ends the rest when more is taken away than is left', () => {
