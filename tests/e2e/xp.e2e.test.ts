@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * XP against the running emulators (auth, Firestore, Functions): the onXpWorkoutWritten trigger
  * awards and takes back XP, a repeated event never counts twice, members can't write XP, and
@@ -11,7 +12,7 @@ import { createRequire } from 'node:module';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
   deleteDoc,
@@ -106,7 +107,7 @@ async function makeUser(name: string) {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const { user } = await createUserWithEmailAndPassword(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const { user } = await createVerifiedAccount(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   await httpsCallable(functions, 'completeOnboarding')({
     answers: { ...answers, displayName: `${name}${run}` },
     timezone: 'America/New_York',

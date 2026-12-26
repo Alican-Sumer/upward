@@ -1,3 +1,4 @@
+import { spendRequestBudget } from './requestBudget';
 // Levels and XP, kept by the server (the maths is shared/xp.ts).
 //
 // Data:
@@ -215,6 +216,7 @@ function zeroBreakdown(): XpAward['breakdown'] {
 export const recountXp = onCall({ region: REGION, timeoutSeconds: 120 }, async (request) => {
   const caller = request.auth?.uid;
   if (!caller) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  await spendRequestBudget(db, 'recountXp', { uid: caller }, 8);
   const data = (request.data ?? {}) as { uid?: unknown; workouts?: unknown };
   const asked = data.uid;
   if (asked !== undefined && (typeof asked !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(asked))) {

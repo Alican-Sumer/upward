@@ -4,7 +4,9 @@ import {
   getIdTokenResult,
   onIdTokenChanged,
   type User,
+  type IdTokenResult,
 } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import { doc, getDoc, onSnapshot, type DocumentData } from 'firebase/firestore';
 import * as Network from 'expo-network';
 import {
@@ -18,6 +20,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { needsEmailConfirmation } from '../../backend/auth';
 import { getFirebaseServices, SPARK_PREVIEW, type FirebaseServices } from '../../backend/firebase';
 import { clearMemberPhotos } from '../../backend/profile';
 import { syncWorkoutData } from '../../backend/workoutSync';
@@ -36,7 +39,8 @@ import {
  * past the paywall to test the app. Store builds never can.
  */
 export const PAYWALL_SKIP_ALLOWED =
-  __DEV__ || process.env.EXPO_PUBLIC_ALLOW_PAYWALL_SKIP === 'true';
+  process.env.EXPO_PUBLIC_UPWARD_ENV !== 'production' &&
+  (__DEV__ || process.env.EXPO_PUBLIC_ALLOW_PAYWALL_SKIP === 'true');
 
 const paywallSkipKey = (uid: string) => `upward:paywallSkipped:${uid}`;
 
@@ -44,6 +48,7 @@ type AuthContextValue = {
   user: User | null;
   profile: DocumentData | null;
   hasPremium: boolean;
+  emailConfirmationRequired: boolean;
   /** Premium, or a testing skip past the paywall. What the app's screens are gated on. */
   hasAccess: boolean;
   paywallSkipped: boolean;
@@ -61,6 +66,22 @@ type AuthContextValue = {
   retryWorkoutSync: () => Promise<void>;
 };
 
+const production = process.env.EXPO_PUBLIC_UPWARD_ENV === 'production';
+
+async function paidAccessDeadline(services: FirebaseServices, user: User, token: IdTokenResult) {
+  const claims = token.claims.revenueCatEntitlements;
+  if (!Array.isArray(claims) || !claims.includes('premium')) return 0;
+
+  const tokenDeadline = Date.parse(token.expirationTime);
+  if (!production) return tokenDeadline;
+  if (services.auth.currentUser !== user) return 0;
+  const result = await httpsCallable<void, { expiresAt: number | null; active: boolean }>(
+    services.functions, 'getMembershipStatus',
+  )();
+  if (!result.data.active) return 0;
+  return Math.min(tokenDeadline, result.data.expiresAt ?? tokenDeadline);
+}
+
 const ENTITLEMENT_REFRESH_ATTEMPTS = 6;
 const ENTITLEMENT_REFRESH_DELAY_MS = 2_000;
 
@@ -75,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeUidRef = useRef<string | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [emailConfirmationRequired, setEmailConfirmationRequired] = useState(false);
   const [profile, setProfile] = useState<DocumentData | null>(null);
   const [hasPremium, setHasPremium] = useState(false);
   const [skippedFor, setSkippedFor] = useState<string | null>(null);
@@ -104,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         servicesRef.current = firebase;
         stopAuth = onIdTokenChanged(firebase.auth, async (currentUser) => {
           if (!active) return;
+          setEmailConfirmationRequired(needsEmailConfirmation(currentUser));
           setInitialized(true);
           setLoading(false);
           const uid = currentUser?.uid ?? null;
@@ -139,8 +162,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (verifiedUntil > Date.now()) {
               expirationTimer = setTimeout(() => {
                 if (!current()) return;
-                // An online session ordinarily refreshes its Firebase token before expiration.
                 setHasPremium(false);
+                void getIdTokenResult(currentUser, true).catch(() => {});
               }, verifiedUntil - Date.now());
             }
           };
@@ -152,7 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               if (raw) {
                 const cached = JSON.parse(raw);
                 cachedProfile = cached.profile ?? null;
-                verifiedUntil = typeof cached.verifiedUntil === 'number' ? cached.verifiedUntil : 0;
+                verifiedUntil = !production && typeof cached.verifiedUntil === 'number' ? cached.verifiedUntil : 0;
               }
             } catch {
               // A corrupt or inaccessible cache is handled like a fresh installation.
@@ -211,9 +234,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             const token = await getIdTokenResult(currentUser);
             if (!current() || revision !== entitlementRevision) return;
-            const entitlements = token.claims.revenueCatEntitlements;
-            verifiedUntil = Array.isArray(entitlements) && entitlements.includes('premium')
-              ? Date.parse(token.expirationTime) : 0;
+            const deadline = await paidAccessDeadline(firebase, currentUser, token);
+            if (!current() || revision !== entitlementRevision) return;
+            verifiedUntil = deadline;
             applyPremium();
             void saveCache();
           } catch {
@@ -375,21 +398,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [uid]);
 
   const paywallSkipped = PAYWALL_SKIP_ALLOWED && !!uid && skippedFor === uid;
-  const hasAccess = hasPremium || paywallSkipped;
+  const hasAccess = !emailConfirmationRequired && (hasPremium || paywallSkipped);
 
   const retryWorkoutSync = useCallback(async () => {
     await syncRunRef.current?.();
   }, []);
 
   const refreshEntitlements = useCallback(async (waitForDelivery = true) => {
-    const currentUser = servicesRef.current?.auth.currentUser;
-    if (!currentUser) throw new Error('Sign in before refreshing subscription access.');
+    const services = servicesRef.current;
+    const currentUser = services?.auth.currentUser;
+    if (!services || !currentUser) throw new Error('Sign in before refreshing subscription access.');
 
     const attempts = waitForDelivery ? ENTITLEMENT_REFRESH_ATTEMPTS : 1;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const tokenResult = await getIdTokenResult(currentUser, true);
-      const entitlements = tokenResult.claims.revenueCatEntitlements;
-      const isPremium = Array.isArray(entitlements) && entitlements.includes('premium');
+      const deadline = await paidAccessDeadline(services, currentUser, tokenResult);
+      const isPremium = deadline > Date.now();
       if (servicesRef.current?.auth.currentUser !== currentUser) return false;
       setHasPremium(isPremium);
       if (isPremium) return true;
@@ -408,6 +432,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPremium,
       hasAccess,
       paywallSkipped,
+      emailConfirmationRequired,
       skipPaywall,
       loading,
       profileLoading,
@@ -427,6 +452,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPremium,
       hasAccess,
       paywallSkipped,
+      emailConfirmationRequired,
       skipPaywall,
       loading,
       profileLoading,

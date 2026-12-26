@@ -1,3 +1,4 @@
+import { spendRequestBudget } from './requestBudget';
 // Discover's server side: follower and following counts on public profiles, and cleaning up
 // blocks and reports when an account is deleted.
 //
@@ -104,6 +105,7 @@ export const onFollowWritten = onDocumentWritten(
 export const recountFollows = onCall({ region: REGION }, async (request) => {
   const caller = request.auth?.uid;
   if (!caller) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  await spendRequestBudget(db, 'recountFollows', { uid: caller }, 8);
   const asked = (request.data as { uid?: unknown } | null)?.uid;
   if (asked !== undefined && (typeof asked !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(asked))) {
     throw new HttpsError('invalid-argument', 'That member could not be found.');
@@ -181,6 +183,7 @@ export type FollowListPerson = { uid: string; displayName: string; handle: strin
 export const listFollows = onCall({ region: REGION }, async (request) => {
   const caller = request.auth?.uid;
   if (!caller) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  await spendRequestBudget(db, 'listFollows', { uid: caller }, 60);
   const data = (request.data ?? {}) as { uid?: unknown; list?: unknown };
   if (typeof data.uid !== 'string' || !UID_PATTERN.test(data.uid)) {
     throw new HttpsError('invalid-argument', 'That member could not be found.');

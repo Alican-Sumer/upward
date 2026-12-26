@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of profile editing against the running emulators: the `updateProfile`
  * callable (validation, the users and profiles writes, renaming denormalized copies) driven
@@ -7,7 +8,7 @@
  */
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
   doc,
@@ -84,7 +85,7 @@ async function makeUser(name: string, onboard = true): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `profile-${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `profile-${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   const user = { app, auth, db, functions, uid: cred.user.uid, name };
   users.push(user);
   if (onboard) {

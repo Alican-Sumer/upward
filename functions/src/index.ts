@@ -10,6 +10,7 @@ import {
 import { handleCandidates } from '../../shared/autoHandle';
 import { cleanCardioMinutes } from '../../shared/trainingPlan';
 import { planForAnswers } from './trainingPlan';
+import { spendRequestBudget } from './requestBudget';
 import { defaultAvatarFor } from '../../shared/defaultAvatars';
 import { HANDLE_FORMAT_MESSAGE, HANDLE_TAKEN_MESSAGE, parseHandle } from '../../shared/profile';
 import { handleProblem, nameProblem } from '../../shared/moderation';
@@ -75,8 +76,24 @@ function validateAnswers(value: unknown) {
   }
 }
 
+export const getMembershipStatus = callable('getMembershipStatus', async (request) => {
+  const uid = requireUid(request);
+  const token = request.auth?.token;
+  if (!Array.isArray(token?.revenueCatEntitlements) || !token.revenueCatEntitlements.includes('premium')) return { active: false, expiresAt: null };
+  await spendRequestBudget(db, 'membership-status', { uid }, 40);
+  const customer = await db.doc(`revenuecatCustomers/${uid}`).get();
+  const expiry: unknown = customer.get('entitlements.premium.expires_date');
+  if (expiry === null) return { active: true, expiresAt: null };
+  const expiresAt = typeof expiry === 'string' ? Date.parse(expiry) : NaN;
+  return { active: Number.isFinite(expiresAt) && expiresAt > Date.now(), expiresAt: Number.isFinite(expiresAt) ? expiresAt : null };
+});
+
 export const completeOnboarding = callable('completeOnboarding', async (request) => {
   const uid = requireUid(request);
+  if (request.auth?.token.firebase?.sign_in_provider === 'password' && request.auth.token.email_verified !== true) {
+    throw new HttpsError('failed-precondition', 'Confirm your email before continuing.');
+  }
+  await spendRequestBudget(db, 'onboarding', { uid }, 12);
   const input = requireRecord(request.data);
   const answers = validateAnswers(input.answers);
   if (!isValidTimezone(input.timezone)) {

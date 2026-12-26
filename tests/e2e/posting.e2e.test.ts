@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end checks for the posting modes (automatic, manual, off) and posting a workout by
  * hand as stats or as its card, against the running emulators (auth, Firestore, Functions).
@@ -6,7 +7,7 @@
  * Run: npx vitest run tests/e2e/posting.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,7 +73,7 @@ async function makeUser(name: string): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   const user = { app, auth, db, functions, uid: cred.user.uid, name };
   users.push(user);
   await httpsCallable(functions, 'completeOnboarding')({

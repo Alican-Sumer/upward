@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of the onboarding-driven plan and cardio against the running emulators:
  * completeOnboarding storing every training answer, the cardio placement and the plan;
@@ -7,7 +8,7 @@
  * Run: npx vitest run tests/e2e/training-plan.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -64,7 +65,7 @@ async function client(name: string, signedIn = true): Promise<Client> {
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
   const uid = signedIn
-    ? (await createUserWithEmailAndPassword(auth, `plan-${name}-${run}@example.test`, 'test-pass-123')).user.uid
+    ? (await createVerifiedAccount(auth, `plan-${name}-${run}@example.test`, 'test-pass-123')).user.uid
     : null;
   const made = { app, auth, db, functions, uid };
   clients.push(made);

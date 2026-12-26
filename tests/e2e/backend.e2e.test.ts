@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of every backend path the app uses, against the running emulators
  * (`npm run emulators`). Several users are signed in at once; the app's own backend modules
@@ -78,7 +79,7 @@ const validAnswers = {
   trainingLocation: 'commercialGym',
 };
 
-async function makeUser(name: string, onboard = true): Promise<User> {
+async function makeUser(name: string, onboard = true, verified = true): Promise<User> {
   const app = initializeApp({ projectId: PROJECT, apiKey: 'demo-key', appId: 'demo' }, `${name}-${run}`);
   const auth = getAuth(app);
   connectAuthEmulator(auth, `http://${HOST}:9099`, { disableWarnings: true });
@@ -86,7 +87,8 @@ async function makeUser(name: string, onboard = true): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const createAccount = verified ? createVerifiedAccount : createUserWithEmailAndPassword;
+  const cred = await createAccount(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   const user = { app, auth, db, functions, uid: cred.user.uid, name };
   users.push(user);
   if (onboard) {
@@ -174,6 +176,14 @@ afterAll(async () => {
 });
 
 describe('Cloud Functions', () => {
+  it('requires email confirmation before saving an email account’s onboarding', async () => {
+    const unverified = await makeUser('Unverified', false, false);
+    await expect(httpsCallable(unverified.functions, 'completeOnboarding')({
+      answers: { ...validAnswers, displayName: unverified.name },
+      timezone: 'America/New_York',
+    })).rejects.toMatchObject({ code: 'functions/failed-precondition' });
+  });
+
   it('completeOnboarding writes the account, body metrics and public profile', async () => {
     const account = await getDoc(doc(ana.db, 'users', ana.uid));
     expect(account.exists()).toBe(true);

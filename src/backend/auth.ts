@@ -11,6 +11,7 @@ import {
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   revokeAccessToken,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithCredential,
   signInWithEmailAndPassword,
@@ -28,6 +29,26 @@ import { signOutRevenueCat } from './revenuecat';
 export async function createEmailAccount(email: string, password: string) {
   const { auth } = getFirebaseServices();
   return createUserWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export function needsEmailConfirmation(user: User | null | undefined) {
+  return !!user && !user.emailVerified && user.providerData.some(
+    ({ providerId }) => providerId === EmailAuthProvider.PROVIDER_ID,
+  );
+}
+
+export function sendAccountConfirmation(user: User) {
+  checkAccount(user);
+  return sendEmailVerification(user);
+}
+
+export async function refreshEmailConfirmation(user: User) {
+  checkAccount(user);
+  await user.reload();
+  checkAccount(user);
+  if (!user.emailVerified) return false;
+  await user.getIdToken(true);
+  return true;
 }
 
 export async function signInWithEmail(email: string, password: string) {

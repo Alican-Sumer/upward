@@ -11,7 +11,7 @@ import { useTheme } from '../components/providers/ThemeProvider';
  * have access, then the app.
  */
 export default function IndexRoute() {
-  const { user, profile, hasAccess, loading, profileLoading, initializationError, profileError, reloadProfile } = useAuth();
+  const { user, profile, hasAccess, loading, profileLoading, initializationError, profileError, reloadProfile, emailConfirmationRequired } = useAuth();
   const { colors } = useTheme();
   const error = initializationError ?? profileError;
 
@@ -44,6 +44,7 @@ export default function IndexRoute() {
       </View>
     );
   }
+  if (emailConfirmationRequired) return <Redirect href="/start" />;
   if (profile?.onboarding?.status !== 'complete') return <Redirect href="/start" />;
   return <Redirect href={hasAccess ? '/workout' : '/paywall'} />;
 }

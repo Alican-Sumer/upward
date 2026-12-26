@@ -79,9 +79,9 @@ const LIGHT_SCREENS = /^\/(settings|friends|follows\/|post\/)/;
 function AppNavigator() {
   const pathname = usePathname();
   const { colors, isDark } = useTheme();
-  const { user, profile, loading, profileLoading, initializationError, profileError, hasAccess } = useAuth();
+  const { user, profile, loading, profileLoading, initializationError, profileError, hasAccess, emailConfirmationRequired } = useAuth();
   const ready = !loading && !profileLoading && !initializationError && !profileError;
-  const onboarded = !SPARK_PREVIEW && ready && !!user && profile?.onboarding?.status === 'complete';
+  const onboarded = !SPARK_PREVIEW && ready && !!user && !emailConfirmationRequired && profile?.onboarding?.status === 'complete';
   const [startedNavigator, setStartedNavigator] = useState(false);
   const startupSettled = !loading && !profileLoading;
   if (startupSettled && !startedNavigator) setStartedNavigator(true);
@@ -113,7 +113,7 @@ function AppNavigator() {
         <Stack.Protected guard={!SPARK_PREVIEW && ready && !!user} redirectTo="index">
           <Stack.Screen name="account" />
         </Stack.Protected>
-        <Stack.Protected guard={onboarded} redirectTo="index">
+        <Stack.Protected guard={onboarded && hasAccess} redirectTo="index">
           <Stack.Screen name="settings" />
           <Stack.Screen name="my-workouts/index" />
           <Stack.Screen name="my-workouts/[id]" />

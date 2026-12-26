@@ -21,6 +21,9 @@ import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
   authErrorMessage,
   createEmailAccount,
+  needsEmailConfirmation,
+  refreshEmailConfirmation,
+  sendAccountConfirmation,
   requestAppleCredential,
   resetAccountPassword,
   signInWithEmail,
@@ -186,7 +189,7 @@ export function OnboardingFlow() {
   const insets = useSafeAreaInsets();
   const { preview } = useLocalSearchParams<{ preview?: string }>();
   const previewing = preview === '1';
-  const { user, profile, profileLoading } = useAuth();
+  const { user, profile, profileLoading, emailConfirmationRequired } = useAuth();
   const onboarded = profile?.onboarding?.status === 'complete';
 
   const [step, setStep] = useState<Step>('start');
@@ -203,6 +206,8 @@ export function OnboardingFlow() {
   const [emailMode, setEmailMode] = useState<'join' | 'login'>('join');
   // Set after a log-in, until the account's profile has loaded.
   const [awaitingLogin, setAwaitingLogin] = useState(false);
+  const confirmationMode = useRef<'join' | 'login'>('login');
+  const lastConfirmationSent = useRef(0);
   const [appleAvailable, setAppleAvailable] = useState(false);
   // The username, looked up live while its step is showing.
   const username = useUsernameCheck(answers.username, step === 'name');
@@ -304,7 +309,22 @@ export function OnboardingFlow() {
     setAuthError(null);
     setNotice(null);
     try {
-      await run();
+      const result = await run();
+      if (!result) {
+        setAuthBusy(null);
+        return;
+      }
+      const current = getFirebaseServices().auth.currentUser;
+      if (needsEmailConfirmation(current) && current) {
+        confirmationMode.current = mode;
+        if (mode === 'join') {
+          await sendAccountConfirmation(current);
+          lastConfirmationSent.current = Date.now();
+          setNotice('We sent you a confirmation link.');
+        }
+        setAuthBusy(null);
+        return;
+      }
     } catch (error) {
       if (!wasCancelled(error)) setAuthError(authErrorMessage(error));
       setAuthBusy(null);
@@ -317,7 +337,7 @@ export function OnboardingFlow() {
   const apple = (mode: 'join' | 'login') =>
     authenticate('apple', mode, async () => {
       const { credential } = await requestAppleCredential();
-      await signInWithProvider(credential);
+      return signInWithProvider(credential);
     });
   const google = (mode: 'join' | 'login') => authenticate('google', mode, () => signInWithGoogle());
   const openEmail = (mode: 'join' | 'login') => {
@@ -343,15 +363,54 @@ export function OnboardingFlow() {
     }
   };
 
+  const confirmEmail = async (resend: boolean) => {
+    if (!user || authBusy) return;
+    setAuthBusy('email');
+    setAuthError(null);
+    setNotice(null);
+    try {
+      if (resend) {
+        if (Date.now() - lastConfirmationSent.current < 60_000) {
+          setNotice('Wait a minute before requesting another link.');
+          return;
+        }
+        await sendAccountConfirmation(user);
+        lastConfirmationSent.current = Date.now();
+        setNotice('We sent you a new confirmation link.');
+        return;
+      }
+      if (!(await refreshEmailConfirmation(user))) {
+        setNotice('Open the link in your email, then try again.');
+        return;
+      }
+      if (confirmationMode.current === 'join') await saveProgram();
+      else setAwaitingLogin(true);
+    } catch (error) {
+      setAuthError(authErrorMessage(error));
+    } finally {
+      setAuthBusy(null);
+    }
+  };
+
   // Set up already (just now, or logging back in): the app's routing takes it from here.
-  if (onboarded && !previewing) return <Redirect href="/" />;
+  if (onboarded && !emailConfirmationRequired && !previewing) return <Redirect href="/" />;
 
   const questionIndex = QUESTIONS.indexOf(step as Question);
   const almostDone = questionIndex >= ALMOST_DONE_FROM;
   const signedIn = !!user;
 
   let body: React.ReactNode;
-  switch (step) {
+  if (emailConfirmationRequired && user) {
+    body = (
+      <View style={[styles.question, { paddingTop: insets.top + 36, paddingHorizontal: 24 }]}>
+        <StepTitle title="Confirm your email" subtitle={`Open the verification link sent to ${user.email ?? 'your email address'}.`} />
+        {notice || authError ? <Text accessibilityRole="alert" style={{ color: '#FFFFFF' }}>{authError ?? notice}</Text> : null}
+        <PrimaryButton label="I confirmed my email" disabled={authBusy !== null} onPress={() => void confirmEmail(false)} />
+        <PrimaryButton label="Resend email" disabled={authBusy !== null} onPress={() => void confirmEmail(true)} />
+        <PrimaryButton label="Sign out" disabled={authBusy !== null} onPress={() => void signOutAccount()} />
+      </View>
+    );
+  } else switch (step) {
     case 'start':
       body = <StartScreen onStart={() => go('adapts')} onLogIn={() => go('login')} />;
       break;

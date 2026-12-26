@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end checks for the listFollows callable behind a member's Followers and Following
  * lists, against the running emulators (auth, Firestore, Functions). Uses the app's social.ts.
@@ -5,7 +6,7 @@
  * Run: npx vitest run tests/e2e/follows-list.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -67,7 +68,7 @@ async function makeUser(name: string, onboard = true): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   const user = { app, auth, db, functions, uid: cred.user.uid, name };
   users.push(user);
   if (onboard) {

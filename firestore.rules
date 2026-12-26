@@ -6,8 +6,14 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/deletingAccounts/$(uid));
     }
 
+    function confirmedIdentity() {
+      return request.auth != null
+        && (request.auth.token.get('firebase', {}).get('sign_in_provider', '') != 'password'
+          || request.auth.token.get('email_verified', false) == true);
+    }
+
     function canSync(uid) {
-      return owns(uid)
+      return owns(uid) && confirmedIdentity()
         && request.auth.token.revenueCatEntitlements is list
         && request.auth.token.revenueCatEntitlements.hasAny(['premium'])
         && get(/databases/$(database)/documents/users/$(uid)).data.onboarding.status == 'complete';
@@ -124,7 +130,7 @@ service cloud.firestore {
 
     // Signed in, set up, and not mid-deletion. Only members take part in Discover.
     function member() {
-      return signedIn()
+      return confirmedIdentity()
         && !exists(/databases/$(database)/documents/deletingAccounts/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.onboarding.status == 'complete';
     }

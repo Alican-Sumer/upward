@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of real profile photos in iOS notifications, against the running emulators:
  * every person-sent push (functions/src/notifications.ts) is mutable and carries the sender's
@@ -12,7 +13,7 @@
  */
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import {
   collection,
   connectFirestoreEmulator,
@@ -98,7 +99,7 @@ async function makeUser(label: string, prefs?: Record<string, boolean>): Promise
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `avatar-${key}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `avatar-${key}@example.test`, 'test-pass-123');
   // Onboarding gives everyone one of the default avatars as their photo.
   await httpsCallable(functions, 'completeOnboarding')({ answers: { ...validAnswers, displayName: name }, timezone: 'UTC' });
   const user = { app, auth, db, functions, uid: cred.user.uid, name, token: `ExponentPushToken[a-${key}]` };

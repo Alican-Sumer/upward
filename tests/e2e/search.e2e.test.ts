@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of Find friends search (searchProfiles in src/backend/social.ts) against the
  * running emulators under the real security rules: matches by @username prefix, full username,
@@ -8,7 +9,7 @@
  * Run: npx vitest run tests/e2e/search.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -77,7 +78,7 @@ async function makeUser(tag: string): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `search-${tag}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `search-${tag}-${run}@example.test`, 'test-pass-123');
   const handle = `${handlePrefix}${tag}`;
   const name = `${namePrefix} ${tag.toUpperCase()}`;
   await httpsCallable(functions, 'completeOnboarding')({

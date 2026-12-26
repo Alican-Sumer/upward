@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of the training schedule against the running emulators: completeOnboarding
  * seeding the weekly-goal history, and `updateTrainingSchedule` (through
@@ -6,7 +7,7 @@
  * Run: npx vitest run tests/e2e/schedule.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -62,7 +63,7 @@ async function client(name: string, signedIn = true): Promise<Client> {
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
   const uid = signedIn
-    ? (await createUserWithEmailAndPassword(auth, `sched-${name}-${run}@example.test`, 'test-pass-123')).user.uid
+    ? (await createVerifiedAccount(auth, `sched-${name}-${run}@example.test`, 'test-pass-123')).user.uid
     : null;
   const made = { app, auth, db, functions, uid };
   clients.push(made);

@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * Party Queue controls end to end against the running emulators: inviting more from the
  * lobby, removing someone, handing off leadership, ending for everyone, and a guest leaving
@@ -6,7 +7,7 @@
  * Run: npx vitest run tests/e2e/party2.e2e.test.ts
  */
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import {
   collection,
   connectFirestoreEmulator,
@@ -85,7 +86,7 @@ async function makeUser(name: string, onboard = true): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `${name.toLowerCase()}-${run}@example.test`, 'test-pass-123');
   const user = { app, auth, db, functions, uid: cred.user.uid, name };
   users.push(user);
   if (onboard) {

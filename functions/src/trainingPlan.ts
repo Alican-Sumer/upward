@@ -1,3 +1,4 @@
+import { spendRequestBudget } from './requestBudget';
 import { randomUUID } from 'node:crypto';
 
 import { getApps, initializeApp } from 'firebase-admin/app';
@@ -81,6 +82,7 @@ function requireUid(uid: string | undefined) {
  */
 export const updateTrainingPreferences = onCall({ region: FUNCTIONS_REGION }, async (request) => {
   const uid = requireUid(request.auth?.uid);
+  await spendRequestBudget(db, 'updateTrainingPreferences', { uid: uid }, 15);
   if (!isRecord(request.data)) invalid('Request data is invalid.');
   const input = request.data;
   if (Object.keys(input).some((key) => key !== 'cardioPlacement' && key !== 'cardioMinutes')) {
@@ -129,6 +131,7 @@ export const updateTrainingPreferences = onCall({ region: FUNCTIONS_REGION }, as
  */
 export const respondToTrainingPlan = onCall({ region: FUNCTIONS_REGION }, async (request) => {
   const uid = requireUid(request.auth?.uid);
+  await spendRequestBudget(db, 'respondToTrainingPlan', { uid: uid }, 15);
   if (!isRecord(request.data)) invalid('Request data is invalid.');
   const { planId, action } = request.data;
   if (typeof planId !== 'string' || !planId || planId.length > 64) invalid('Request data is invalid.');
@@ -158,6 +161,7 @@ export const respondToTrainingPlan = onCall({ region: FUNCTIONS_REGION }, async 
  */
 export const requestTrainingPlan = onCall({ region: FUNCTIONS_REGION }, async (request) => {
   const uid = requireUid(request.auth?.uid);
+  await spendRequestBudget(db, 'requestTrainingPlan', { uid: uid }, 10);
   return db.runTransaction(async (transaction) => {
     const { userRef, user } = await readAccount(transaction, uid);
     const plan = buildTrainingPlan(trainingPreferencesFrom(user.data()));

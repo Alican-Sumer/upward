@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of the SafeSearch image checks against the running emulators, with
  * tests/support/visionMock.ts standing in for Google Cloud Vision: the `checkImage` callable,
@@ -10,7 +11,6 @@ import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   connectAuthEmulator,
-  createUserWithEmailAndPassword,
   getAuth,
   type Auth,
 } from 'firebase/auth';
@@ -95,7 +95,7 @@ async function makeUser(name: string, onboard = true): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(
+  const cred = await createVerifiedAccount(
     auth,
     `img-${name}-${run}@example.test`,
     'test-pass-123',

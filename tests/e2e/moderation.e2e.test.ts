@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * End-to-end check of the word filter against the running emulators: the callables refuse
  * blocked names and usernames, the app refuses blocked comments and captions before writing,
@@ -8,7 +9,7 @@
  */
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, type Auth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import {
   collection,
   connectFirestoreEmulator,
@@ -84,7 +85,7 @@ async function makeUser(name: string): Promise<User> {
   connectFirestoreEmulator(db, HOST, 8180);
   const functions = getFunctions(app, 'us-east4');
   connectFunctionsEmulator(functions, HOST, 5001);
-  const cred = await createUserWithEmailAndPassword(auth, `moderation-${name}-${run}@example.test`, 'test-pass-123');
+  const cred = await createVerifiedAccount(auth, `moderation-${name}-${run}@example.test`, 'test-pass-123');
   return { app, auth, db, functions, uid: cred.user.uid };
 }
 

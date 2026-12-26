@@ -1,3 +1,4 @@
+import { createVerifiedAccount } from './verifiedAccount';
 /**
  * Workout cloud sync against the running emulators: a workout logged on one "device" (an
  * in-memory SQLite) syncs up for a premium account and pulls down onto a fresh device.
@@ -9,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 import { deleteApp, initializeApp } from 'firebase/app';
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import { collection, connectFirestoreEmulator, getDocs, getFirestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -71,7 +72,7 @@ async function grantPremium(uid: string) {
 
 describe('Workout cloud sync', () => {
   it('free accounts keep workouts on the device; premium ones sync up and down', async () => {
-    const { user } = await createUserWithEmailAndPassword(auth, `sync-${run}@example.test`, 'test-pass-123');
+    const { user } = await createVerifiedAccount(auth, `sync-${run}@example.test`, 'test-pass-123');
     await httpsCallable(functions, 'completeOnboarding')({
       answers: {
         displayName: `Sync${run}`,

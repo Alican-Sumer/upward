@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -995,12 +996,13 @@ export function PaywallScreen() {
         <View style={pay_styles.links}>
           <TextButton label="Restore purchases" onPress={restore} />
           <TextButton label={pending ? 'Check access' : 'Already subscribed?'} onPress={checkAccess} />
+          <TextButton label="Account" onPress={() => router.push('/account')} />
         </View>
         {selected && (
           <Text style={pay_styles.legal} maxFontSizeMultiplier={MAX_FONT_SCALE}>
             {plan === 'lifetime'
               ? `${selected.product.priceString} one time. No recurring charge.`
-              : `${selected.product.priceString} ${plan === 'yearly' ? 'per year' : 'per month'}. Renews automatically. Cancel in App Store settings.`}
+              : `${selected.product.priceString} ${plan === 'yearly' ? 'per year' : 'per month'}. Renews automatically unless canceled. Access lasts through the paid period.`}
           </Text>
         )}
         <View style={pay_styles.legalLinks}>

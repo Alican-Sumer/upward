@@ -1,3 +1,4 @@
+import { spendRequestBudget } from './requestBudget';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
@@ -42,6 +43,7 @@ function invalid(message: string): never {
 export const updateProfile = onCall({ region: FUNCTIONS_REGION, timeoutSeconds: 60 }, async (request) => {
   try {
     const uid = request.auth?.uid;
+    if (uid) await spendRequestBudget(db, 'profile-update', { uid }, 30);
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
     if (!isRecord(request.data)) invalid('Request data is invalid.');
     const input = request.data;
@@ -215,10 +217,12 @@ export const checkHandleAvailability = onCall({ region: FUNCTIONS_REGION }, asyn
   try {
     const handle = parseHandle(isRecord(request.data) ? request.data.handle : undefined);
     if (!handle || handleProblem(handle)) return { status: 'invalid' };
+    await spendRequestBudget(db, 'handle-check', request.auth ? { uid: request.auth.uid } : { ip: request.rawRequest.ip ?? 'unknown' }, 45);
     const claimed = await db.doc(`handles/${handle}`).get();
     if (!claimed.exists) return { status: 'available' };
     return { status: claimed.get('uid') === request.auth?.uid ? 'yours' : 'taken' };
   } catch (error) {
+    if (error instanceof HttpsError) throw error;
     console.error('Callable checkHandleAvailability failed', error);
     throw new HttpsError('internal', 'The request could not be completed. Please try again.');
   }

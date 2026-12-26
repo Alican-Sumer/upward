@@ -1,3 +1,4 @@
+import { spendRequestBudget } from './requestBudget';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
@@ -42,6 +43,7 @@ function goalHistoryOf(value: unknown): GoalChange[] {
 export const updateTrainingSchedule = onCall({ region: FUNCTIONS_REGION }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  await spendRequestBudget(db, 'updateTrainingSchedule', { uid: uid }, 15);
   if (!isRecord(request.data)) invalid('Request data is invalid.');
   const input = request.data;
   if (Object.keys(input).some((key) => key !== 'sessionsPerWeek' && key !== 'trainingDays')) {
