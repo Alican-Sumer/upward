@@ -133,7 +133,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
 
   const plan = planForAnswers(answers);
 
-  await db.runTransaction(async (transaction) => {
+  const initialized = await db.runTransaction(async (transaction) => {
     const [userSnapshot, deletion, profileSnapshot, handleSnapshot] = await transaction.getAll(
       userRef,
       deletionRef,
@@ -143,7 +143,7 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
     if (deletion.exists) throw new HttpsError('failed-precondition', 'This account is being deleted.');
     const existing = userSnapshot.data();
     const onboarding = isRecord(existing?.onboarding) ? existing.onboarding : {};
-    if (onboarding.status === 'complete') return;
+    if (onboarding.status === 'complete') return false;
     const existingHandle = profileSnapshot.get('handle') ?? existing?.handle;
     let handle: string | null = null;
     if (chosen && handleRef) {
@@ -242,9 +242,10 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
       },
       { merge: true },
     );
+    return true;
   });
 
-  return { status: 'complete', trainingPlan: { recommendation: plan.recommendation, status: plan.status } };
+  return { status: 'complete', initialized, trainingPlan: { recommendation: plan.recommendation, status: plan.status } };
 });
 
 /**

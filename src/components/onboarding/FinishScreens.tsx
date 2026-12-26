@@ -806,6 +806,7 @@ export function PaywallScreen() {
   const [busy, setBusy] = useState<'buy' | 'restore' | 'refresh' | null>(null);
   const [error, setError] = useState<string | null>(web ? 'Subscribe in the iOS or Android app.' : null);
   const [pending, setPending] = useState(false);
+  const [offeringAttempt, setOfferingAttempt] = useState(0);
 
   useEffect(() => {
     if (!user || web) return;
@@ -838,7 +839,7 @@ export function PaywallScreen() {
     return () => {
       active = false;
     };
-  }, [user, web]);
+  }, [user, web, offeringAttempt]);
 
   const selected = packages[plan];
   const annualProduct = packages.yearly?.product;
@@ -978,6 +979,13 @@ export function PaywallScreen() {
             )}
           </View>
           {loading ? <ActivityIndicator color="#FFFFFF" style={pay_styles.loading} /> : null}
+          {!web && !loading && !selected && error && (
+            <TextButton label="Reload plans" onPress={() => {
+              setLoading(true);
+              setError(null);
+              setOfferingAttempt((current) => current + 1);
+            }} />
+          )}
           {error ? (
             <Text accessibilityRole="alert" style={auth_styles.error} maxFontSizeMultiplier={MAX_FONT_SCALE}>
               {error}

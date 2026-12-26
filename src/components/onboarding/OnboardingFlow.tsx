@@ -269,12 +269,13 @@ export function OnboardingFlow() {
     try {
       const { functions } = getFirebaseServices();
       const handle = typedUsername(answers.username);
-      await httpsCallable(functions, 'completeOnboarding')({
+      const result = await httpsCallable<unknown, { initialized?: boolean }>(functions, 'completeOnboarding')({
         answers: toBackendAnswers(answers),
         // Claimed on the server; their display name starts out as it, capitals kept.
         ...(handle ? { handle } : {}),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       });
+      if (result.data.initialized === false) return;
       if (answers.location) rememberSetup(LOCATION_SETUP[answers.location]);
       // New members choose each workout to post; existing installs keep what they had.
       await saveNewMemberPostMode().catch((error) =>
@@ -292,6 +293,7 @@ export function OnboardingFlow() {
         go('name');
         return;
       }
+      if (step === 'email') go('account');
       setAuthError(error instanceof Error ? readableMessage(error.message) : 'Your program couldn’t be saved. Try again.');
     }
   };

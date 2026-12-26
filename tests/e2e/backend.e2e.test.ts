@@ -200,7 +200,7 @@ describe('Cloud Functions', () => {
         answers: { ...validAnswers, displayName: ana.name },
         timezone: 'America/New_York',
       }),
-    ).resolves.toBeTruthy();
+    ).resolves.toMatchObject({ data: { status: 'complete', initialized: false } });
   });
 
   it('completeOnboarding rejects bad answers and a bad timezone', async () => {

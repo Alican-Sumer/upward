@@ -25,5 +25,12 @@
         "EXPO_PUBLIC_UPWARD_ENV": "production"
       }
     }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascAppId": "6850734263"
+      }
+    }
   }
 }
