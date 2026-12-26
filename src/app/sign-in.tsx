@@ -53,6 +53,7 @@ export default function SignInRoute() {
   }, []);
 
   const submitGoogle = useCallback(async () => {
+    if (!acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -62,10 +63,10 @@ export default function SignInRoute() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [acceptedTerms]);
 
   async function submitEmail() {
-    if (busy) return;
+    if (busy || !acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -79,7 +80,7 @@ export default function SignInRoute() {
   }
 
   async function submitApple() {
-    if (busy) return;
+    if (busy || !acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -190,6 +191,8 @@ export default function SignInRoute() {
 
           {appleAvailable && (
             <View
+              accessibilityElementsHidden={!acceptedTerms || busy}
+              importantForAccessibility={!acceptedTerms || busy ? 'no-hide-descendants' : 'auto'}
               pointerEvents={!acceptedTerms || busy ? 'none' : 'auto'}
               style={(!acceptedTerms || busy) && styles.disabled}
             >
