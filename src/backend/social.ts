@@ -414,6 +414,9 @@ async function followsBetween(myUid: string, theirUid: string) {
  * Follows both ways end in the same write (the rules insist).
  */
 export async function blockUser(myUid: string, theirUid: string) {
+  // Allocate the report ID once outside the retry loop so retries stay idempotent, while
+  // re-blocking someone after an unblock creates a new report (reports are create-only).
+  const reportRef = doc(collection(db(), 'reports'));
   // A follow request can land between reading the follows and writing; then try again.
   for (let attempt = 0; ; attempt += 1) {
     const follows = await followsBetween(myUid, theirUid);
@@ -421,6 +424,16 @@ export async function blockUser(myUid: string, theirUid: string) {
     batch.set(doc(db(), 'blocks', `${myUid}_${theirUid}`), {
       blockerUid: myUid,
       blockedUid: theirUid,
+      createdAt: serverTimestamp(),
+    });
+    // Notify moderation durably and atomically with the block (Guideline 1.2).
+    batch.set(reportRef, {
+      reporterUid: myUid,
+      targetUid: theirUid,
+      kind: 'user',
+      targetId: theirUid,
+      reason: 'harassment',
+      detail: 'Auto-created when the user blocked this account.',
       createdAt: serverTimestamp(),
     });
     for (const ref of follows) batch.delete(ref);

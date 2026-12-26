@@ -314,7 +314,7 @@ function ReportForm({
         </View>
         <Header
           title="Thanks, we’ll review it"
-          detail="We look at every report and act on anything that breaks our community guidelines."
+          detail="We review every report within 24 hours, remove violating content, and ban offending accounts."
         />
         <PrimaryButton label="Done" a11y="Done" onPress={onClose} />
       </View>

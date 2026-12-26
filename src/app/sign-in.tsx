@@ -25,6 +25,7 @@ import {
 import { SPARK_PREVIEW } from '../backend/firebase';
 import { GoogleSignInControl } from '../components/account/GoogleSignInControl';
 import { LegalLinks } from '../components/account/LegalLinks';
+import { TermsAgreement } from '../components/account/TermsAgreement';
 import { useTheme } from '../components/providers/ThemeProvider';
 import { fonts, type ThemeColors } from '../theme';
 
@@ -36,6 +37,7 @@ export default function SignInRoute() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -51,6 +53,7 @@ export default function SignInRoute() {
   }, []);
 
   const submitGoogle = useCallback(async () => {
+    if (!acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -60,10 +63,10 @@ export default function SignInRoute() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [acceptedTerms]);
 
   async function submitEmail() {
-    if (busy) return;
+    if (busy || !acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -77,7 +80,7 @@ export default function SignInRoute() {
   }
 
   async function submitApple() {
-    if (busy) return;
+    if (busy || !acceptedTerms) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -158,9 +161,9 @@ export default function SignInRoute() {
           />
           <Pressable
             accessibilityRole="button"
-            disabled={busy || email.trim().length === 0 || password.length === 0}
+            disabled={busy || !acceptedTerms || email.trim().length === 0 || password.length === 0}
             onPress={() => void submitEmail()}
-            style={[styles.primaryButton, busy && styles.disabled]}
+            style={[styles.primaryButton, (busy || !acceptedTerms) && styles.disabled]}
           >
             {busy ? (
               <ActivityIndicator color={colors.onPrimary} />
@@ -187,25 +190,34 @@ export default function SignInRoute() {
           </View>
 
           {appleAvailable && (
-            <AppleAuthentication.AppleAuthenticationButton
-              buttonStyle={
-                colors.background === '#FFFFFF'
-                  ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
-                  : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
-              }
-              buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-              cornerRadius={16}
-              onPress={() => void submitApple()}
-              style={styles.appleButton}
-            />
+            <View
+              accessibilityElementsHidden={!acceptedTerms || busy}
+              importantForAccessibility={!acceptedTerms || busy ? 'no-hide-descendants' : 'auto'}
+              pointerEvents={!acceptedTerms || busy ? 'none' : 'auto'}
+              style={(!acceptedTerms || busy) && styles.disabled}
+            >
+              <AppleAuthentication.AppleAuthenticationButton
+                buttonStyle={
+                  colors.background === '#FFFFFF'
+                    ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                    : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
+                }
+                buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                cornerRadius={16}
+                onPress={() => void submitApple()}
+                style={styles.appleButton}
+              />
+            </View>
           )}
           <GoogleSignInControl
-            busy={busy}
+            busy={busy || !acceptedTerms}
             onPress={() => void submitGoogle()}
             styles={styles}
           />
 
         </>)}
+
+        <TermsAgreement accepted={acceptedTerms} onToggle={setAcceptedTerms} />
 
         {errorMessage && (
           <Text accessibilityRole="alert" style={styles.error}>

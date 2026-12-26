@@ -20,6 +20,7 @@ import { HapticPressable } from '../common/HapticPressable';
 import type { PurchasesPackage } from 'react-native-purchases';
 
 import { LegalLinks } from '../account/LegalLinks';
+import { TermsAgreement } from '../account/TermsAgreement';
 import { CheckIcon } from '../common/icons';
 import { PAYWALL_SKIP_ALLOWED, useAuth } from '../providers/AuthProvider';
 import { getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
@@ -524,9 +525,11 @@ export function AccountScreen({
   googleAvailable: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const join = mode === 'join';
   const verb = join ? 'Sign up' : 'Log in';
   const working = busy !== null;
+  const blocked = working || !acceptedTerms;
   return (
     <View style={[auth_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
       <View style={auth_styles.topBar}>
@@ -568,7 +571,7 @@ export function AccountScreen({
               icon={<AppleLogo color="#000000" />}
               onPress={onApple}
               busy={busy === 'apple' || (busy === 'saving' && join)}
-              disabled={working}
+              disabled={blocked}
             />
           )}
           <AuthButton
@@ -576,15 +579,19 @@ export function AccountScreen({
             icon={<GoogleLogo />}
             onPress={onGoogle}
             busy={busy === 'google'}
-            disabled={working || !googleAvailable}
+            disabled={blocked || !googleAvailable}
           />
           <AuthButton
             label={join ? 'Continue with email' : 'Log in with email'}
             icon={<MailIcon />}
             onPress={onEmail}
-            disabled={working}
+            disabled={blocked}
             glass
           />
+          <TermsAgreement accepted={acceptedTerms} onToggle={setAcceptedTerms} tone="brand" />
+          <View style={auth_styles.legalRow}>
+            <LegalLinks color="rgba(255, 255, 255, 0.85)" />
+          </View>
           <TextButton
             label={join ? 'Or log in with an existing account' : 'New to Upward? Get started'}
             onPress={onSwitch}
@@ -767,6 +774,7 @@ const auth_styles = StyleSheet.create({
   buttonIcon: { width: 22, alignItems: 'center' },
   buttonText: { fontFamily: fonts.semiBold, fontSize: 17, color: '#15181D' },
   buttonTextGlass: { color: '#FFFFFF' },
+  legalRow: { alignItems: 'center' },
 });
 
 // --- Paywall --------------------------------------------------------------------------------
