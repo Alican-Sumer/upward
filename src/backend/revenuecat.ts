@@ -1,4 +1,4 @@
-import Purchases, { INTRO_ELIGIBILITY_STATUS, type PurchasesPackage } from 'react-native-purchases';
+import Purchases, { type PurchasesPackage } from 'react-native-purchases';
 import { Platform } from 'react-native';
 
 import { getFirebaseServices } from './firebase';
@@ -45,14 +45,6 @@ function forAccount<T>(uid: string, operation: () => Promise<T>) {
 }
 
 export const getOfferingForAccount = (uid: string) => forAccount(uid, () => Purchases.getOfferings());
-export function getEligibleTrialProducts(uid: string, productIds: string[]): Promise<string[]> {
-  if (Platform.OS !== 'ios' || productIds.length === 0) return Promise.resolve([]);
-  return forAccount(uid, async () => {
-    const eligibility = await Purchases.checkTrialOrIntroductoryPriceEligibility(productIds);
-    return productIds.filter((id) =>
-      eligibility[id]?.status === INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE);
-  });
-}
 export const purchaseForAccount = (uid: string, item: PurchasesPackage) =>
   forAccount(uid, () => Purchases.purchasePackage(item));
 export const restoreForAccount = (uid: string) => forAccount(uid, () => Purchases.restorePurchases());

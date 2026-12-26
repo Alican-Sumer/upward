@@ -1,4 +1,4 @@
-// Illustrations for the start flow's intro slides and the free-trial screen: a miniature of the
+// Illustrations for the start flow's intro slides: a miniature of the
 // live workout's exercise card whose sets fill in on a timeline, and the switch. They are
 // pictures, not controls: nothing here responds to touch.
 

@@ -1,5 +1,7 @@
 # Firebase, RevenueCat, and account/onboarding plan
 
+> Historical design notes. The [current backend handoff](backend-setup.md) supersedes the earlier prices and introductory trial proposals.
+
 > This document preserves the earlier design and candidate social contracts. For the shipping scope, code status, and deployment steps, use [the MVP backend handoff](backend-setup.md). The MVP deploy currently exposes only `completeOnboarding` and `deleteAccount`.
 
 ## Problem and proposed approach

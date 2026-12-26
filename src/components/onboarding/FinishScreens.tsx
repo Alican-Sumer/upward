@@ -23,12 +23,11 @@ import { LegalLinks } from '../account/LegalLinks';
 import { TermsAgreement } from '../account/TermsAgreement';
 import { CheckIcon } from '../common/icons';
 import { PAYWALL_SKIP_ALLOWED, useAuth } from '../providers/AuthProvider';
-import { getEligibleTrialProducts, getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
+import { getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
 import { type Answers, LOCATIONS, type Program, WEEKDAYS } from '../../onboarding/answers';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { BackButton, GlassInput, MAX_FONT_SCALE, PrimaryButton, TextButton } from './parts';
-import { TrialScreen } from './TrialScreen';
 
 /** Content that rises in, one block after another. */
 function Rise({ index, children }: { index: number; children: React.ReactNode }) {
@@ -779,7 +778,7 @@ const auth_styles = StyleSheet.create({
 
 // --- Paywall --------------------------------------------------------------------------------
 
-type Plan = 'yearly' | 'monthly';
+type Plan = 'yearly' | 'monthly' | 'lifetime';
 
 const FEATURES = [
   'Your personalized program, adjusted every week',
@@ -795,28 +794,12 @@ function cancelled(error: unknown) {
   return typeof error === 'object' && error !== null && 'userCancelled' in error && error.userCancelled === true;
 }
 
-function trialText(item: PurchasesPackage | undefined, eligibleProducts: string[]) {
-  if (!item || !eligibleProducts.includes(item.product.identifier)) return null;
-  const intro = item?.product.introPrice;
-  if (!intro || intro.price !== 0) return null;
-  const unit = intro.periodUnit.toLowerCase();
-  const count = intro.periodNumberOfUnits;
-  return `${count}-${unit}${count === 1 ? '' : 's'} free trial`;
-}
-
-/**
- * Get Full Access: first the "try Sevel for free" screen, then the yearly and monthly plans
- * from RevenueCat, purchase, restore, and a testing skip in development builds. The trial
- * screen's button opens the plans with yearly (the plan with the free trial) picked, so the
- * price and renewal terms are always on screen before the store sheet.
- */
+/** The final onboarding screen and purchase gate for the app. */
 export function PaywallScreen() {
   const insets = useSafeAreaInsets();
   const { user, refreshEntitlements, skipPaywall } = useAuth();
-  const [stage, setStage] = useState<'trial' | 'plans'>('trial');
   const [plan, setPlan] = useState<Plan>('yearly');
   const [packages, setPackages] = useState<Partial<Record<Plan, PurchasesPackage>>>({});
-  const [eligibleProducts, setEligibleProducts] = useState<string[]>([]);
   const web = Platform.OS === 'web';
   const [loading, setLoading] = useState(!web && !!user);
   const [busy, setBusy] = useState<'buy' | 'restore' | 'refresh' | null>(null);
@@ -827,22 +810,21 @@ export function PaywallScreen() {
     if (!user || web) return;
     let active = true;
     getOfferingForAccount(user.uid)
-      .then(async (offerings) => {
+      .then((offerings) => {
         if (!active) return;
         const current = offerings.current;
         if (!current) {
           setError('Subscription plans aren’t set up in RevenueCat yet.');
           return;
         }
-        const yearly = current.annual ?? undefined;
-        const monthly = current.monthly ?? undefined;
-        const trialIds = [yearly, monthly].flatMap((item) =>
-          item?.product.introPrice?.price === 0 ? [item.product.identifier] : []);
-        const eligible = await getEligibleTrialProducts(user.uid, trialIds).catch(() => []);
-        if (!active) return;
-        setEligibleProducts(eligible);
-        setPackages({ yearly, monthly });
-        if (!yearly && monthly) setPlan('monthly');
+        const paidOnly = (item: PurchasesPackage | null) =>
+          item?.product.introPrice?.price === 0 ? undefined : (item ?? undefined);
+        const yearly = paidOnly(current.annual);
+        const monthly = paidOnly(current.monthly);
+        const lifetime = current.lifetime ?? undefined;
+        setPackages({ yearly, monthly, lifetime });
+        setPlan(yearly ? 'yearly' : monthly ? 'monthly' : 'lifetime');
+        if (!yearly && !monthly && !lifetime) setError('Memberships are currently unavailable.');
       })
       .catch((loadError: unknown) => {
         if (active) {
@@ -858,7 +840,13 @@ export function PaywallScreen() {
   }, [user, web]);
 
   const selected = packages[plan];
-  const trial = trialText(selected, eligibleProducts);
+  const annualProduct = packages.yearly?.product;
+  const monthlyProduct = packages.monthly?.product;
+  const monthlyTotal = (monthlyProduct?.price ?? 0) * 12;
+  const savings = annualProduct && monthlyProduct && monthlyTotal > annualProduct.price &&
+    annualProduct.currencyCode === monthlyProduct.currencyCode
+    ? Math.floor((1 - annualProduct.price / monthlyTotal) * 100)
+    : 0;
 
   const buy = async () => {
     if (!user || busy) return;
@@ -892,7 +880,7 @@ export function PaywallScreen() {
     try {
       const customerInfo = await restoreForAccount(user.uid);
       if (!customerInfo.entitlements.active.premium) {
-        throw new Error('No Sevel subscription was found for this store account.');
+        throw new Error('No Sevel membership was found for this store account.');
       }
       const synced = await refreshEntitlements();
       setPending(!synced);
@@ -911,7 +899,7 @@ export function PaywallScreen() {
     try {
       const synced = await refreshEntitlements(pending);
       if (synced) setPending(false);
-      else setError(pending ? PURCHASE_PENDING : 'No active subscription yet.');
+      else setError(pending ? PURCHASE_PENDING : 'No active membership yet.');
     } catch (refreshError) {
       setError(refreshError instanceof Error ? refreshError.message : 'Access couldn’t be checked.');
     } finally {
@@ -932,30 +920,13 @@ export function PaywallScreen() {
     </HapticPressable>
   ) : null;
 
-  if (stage === 'trial') {
-    const yearly = packages.yearly;
-    return (
-      <TrialScreen
-        freeTrial={trialText(yearly, eligibleProducts) !== null}
-        topBar={skip}
-        onTry={() => {
-          setPlan(packages.monthly && !yearly ? 'monthly' : 'yearly');
-          setStage('plans');
-        }}
-      />
-    );
-  }
-
   return (
     <View style={[pay_styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 12 }]}>
-      <View style={[auth_styles.topBar, pay_styles.topBar]}>
-        <BackButton onPress={() => setStage('trial')} />
-        {skip}
-      </View>
+      {skip && <View style={[auth_styles.topBar, pay_styles.topBar]}>{skip}</View>}
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={pay_styles.scroll}>
         <Rise index={0}>
           <Text accessibilityRole="header" style={pay_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            Get Full Access to Sevel
+            Unlock your training plan
           </Text>
         </Rise>
         <Rise index={1}>
@@ -979,7 +950,7 @@ export function PaywallScreen() {
                 title="Yearly"
                 price={packages.yearly.product.priceString}
                 per="/yr"
-                note={trialText(packages.yearly, eligibleProducts) ?? 'Billed yearly'}
+                note={savings > 0 ? `Save ${savings}% vs. monthly` : 'Billed yearly'}
                 selected={plan === 'yearly'}
                 onPress={() => setPlan('yearly')}
               />
@@ -989,9 +960,19 @@ export function PaywallScreen() {
                 title="Monthly"
                 price={packages.monthly.product.priceString}
                 per="/mo"
-                note={trialText(packages.monthly, eligibleProducts) ?? 'Billed monthly'}
+                note="Billed monthly"
                 selected={plan === 'monthly'}
                 onPress={() => setPlan('monthly')}
+              />
+            )}
+            {packages.lifetime && (
+              <PlanCard
+                title="Lifetime"
+                price={packages.lifetime.product.priceString}
+                per=""
+                note="One-time purchase"
+                selected={plan === 'lifetime'}
+                onPress={() => setPlan('lifetime')}
               />
             )}
           </View>
@@ -1006,7 +987,7 @@ export function PaywallScreen() {
 
       <View style={pay_styles.footer}>
         <PrimaryButton
-          label={trial ? 'Start Free Trial' : 'Join Plan'}
+          label={plan === 'lifetime' ? 'Buy lifetime access' : 'Subscribe'}
           onPress={buy}
           busy={busy === 'buy'}
           disabled={loading || !selected || (busy !== null && busy !== 'buy')}
@@ -1017,9 +998,9 @@ export function PaywallScreen() {
         </View>
         {selected && (
           <Text style={pay_styles.legal} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {trial ? `${trial}, then ` : ''}
-            {selected.product.priceString} {plan === 'yearly' ? 'a year' : 'a month'}. Renews
-            automatically. Cancel anytime in your store settings.
+            {plan === 'lifetime'
+              ? `${selected.product.priceString} one time. No recurring charge.`
+              : `${selected.product.priceString} ${plan === 'yearly' ? 'per year' : 'per month'}. Renews automatically. Cancel in App Store settings.`}
           </Text>
         )}
         <View style={pay_styles.legalLinks}>
@@ -1049,7 +1030,7 @@ function PlanCard({
     <HapticPressable
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${title}, ${price} ${per === '/yr' ? 'per year' : 'per month'}`}
+      accessibilityLabel={`${title}, ${price} ${per === '/yr' ? 'per year' : per === '/mo' ? 'per month' : 'one time'}. ${note}`}
       onPress={onPress}
       style={({ pressed }) => [
         pay_styles.plan,
