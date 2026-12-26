@@ -1,0 +1,8 @@
+{
+  "hosting": {
+    "site": "sevel-production",
+    "public": "hosting",
+    "cleanUrls": true,
+    "ignore": ["**/.*"]
+  }
+}
