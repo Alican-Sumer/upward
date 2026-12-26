@@ -121,6 +121,7 @@ const RESERVED_HANDLES = [
   'help',
   'official',
   'upward',
+  'sevel',
   'team',
   'system',
   'root',
@@ -141,7 +142,7 @@ export function handleProblem(handle: string): string | null {
   const bare = plain.replace(/[_\d]+/g, '');
   if (
     RESERVED_HANDLES.includes(bare) ||
-    /^upward/.test(bare) ||
+    /^(upward|sevel)/.test(bare) ||
     /^(admin|mod|staff)_/.test(plain)
   ) {
     return BLOCKED_HANDLE_MESSAGE;

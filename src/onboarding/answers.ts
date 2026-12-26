@@ -92,7 +92,7 @@ export const WORKOUT_STYLES: { id: WorkoutStyle; title: string; detail: string }
   {
     id: 'guided',
     title: 'Guided',
-    detail: 'Upward plans every session and tells you what to lift next',
+    detail: 'Sevel plans every session and tells you what to lift next',
   },
   {
     id: 'buildYourOwn',

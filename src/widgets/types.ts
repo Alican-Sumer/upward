@@ -1,5 +1,5 @@
 /**
- * The props every Upward widget renders from. The app computes everything (copy included) so the
+ * The props every Sevel widget renders from. The app computes everything (copy included) so the
  * widget layouts stay dumb: they run in an isolated runtime that can't import app code.
  *
  * Keep it JSON-serializable and small: each timeline entry carries a full copy.
@@ -55,7 +55,7 @@ export type WidgetPr = {
 };
 
 /**
- * - `signedOut`: no account; every widget says "Sign in to Upward".
+ * - `signedOut`: no account; every widget says "Sign in to Sevel".
  * - `loading`: signed in but the history hasn't loaded yet (never shows a previous account).
  * - `empty`: signed in with no streak running (no workouts yet, or the streak ended).
  * - `ready`: a streak is running.

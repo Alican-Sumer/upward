@@ -61,7 +61,7 @@ export function getPartyCheerHandler() {
 
 let reconciled = false;
 /**
- * Once per JS launch: a workout never survives a relaunch or reload, so any Upward activity
+ * Once per JS launch: a workout never survives a relaunch or reload, so any Sevel activity
  * still running belongs to a crashed or killed session. End them so nothing stale lingers.
  */
 export function reconcileLiveActivitiesOnce() {

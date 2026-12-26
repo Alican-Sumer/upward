@@ -110,7 +110,7 @@ export function useShareProfile(): ShareProfile {
 
   // Only what belongs to whoever is signed in now.
   const mine = card?.uid === uid ? card : undefined;
-  const name: string = profile?.displayName || user?.displayName || 'Upward';
+  const name: string = profile?.displayName || user?.displayName || 'Sevel';
   const photo = mine?.photo ?? user?.photoURL ?? null;
   return { handle: mine?.handle ?? null, name, photo: photo ? { uri: photo } : null };
 }

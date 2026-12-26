@@ -58,7 +58,7 @@ function Rise({ index, children }: { index: number; children: React.ReactNode })
 
 // --- Suggested program, on white ------------------------------------------------------------
 
-const U_ICON = require('../../../assets/brand/upward-u-white.png');
+const U_ICON = require('../../../assets/brand/sevel-s-white.png');
 
 const GOAL_LINE: Record<NonNullable<Answers['goal']>, string> = {
   buildStrength: 'Built to move more weight, week after week.',
@@ -499,7 +499,7 @@ function AuthButton({
 
 export type AuthMethod = 'apple' | 'google' | 'email';
 
-/** Join Upward after the program, or Log in for returning users. */
+/** Join Sevel after the program, or Log in for returning users. */
 export function AccountScreen({
   mode,
   onBack,
@@ -546,7 +546,7 @@ export function AccountScreen({
             </View>
           )}
           <Text accessibilityRole="header" style={auth_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {join ? 'Join Upward' : 'Welcome back'}
+            {join ? 'Join Sevel' : 'Welcome back'}
           </Text>
           <Text style={auth_styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
             {busy === 'saving'
@@ -593,7 +593,7 @@ export function AccountScreen({
             <LegalLinks color="rgba(255, 255, 255, 0.85)" />
           </View>
           <TextButton
-            label={join ? 'Or log in with an existing account' : 'New to Upward? Get started'}
+            label={join ? 'Or log in with an existing account' : 'New to Sevel? Get started'}
             onPress={onSwitch}
           />
         </View>
@@ -807,7 +807,7 @@ function trialText(item: PurchasesPackage | undefined) {
 }
 
 /**
- * Get Full Access: first the "try Upward for free" screen, then the yearly and monthly plans
+ * Get Full Access: first the "try Sevel for free" screen, then the yearly and monthly plans
  * from RevenueCat, purchase, restore, and a testing skip in development builds. The trial
  * screen's button opens the plans with yearly (the plan with the free trial) picked, so the
  * price and renewal terms are always on screen before the store sheet.
@@ -868,7 +868,7 @@ export function PaywallScreen() {
     try {
       const { customerInfo } = await purchaseForAccount(user.uid, selected);
       if (!customerInfo.entitlements.active.premium) {
-        throw new Error('The purchase didn’t unlock Upward. Check the "premium" entitlement in RevenueCat.');
+        throw new Error('The purchase didn’t unlock Sevel. Check the "premium" entitlement in RevenueCat.');
       }
       const synced = await refreshEntitlements();
       setPending(!synced);
@@ -889,7 +889,7 @@ export function PaywallScreen() {
     try {
       const customerInfo = await restoreForAccount(user.uid);
       if (!customerInfo.entitlements.active.premium) {
-        throw new Error('No Upward subscription was found for this store account.');
+        throw new Error('No Sevel subscription was found for this store account.');
       }
       const synced = await refreshEntitlements();
       setPending(!synced);
@@ -953,7 +953,7 @@ export function PaywallScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={pay_styles.scroll}>
         <Rise index={0}>
           <Text accessibilityRole="header" style={pay_styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            Get Full Access to Upward
+            Get Full Access to Sevel
           </Text>
         </Rise>
         <Rise index={1}>

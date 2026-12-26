@@ -5,7 +5,6 @@
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo/ui": "~58.2.0",
-    "@kingstinct/react-native-healthkit": "^16.2.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/datetimepicker": "9.2.1",
     "@react-native-google-signin/google-signin": "^17.0.0",
@@ -39,7 +38,6 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
-    "react-native-nitro-modules": "^0.37.2",
     "react-native-pager-view": "9.0.7",
     "react-native-purchases": "~11.1.1",
     "react-native-safe-area-context": "~5.11.1",

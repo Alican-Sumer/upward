@@ -1,4 +1,4 @@
-// Identifiers shared by every notification Upward schedules on the device: categories (the
+// Identifiers shared by every notification Sevel schedules on the device: categories (the
 // action buttons iOS shows), action ids, thread ids (iOS stacks a thread into one group) and
 // the identifier prefixes local notifications are scheduled under. Pure: no React Native.
 //

@@ -1,4 +1,4 @@
-// Keeps Upward's on-device notifications in step with the app (mounted by PushProvider):
+// Keeps Sevel's on-device notifications in step with the app (mounted by PushProvider):
 // - recomputes the scheduled ones (sync.ts) when the history, schedule, goal, switches or
 //   reminder change, and on every foreground;
 // - New PR: when a workout is saved (the workout data store's change feed), the biggest PR in it;

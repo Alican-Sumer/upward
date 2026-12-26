@@ -27,7 +27,7 @@ export function authErrorMessage(error: unknown): string {
       return 'This email uses another sign-in method. Sign in with that method to connect your account.';
     }
     if (error.code === 'auth/credential-already-in-use') return 'This sign-in method already belongs to a different account.';
-    if (error.code === 'auth/user-mismatch') return 'Choose the same provider account you use for Upward.';
+    if (error.code === 'auth/user-mismatch') return 'Choose the same provider account you use for Sevel.';
     if (error.code === 'auth/network-request-failed') return 'Check your internet connection and try again.';
   }
   // Firebase's own text ("Firebase: Error (auth/…)") is never shown.

@@ -118,7 +118,7 @@ function Flow({ visible, blurTarget, onClose, onStart, joinPartyId }: Props) {
     if (wash || !user) return;
     setInviteError(null);
     try {
-      const name = profile?.displayName || user.displayName || 'Upward member';
+      const name = profile?.displayName || user.displayName || 'Sevel member';
       setPartyId(
         await createParty(
           { uid: user.uid, name },

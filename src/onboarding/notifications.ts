@@ -20,7 +20,7 @@ const load = () => import('expo-notifications');
 
 /**
  * Sets up notifications for the open app: the action categories, and the handler that shows
- * Upward's in-app banner instead of the system one while the app is on screen.
+ * Sevel's in-app banner instead of the system one while the app is on screen.
  */
 export async function showNotificationsInForeground() {
   await installHandler();

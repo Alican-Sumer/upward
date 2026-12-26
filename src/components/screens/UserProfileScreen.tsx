@@ -153,7 +153,7 @@ export function UserProfileScreen({ uid: theirUid }: { uid: string }) {
               This profile isn’t available
             </Text>
             <Text style={styles.emptyBody} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              They may have turned social off or left Upward.
+              They may have turned social off or left Sevel.
             </Text>
           </View>
         )}

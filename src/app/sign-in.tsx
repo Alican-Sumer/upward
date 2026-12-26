@@ -123,12 +123,12 @@ export default function SignInRoute() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.eyebrow}>UPWARD</Text>
+        <Text style={styles.eyebrow}>SEVEL</Text>
         <Text accessibilityRole="header" style={styles.title}>
           {isCreatingAccount ? 'Create your account' : 'Welcome back'}
         </Text>
         <Text style={styles.subtitle}>
-          {SPARK_PREVIEW ? 'Use a test account to check Upward Dev sign-in.' : 'Create an account to start your training and free trial.'}
+          {SPARK_PREVIEW ? 'Use a test account to check Sevel Dev sign-in.' : 'Create an account to start your training and free trial.'}
         </Text>
 
         <View style={styles.form}>
@@ -235,7 +235,7 @@ export default function SignInRoute() {
           style={styles.switchMode}
         >
           <Text style={styles.switchModeText}>
-            {isCreatingAccount ? 'Already have an account? Sign in' : 'New to Upward? Create account'}
+            {isCreatingAccount ? 'Already have an account? Sign in' : 'New to Sevel? Create account'}
           </Text>
         </Pressable>
         <LegalLinks />

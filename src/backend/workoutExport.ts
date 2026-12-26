@@ -10,7 +10,7 @@ export async function exportWorkoutHistoryFile(userId: string) {
   if (getWorkoutDataUser() !== userId) throw new Error('The signed-in account changed.');
   const contents = JSON.stringify(data, null, 2);
   const date = new Date().toISOString().slice(0, 10);
-  const fileName = `upward-workouts-${date}.json`;
+  const fileName = `sevel-workouts-${date}.json`;
 
   if (Platform.OS === 'web') {
     const blob = new Blob([contents], { type: 'application/json' });

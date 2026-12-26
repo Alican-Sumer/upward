@@ -1,4 +1,4 @@
-// The two intro slides right after Start: how Upward adapts as you train, and the science it's
+// The two intro slides right after Start: how Sevel adapts as you train, and the science it's
 // built on. Each is a short animation over the brand blue, a centred title and a Next button.
 
 import { BlurView } from 'expo-blur';
@@ -26,8 +26,8 @@ import { BackButton, MAX_FONT_SCALE, PrimaryButton } from './parts';
 
 const noop = () => {};
 
-const WORDMARK = require('../../../assets/brand/upward-wordmark-white.png');
-const WORDMARK_RATIO = 1129 / 303;
+const WORDMARK = require('../../../assets/brand/sevel-wordmark-white.png');
+const WORDMARK_RATIO = 1129 / 359;
 const WORDMARK_HEIGHT = 46;
 
 /** Back, the animation filling the middle, then the title, subtitle and Next. */
@@ -42,7 +42,7 @@ function IntroLayout({
 }: {
   title: string;
   subtitle: string;
-  /** Shows the Upward wordmark on its own line above the title. */
+  /** Shows the Sevel wordmark on its own line above the title. */
   logo?: boolean;
   /** What the animation shows, for VoiceOver. */
   stageLabel: string;
@@ -66,7 +66,7 @@ function IntroLayout({
         {children}
       </View>
       <View style={layout.copy}>
-        <View accessible accessibilityRole="header" accessibilityLabel={logo ? `Upward ${title}` : title}>
+        <View accessible accessibilityRole="header" accessibilityLabel={logo ? `Sevel ${title}` : title}>
           {logo ? (
             <Image
               source={WORDMARK}
@@ -117,7 +117,7 @@ function usePlayOnce(end: number, delay = 0) {
   return t;
 }
 
-// ── Upward adapts as you train ─────────────────────────────────────────────────────────────
+// ── Sevel adapts as you train ─────────────────────────────────────────────────────────────
 
 /**
  * Sets fill in on a workout card and the top set levels up; then the card blurs and the

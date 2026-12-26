@@ -231,7 +231,7 @@ export function buildWorkoutActivityProps(snapshot: WorkoutSnapshot, now: number
     label = phase === 'rest' ? 'REST' : routineCaps;
     shortLabel = routineCaps;
     title = snapshot.allDone ? 'All sets done' : snapshot.routine;
-    detail = snapshot.allDone ? 'Open Upward to finish your workout' : 'Open Upward to add an exercise';
+    detail = snapshot.allDone ? 'Open Sevel to finish your workout' : 'Open Sevel to add an exercise';
   }
 
   const effort = snapshot.askEffort && current !== null;

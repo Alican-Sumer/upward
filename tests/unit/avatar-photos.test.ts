@@ -112,7 +112,7 @@ describe('person pushes carry the sender', () => {
     expect(message.data).not.toHaveProperty('avatarUrl');
   });
 
-  it('leaves grouped and Upward alerts alone', () => {
+  it('leaves grouped and Sevel alerts alone', () => {
     const grouped = expoMessage('ExponentPushToken[x]', { ...notice, sender: undefined }, 'https://example/a');
     expect(grouped).not.toHaveProperty('mutableContent');
     expect(grouped.data).not.toHaveProperty('senderUid');

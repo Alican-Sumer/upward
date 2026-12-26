@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Upward",
+    "name": "Sevel",
     "slug": "upward",
     "scheme": "upward",
     "version": "1.0.0",
@@ -52,7 +52,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Upward uses your photos so you can put one behind your workout card when you share it.",
+          "photosPermission": "Sevel uses your photos so you can set a profile picture and put one behind your workout cards.",
           "cameraPermission": false,
           "microphonePermission": false
         }
@@ -60,17 +60,9 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Upward uses your photos so you can put one behind your workout card when you share it.",
-          "savePhotosPermission": "Upward saves the workout cards you make to your photos.",
+          "photosPermission": "Sevel uses your photos so you can set a profile picture and put one behind your workout cards.",
+          "savePhotosPermission": "Sevel saves the workout cards you make to your photos.",
           "isAccessMediaLocationEnabled": false
-        }
-      ],
-      [
-        "@kingstinct/react-native-healthkit",
-        {
-          "NSHealthShareUsageDescription": "Upward reads your sex, birthday, height and weight from Apple Health to fill in your profile and set starting weights, and your sleep so it can hold your targets steady after short nights.",
-          "NSHealthUpdateUsageDescription": false,
-          "background": false
         }
       ],
       "expo-notifications",
@@ -80,7 +72,7 @@
           "widgets": [
             {
               "name": "UpwardWidget",
-              "displayName": "Upward",
+              "displayName": "Sevel",
               "description": "Your streak, today's workout and your week.",
               "ios": {
                 "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge"],
@@ -102,7 +94,7 @@
             },
             {
               "name": "UpwardLock",
-              "displayName": "Upward",
+              "displayName": "Sevel",
               "description": "Your streak, this week's ring and your next workout.",
               "ios": {
                 "supportedFamilies": ["accessoryInline", "accessoryCircular", "accessoryRectangular"],

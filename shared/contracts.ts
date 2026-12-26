@@ -55,7 +55,7 @@ export type OnboardingAnswers = {
   targetSessionMinutes: number;
   trainingLocation: 'commercialGym' | 'smallGym' | 'homeGym' | 'bodyweightOnly';
   equipmentIds?: string[];
-  /** How they heard about Upward, if they said. */
+  /** How they heard about Sevel, if they said. */
   referralSource?: string;
 };
 
@@ -180,7 +180,7 @@ export function validateOnboardingAnswers(value: unknown): OnboardingAnswers {
   if (!isBirthDate(birthDate)) throw new Error('Enter your birthday.');
   const age = ageFromBirthDate(birthDate);
   if (age < MIN_AGE_YEARS || age > 120) {
-    throw new Error(`You need to be at least ${MIN_AGE_YEARS} to use Upward.`);
+    throw new Error(`You need to be at least ${MIN_AGE_YEARS} to use Sevel.`);
   }
   if (!isPositiveNumber(heightCm) || heightCm > 300) {
     throw new Error('Enter your height.');
@@ -269,7 +269,7 @@ export function validateOnboardingAnswers(value: unknown): OnboardingAnswers {
   let validReferral: string | undefined;
   if (referralSource !== undefined) {
     if (typeof referralSource !== 'string' || referralSource.trim().length === 0 || referralSource.length > 40) {
-      throw new Error('How you heard about Upward is invalid.');
+      throw new Error('How you heard about Sevel is invalid.');
     }
     validReferral = referralSource.trim();
   }

@@ -1,5 +1,5 @@
 /**
- * Upward's Home Screen, StandBy and Lock Screen widgets (design: Widgets board, "04 · Widgets,
+ * Sevel's Home Screen, StandBy and Lock Screen widgets (design: Widgets board, "04 · Widgets,
  * final UI"). Registered with expo-widgets; app.json's expo-widgets plugin lists the same names.
  *
  * The layout below runs in the widget extension's isolated JavaScript runtime, not in the app:
@@ -148,7 +148,7 @@ const UpwardLayout = (props: UpwardWidgetProps, environment: WidgetEnvironment) 
   if (family === 'accessoryInline') {
     return (
       <Label
-        title={props.inline || 'Upward'}
+        title={props.inline || 'Sevel'}
         systemImage={props.state === 'ready' ? 'flame.fill' : 'arrow.up.right'}
         modifiers={[widgetURL(props.streakUrl || props.url), containerBackground('#00000000', 'widget')]}
       />
@@ -186,7 +186,7 @@ const UpwardLayout = (props: UpwardWidgetProps, environment: WidgetEnvironment) 
         ]}>
         <HStack spacing={5}>
           {picture('umark.png', 11, 11, WHITE)}
-          {caps(signedIn ? (plan ? plan.label : `${props.count} OF ${props.target} THIS WEEK`) : 'UPWARD', WHITE, [opacity(0.85)])}
+          {caps(signedIn ? (plan ? plan.label : `${props.count} OF ${props.target} THIS WEEK`) : 'SEVEL', WHITE, [opacity(0.85)])}
         </HStack>
         {text(signedIn ? (plan ? plan.name : props.streakChip) : props.message, 15, 'heavy', WHITE, [minimumScaleFactor(0.8)])}
         {signedIn ? text(plan ? plan.headline || plan.detail : props.weekLine, 12, 'regular', WHITE, [opacity(0.85)]) : null}
@@ -205,7 +205,7 @@ const UpwardLayout = (props: UpwardWidgetProps, environment: WidgetEnvironment) 
           widgetURL(props.url),
           containerBackground(gradient, 'widget'),
         ]}>
-        {family === 'systemSmall' ? picture('umark.png', 34, 34, WHITE) : picture('wordmark.png', 96, 26, WHITE)}
+        {family === 'systemSmall' ? picture('umark.png', 34, 34, WHITE) : picture('wordmark.png', 84, 27, WHITE)}
         <Spacer />
         <Text modifiers={[font({ size: family === 'systemSmall' ? 15 : 20, weight: 'bold' }), foregroundStyle(WHITE), lineLimit(3)]}>
           {props.message}
@@ -418,7 +418,7 @@ const UpwardLayout = (props: UpwardWidgetProps, environment: WidgetEnvironment) 
         containerBackground(gradient, 'widget'),
       ]}>
       <HStack>
-        {picture('wordmark.png', 78, 21, WHITE)}
+        {picture('wordmark.png', 66, 21, WHITE)}
         <Spacer />
         <HStack spacing={5} modifiers={[padding({ horizontal: 10 }), frame({ height: 26 }), background('#FFFFFF2E', shapes.capsule())]}>
           {props.state === 'ready' ? <Image systemName="flame.fill" size={11} color={WHITE} /> : null}
@@ -497,7 +497,7 @@ function initialProps(kind: UpwardWidgetProps['kind'], message: string): UpwardW
     status: 'onTrack',
     weekLine: '',
     chip: '',
-    inline: 'Open Upward',
+    inline: 'Open Sevel',
     week: [],
     nextLine: '',
     friends: [],
@@ -508,19 +508,19 @@ function initialProps(kind: UpwardWidgetProps['kind'], message: string): UpwardW
 export const upwardWidget = createWidget<UpwardWidgetProps>(
   'UpwardWidget',
   UpwardLayout,
-  initialProps('main', 'Open Upward to see your streak'),
+  initialProps('main', 'Open Sevel to see your streak'),
 );
 
 /** The weekly ring as a small widget, made for StandBy. */
 export const upwardWeekRingWidget = createWidget<UpwardWidgetProps>(
   'UpwardWeekRing',
   UpwardLayout,
-  initialProps('ring', 'Open Upward to see your week'),
+  initialProps('ring', 'Open Sevel to see your week'),
 );
 
 /** Lock Screen: inline (streak), circular (weekly ring with the U), rectangular (next workout). */
 export const upwardLockWidget = createWidget<UpwardWidgetProps>(
   'UpwardLock',
   UpwardLayout,
-  initialProps('lock', 'Open Upward'),
+  initialProps('lock', 'Open Sevel'),
 );

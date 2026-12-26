@@ -175,7 +175,7 @@ export default function AccountRoute() {
                   </View>
                 </View>
                 <Text style={styles.body} maxFontSizeMultiplier={1.3}>
-                  Confirm with your sign-in method to delete your Upward account and data. Manage any
+                  Confirm with your sign-in method to delete your Sevel account and data. Manage any
                   recurring subscription in the store separately.
                 </Text>
                 {profile?.onboarding?.status === 'complete' && (
@@ -192,7 +192,7 @@ export default function AccountRoute() {
                   )}
                   {apple && !appleAvailable && (
                     <Text style={styles.body}>
-                      To revoke Apple sign-in and delete this account, open Upward on iOS or the web.
+                      To revoke Apple sign-in and delete this account, open Sevel on iOS or the web.
                     </Text>
                   )}
                   {!apple && hasPassword && (

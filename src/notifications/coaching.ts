@@ -309,7 +309,7 @@ export function calibrationCandidate(input: {
     day,
     fireAt,
     'Calibration set today?',
-    `One all-out set on ${lift} helps Upward read your effort ratings better. Optional, and only on safe machine lifts.`,
+    `One all-out set on ${lift} helps Sevel read your effort ratings better. Optional, and only on safe machine lifts.`,
     '/workout',
     'Open workout',
   );

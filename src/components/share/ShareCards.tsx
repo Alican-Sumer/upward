@@ -5,9 +5,9 @@ import { Image, type ImageSourcePropType, StyleSheet, Text, View } from 'react-n
 
 import { type CardScene, DUO_SCENES, readScene } from './duoScenes';
 
-const LOGO = require('../../../assets/brand/upward-wordmark-white.png');
+const LOGO = require('../../../assets/brand/sevel-wordmark-white.png');
 // The wordmark's width over its height.
-const LOGO_RATIO = 1129 / 303;
+const LOGO_RATIO = 1129 / 359;
 
 /** Story-sized: 9 wide by 16 tall. */
 export const CARD_ASPECT = 16 / 9;

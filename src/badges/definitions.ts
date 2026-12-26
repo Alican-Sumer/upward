@@ -124,7 +124,7 @@ const ROWS: Row[] = [
   ['pr-10', 'prs', 10, 1, 'Climbing', 'Set 10 personal records', '10'],
   ['pr-25', 'prs', 25, 2, 'Record Breaker', 'Set 25 personal records', '25'],
   ['pr-50', 'prs', 50, 3, 'Limitless', 'Set 50 personal records', '50'],
-  ['pr-100', 'prs', 100, 3, 'Upward', 'Set 100 personal records', '100'],
+  ['pr-100', 'prs', 100, 3, 'Unstoppable', 'Set 100 personal records', '100'],
   ['pr-250', 'prs', 250, 4, 'Legend', 'Set 250 personal records', '250'],
 
   ['lift-60', 'heaviestKg', 60, 1, 'One Plate', 'Lift 60 kg (135 lb) in a set', '60'],

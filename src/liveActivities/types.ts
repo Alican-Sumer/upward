@@ -1,5 +1,5 @@
 /**
- * Props for Upward's Live Activities. The app works out everything (copy included); the layouts
+ * Props for Sevel's Live Activities. The app works out everything (copy included); the layouts
  * in workoutActivity.tsx / partyActivity.tsx run in an isolated widget runtime that can't import
  * app code, so they only read these. Keep them JSON-serializable and small: every update sends a
  * full copy to ActivityKit (4 KB limit).

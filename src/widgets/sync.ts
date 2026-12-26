@@ -15,7 +15,7 @@ type Loaded = {
 };
 
 /** Bump when a PNG in src/widgets/assets changes, so installed copies are replaced. */
-const IMAGES_VERSION = 1;
+const IMAGES_VERSION = 2;
 
 let loading: Promise<Loaded | null> | null = null;
 let lastSignature = '';

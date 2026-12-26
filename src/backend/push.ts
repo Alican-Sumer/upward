@@ -86,7 +86,7 @@ export const DEFAULT_PUSH_PREFS: PushPrefs = {
 
 /** Settings copy for each switch (from the Notifications design board). */
 export const PUSH_LABELS: Record<PushType | 'enabled', { label: string; detail: string }> = {
-  enabled: { label: 'Push notifications', detail: 'Master switch for Upward' },
+  enabled: { label: 'Push notifications', detail: 'Master switch for Sevel' },
   followRequests: { label: 'Follow requests', detail: 'And accepted requests' },
   newFollowers: { label: 'New followers', detail: 'Grouped within an hour' },
   comments: { label: 'Comments', detail: 'With inline reply' },

@@ -1,4 +1,4 @@
-// "We want you to try Upward for free": the first view of the paywall, right after the account
+// "We want you to try Sevel for free": the first view of the paywall, right after the account
 // is created. A phone showing a live workout, a glass suggestion card over it, and the trial
 // button, which opens the plans (see PaywallScreen in FinishScreens.tsx).
 
@@ -72,7 +72,7 @@ export function TrialScreen({
       <View style={styles.topBar}>{topBar}</View>
       <Animated.View style={titleRise}>
         <Text accessibilityRole="header" style={styles.title} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {freeTrial ? 'We want you to try Upward for free' : 'Get the most out of Upward'}
+          {freeTrial ? 'We want you to try Sevel for free' : 'Get the most out of Sevel'}
         </Text>
       </Animated.View>
 
@@ -80,7 +80,7 @@ export function TrialScreen({
         style={styles.stage}
         accessible
         accessibilityRole="image"
-        accessibilityLabel="Upward on a phone: a workout with every set logged, and a suggestion to add 2.5 kilograms next time."
+        accessibilityLabel="Sevel on a phone: a workout with every set logged, and a suggestion to add 2.5 kilograms next time."
         pointerEvents="none"
       >
         <Animated.View style={[styles.phone, phoneRise]}>

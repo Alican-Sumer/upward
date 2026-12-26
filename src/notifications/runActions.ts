@@ -48,7 +48,7 @@ export async function runIntent(
       case 'reply': {
         if (!uid) return fallback(intent.path);
         const me = await loadProfile(uid).catch(() => null);
-        await addComment(uid, me?.displayName || 'Upward member', intent.postId, intent.text);
+        await addComment(uid, me?.displayName || 'Sevel member', intent.postId, intent.text);
         return;
       }
       case 'muteFriend': {

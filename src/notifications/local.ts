@@ -1,4 +1,4 @@
-// expo-notifications, for everything Upward schedules on the device: categories (action
+// expo-notifications, for everything Sevel schedules on the device: categories (action
 // buttons), the foreground handler that swaps iOS banners for the in-app card, and scheduling
 // or cancelling local notifications by identifier prefix.
 

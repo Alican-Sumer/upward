@@ -34,7 +34,7 @@ export default function IndexRoute() {
   if (SPARK_PREVIEW) {
     return (
       <View style={[styles.screen, { backgroundColor: colors.background }]}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Upward Dev connected</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Sevel Dev connected</Text>
         <Text style={{ color: colors.text }}>{user.email}</Text>
         <Text style={[styles.detail, { color: colors.icon }]}>
           This preview uses live Firebase Auth and Firestore on Spark. Use the local emulator build for onboarding,

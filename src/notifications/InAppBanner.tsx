@@ -1,6 +1,6 @@
-// Upward's in-app banner: while the app is open it replaces the iOS banner. A white card that
+// Sevel's in-app banner: while the app is open it replaces the iOS banner. A white card that
 // drops in under the status bar with the sender's profile photo (their initial until it loads,
-// or when they have none; the Upward U tile when it isn't from a person), the title and body,
+// or when they have none; the Sevel S tile when it isn't from a person), the title and body,
 // and one action. It slides away after 4 seconds, on an upward swipe, or once tapped.
 
 import * as Haptics from 'expo-haptics';
@@ -16,7 +16,7 @@ import { fonts } from '../theme';
 import { useReducedMotion } from '../useReducedMotion';
 import type { Banner } from './foreground';
 
-const U_ICON = require('../../assets/brand/upward-u-white.png');
+const U_ICON = require('../../assets/brand/sevel-s-white.png');
 const BRAND = ['#0045F5', '#007BF5', '#12B5F5'] as const;
 export const BANNER_VISIBLE_MS = 4000;
 const HIDDEN_Y = -180;

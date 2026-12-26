@@ -15,7 +15,7 @@ export type PublicProfile = {
   followingCount: number;
   /** False on older profiles whose counts haven't been filled in (see recountFollows). */
   hasCounts: boolean;
-  /** When they joined Upward (the profile's createdAt); null if unknown. */
+  /** When they joined Sevel (the profile's createdAt); null if unknown. */
   joinedAt: Date | null;
   /** Total XP, kept by the server (functions/src/xp.ts). 0 when not counted yet. */
   xp: number;

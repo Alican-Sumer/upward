@@ -24,7 +24,7 @@ export function TermsAgreement({ accepted, onToggle, tone = 'surface' }: Props) 
     <HapticPressable
       accessibilityRole="checkbox"
       accessibilityState={{ checked: accepted }}
-      accessibilityLabel="I agree to the Terms of Use and Privacy Policy. Upward has zero tolerance for objectionable content or abusive users."
+      accessibilityLabel="I agree to the Terms of Use and Privacy Policy. Sevel has zero tolerance for objectionable content or abusive users."
       onPress={() => onToggle(!accepted)}
       style={styles.row}
     >
@@ -56,7 +56,7 @@ export function TermsAgreement({ accepted, onToggle, tone = 'surface' }: Props) 
         ]}
         maxFontSizeMultiplier={1.2}
       >
-        I agree to the Terms of Use and Privacy Policy. Upward has zero tolerance for objectionable
+        I agree to the Terms of Use and Privacy Policy. Sevel has zero tolerance for objectionable
         content or abusive users.
       </Text>
     </HapticPressable>

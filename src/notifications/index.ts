@@ -1,4 +1,4 @@
-// Upward's notifications on the device. What other code uses:
+// Sevel's notifications on the device. What other code uses:
 // - scheduleRestOver / cancelRestOver / addRestOverActionListener (the workout screen)
 // - notifyImportFinished (after importWorkoutsFromCsv)
 // - setWorkoutActive (optional: the banner queue already follows src/badges/gate.ts)

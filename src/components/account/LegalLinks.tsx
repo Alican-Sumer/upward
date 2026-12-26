@@ -6,7 +6,7 @@ import { useTheme } from '../providers/ThemeProvider';
 const privacy = process.env.EXPO_PUBLIC_PRIVACY_URL;
 const terms = process.env.EXPO_PUBLIC_TERMS_URL;
 const supportUrl = process.env.EXPO_PUBLIC_SUPPORT_URL;
-const supportEmail = process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || 'support@upward.app';
+const supportEmail = process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || 'support@sevel.app';
 
 export function LegalLinks({
   color,

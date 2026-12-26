@@ -303,7 +303,7 @@ export default function FriendsRoute() {
                   <PersonRow
                     key={blockedUid}
                     uid={blockedUid}
-                    name={names[blockedUid] ?? 'Upward member'}
+                    name={names[blockedUid] ?? 'Sevel member'}
                     detail="Blocked"
                     busy={busy === blockedUid}
                     secondary={{

@@ -86,7 +86,7 @@ const VISIBILITY: { value: Visibility; label: string; detail: string }[] = [
   {
     value: 'public',
     label: 'Everyone',
-    detail: 'Any Upward member can see your workouts',
+    detail: 'Any Sevel member can see your workouts',
   },
 ];
 
@@ -225,7 +225,7 @@ export default function SettingsRoute() {
           </HapticPressable>
 
           <Text style={[styles.sectionTitle, styles.sectionSpaced]}>Appearance</Text>
-          <Text style={styles.sectionDescription}>Choose how Upward looks on this device.</Text>
+          <Text style={styles.sectionDescription}>Choose how Sevel looks on this device.</Text>
 
           <View style={styles.options} accessibilityRole="radiogroup">
             {OPTIONS.map(({ value, label, detail }) => {
@@ -513,7 +513,7 @@ function HealthSection() {
           <View style={styles.optionCopy}>
             <Text style={styles.optionTitle}>Sleep</Text>
             <Text style={styles.optionDetail}>
-              {`To change access, open the Health app, tap your picture, then Apps → Upward.`}
+              {`To change access, open the Health app, tap your picture, then Apps → Sevel.`}
             </Text>
           </View>
         </View>
@@ -726,7 +726,7 @@ function NotificationsSection({ social }: { social: boolean }) {
           {denied && (
             <View style={[styles.option, styles.notice]} accessibilityRole="alert">
               <View style={styles.optionCopy}>
-                <Text style={styles.optionTitle}>Notifications are off for Upward</Text>
+                <Text style={styles.optionTitle}>Notifications are off for Sevel</Text>
                 <Text style={styles.optionDetail}>
                   {Platform.OS === 'ios'
                     ? 'Turn on notifications in iOS Settings to hear from friends.'

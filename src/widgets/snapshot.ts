@@ -176,7 +176,7 @@ export function routineDetail(exercises: readonly { sets: number }[]) {
 }
 
 /**
- * The routine to do next. Upward has no routine-per-day plan, so this is the member's rotation:
+ * The routine to do next. Sevel has no routine-per-day plan, so this is the member's rotation:
  * the routine they did least recently (never-done ones first, in their order). With no routines
  * of their own, it repeats their last workout. Null when there's nothing to offer.
  */
@@ -321,7 +321,7 @@ function signedOutProps(input: Pick<WidgetInput, 'images'>, message: string): Up
 
 /** What the widgets show before any account is known, and after signing out. */
 export function signedOutSnapshot(images = ''): UpwardWidgetProps {
-  return signedOutProps({ images }, 'Sign in to Upward');
+  return signedOutProps({ images }, 'Sign in to Sevel');
 }
 
 function friendsOf(friends: readonly WidgetFriendInput[]): WidgetFriend[] {
@@ -341,9 +341,9 @@ function friendsOf(friends: readonly WidgetFriendInput[]): WidgetFriend[] {
 
 /** The widgets' props as of `date`. `withFriends: false` for entries past the presence's life. */
 export function buildSnapshot(input: WidgetInput, date: Date, withFriends = true): UpwardWidgetProps {
-  if (input.account === 'signedOut') return signedOutProps(input, 'Sign in to Upward');
+  if (input.account === 'signedOut') return signedOutProps(input, 'Sign in to Sevel');
   if (input.account === 'loading') {
-    return { ...signedOutProps(input, 'Open Upward to see your streak'), state: 'loading' };
+    return { ...signedOutProps(input, 'Open Sevel to see your streak'), state: 'loading' };
   }
 
   const today = localDayKey(date);

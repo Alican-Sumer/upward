@@ -53,7 +53,7 @@ function input(overrides: Partial<WidgetInput> = {}): WidgetInput {
 describe('widget states', () => {
   it('asks to sign in when signed out, with nothing from any account', () => {
     const props = buildSnapshot(input({ account: 'signedOut', workouts: [workout(21)] }), at(22));
-    expect(props).toMatchObject({ state: 'signedOut', message: 'Sign in to Upward', streak: 0, plan: null, pr: null });
+    expect(props).toMatchObject({ state: 'signedOut', message: 'Sign in to Sevel', streak: 0, plan: null, pr: null });
     expect(props.week).toEqual([]);
     expect(props.friends).toEqual([]);
     expect(signedOutSnapshot().state).toBe('signedOut');

@@ -8,8 +8,8 @@ import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
 import { MAX_FONT_SCALE, PrimaryButton } from './parts';
 
-const WORDMARK = require('../../../assets/brand/upward-wordmark-white.png');
-const WORDMARK_RATIO = 1129 / 303;
+const WORDMARK = require('../../../assets/brand/sevel-wordmark-white.png');
+const WORDMARK_RATIO = 1129 / 359;
 
 // Light streaks drifting up the screen: [x as a share of the width, size, seconds, delay].
 const STREAKS: [number, number, number, number][] = [
@@ -75,7 +75,7 @@ export function StartScreen({ onStart, onLogIn }: { onStart: () => void; onLogIn
             contentFit="contain"
             accessible
             accessibilityRole="image"
-            accessibilityLabel="Upward"
+            accessibilityLabel="Sevel"
           />
         </Animated.View>
         <Animated.Text

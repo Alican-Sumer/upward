@@ -66,6 +66,7 @@ import {
   WORKOUT_STYLES,
 } from '../../onboarding/answers';
 import { HEALTH_SOURCE, requestHealthProfile, type HealthProfile } from '../../onboarding/health';
+import { HEALTH_ENABLED } from '../../onboarding/healthFlag';
 import { enableWorkoutPreviews } from '../../onboarding/notifications';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
@@ -93,7 +94,7 @@ type HealthField = keyof HealthProfile;
 const HEALTH_FIELDS: HealthField[] = ['gender', 'birthday', 'weightKg', 'heightCm'];
 
 // The questions, in order. The last stretch gets the "almost done" bar.
-const QUESTIONS = [
+const ALL_QUESTIONS = [
   'goal',
   'experience',
   'style',
@@ -112,7 +113,11 @@ const QUESTIONS = [
   'notifications',
   'referral',
 ] as const;
-type Question = (typeof QUESTIONS)[number];
+type Question = (typeof ALL_QUESTIONS)[number];
+// The Health step stays out of the flow until the full integration ships (see healthFlag).
+const QUESTIONS: readonly Question[] = HEALTH_ENABLED
+  ? ALL_QUESTIONS
+  : ALL_QUESTIONS.filter((question) => question !== 'health');
 // Two intro slides (no question) play between Start and the first question.
 type Step =
   | 'start'
@@ -125,7 +130,7 @@ type Step =
   | 'program'
   | 'account';
 
-const U_ICON = require('../../../assets/brand/upward-u-white.png');
+const U_ICON = require('../../../assets/brand/sevel-s-white.png');
 
 const ALMOST_DONE_FROM = QUESTIONS.indexOf('schedule');
 const ALMOST_DONE_TOTAL = QUESTIONS.length - ALMOST_DONE_FROM;
@@ -694,7 +699,7 @@ function questionContent({
               subtitle={
                 fixingUsername
                   ? 'Someone just took that one. Pick another to finish.'
-                  : 'Friends find you by it, and it’s your name on Upward. You can change both later.'
+                  : 'Friends find you by it, and it’s your name on Sevel. You can change both later.'
               }
             />
             <View style={styles.nameField}>
@@ -717,7 +722,7 @@ function questionContent({
             <HealthAppIcon />
             <StepTitle
               title={`Connect ${HEALTH_SOURCE}`}
-              subtitle={`Upward can read your sex, birthday, height, weight and sleep from ${HEALTH_SOURCE} to set things up faster and adjust your targets.`}
+              subtitle={`Sevel can read your sex, birthday, height, weight and sleep from ${HEALTH_SOURCE} to set things up faster and adjust your targets.`}
             />
           </View>
         ),
@@ -954,7 +959,7 @@ function questionContent({
         ),
         content: (
           <>
-            <StepTitle title="How did you hear about Upward?" />
+            <StepTitle title="How did you hear about Sevel?" />
             <Options>
               {REFERRALS.map((source) => (
                 <OptionCard
@@ -1330,7 +1335,7 @@ function NotificationPreview({ answers, set }: { answers: Answers; set: (patch: 
         <View style={styles.notificationCopy}>
           <View style={styles.notificationTop}>
             <Text style={styles.notificationApp} maxFontSizeMultiplier={1}>
-              UPWARD
+              SEVEL
             </Text>
             <Text style={styles.notificationWhen} maxFontSizeMultiplier={1}>
               now

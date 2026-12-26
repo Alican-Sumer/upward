@@ -41,7 +41,7 @@ describe('banner content', () => {
     expect(b?.path).toBe('/friends?tab=requests');
   });
 
-  it('Upward’s own alerts use the U tile', () => {
+  it('Sevel’s own alerts use the S tile', () => {
     const b = bannerFor(
       { id: 'n2', title: 'Week done', body: '3 of 3.', data: { kind: 'weekDone', path: '/profile?focus=week', actionLabel: 'See week' } },
       toPath,

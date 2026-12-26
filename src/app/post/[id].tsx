@@ -89,7 +89,7 @@ export default function PostRoute() {
   const styles = useThemedStyles(createStyles);
   const { user, profile } = useAuth();
   const uid = user?.uid ?? '';
-  const myName = profile?.displayName || user?.displayName || 'Upward member';
+  const myName = profile?.displayName || user?.displayName || 'Sevel member';
 
   const [post, setPost] = useState<Post | null | undefined>(undefined);
   const [comments, setComments] = useState<{ list: Comment[]; at: number } | null>(null);

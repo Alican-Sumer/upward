@@ -331,7 +331,7 @@ export const WorkoutActivity = createLiveActivity<WorkoutActivityProps>('Workout
       <>
         {header(props.label, SKY, countUp(props.startedAt, 30, 110, WHITE, 'black'))}
         <Text modifiers={[font({ size: 13 }), foregroundStyle(W72), lineLimit(2)]}>
-          Still training? Open Upward to finish or keep going.
+          Still training? Open Sevel to finish or keep going.
         </Text>
       </>,
       NAVY,

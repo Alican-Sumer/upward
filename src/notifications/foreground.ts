@@ -1,4 +1,4 @@
-// While the app is open, iOS banners are replaced by Upward's own white card (InAppBanner).
+// While the app is open, iOS banners are replaced by Sevel's own white card (InAppBanner).
 // This module decides what a notification looks like as a banner and whether it shows now:
 // "During a workout only rest-over and party alerts show; the rest wait." Pure.
 
@@ -12,7 +12,7 @@ export type Banner = {
   title: string;
   body: string;
   /**
-   * A person's initial on a colour, or null for the Upward tile. `uid` is who it's from, so the
+   * A person's initial on a colour, or null for the Sevel tile. `uid` is who it's from, so the
    * banner can show their real profile photo over the initial once it's loaded.
    */
   avatar: { initial: string; color: string; uid: string | null } | null;

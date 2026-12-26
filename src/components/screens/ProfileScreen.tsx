@@ -78,7 +78,7 @@ export function ProfileScreen() {
   const created = user?.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
   const joined = created
     ? `Joined ${created.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`
-    : 'New to Upward';
+    : 'New to Sevel';
   const handle = typeof profile?.handle === 'string' && profile.handle ? profile.handle : null;
   const workouts = summary?.count ?? 0;
   const trainedDays = summary?.days ?? new Set<string>();

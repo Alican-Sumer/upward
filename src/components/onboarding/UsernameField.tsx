@@ -74,7 +74,7 @@ export function UsernameField({
   const [focused, setFocused] = useState(false);
   const bad = status === 'invalid' || status === 'taken' || status === 'blocked';
 
-  let hint = 'Letters, numbers and underscores. It’s your name on Upward too.';
+  let hint = 'Letters, numbers and underscores. It’s your name on Sevel too.';
   if (status === 'invalid') hint = HANDLE_FORMAT_MESSAGE;
   else if (status === 'blocked') hint = BLOCKED_HANDLE_MESSAGE;
   else if (status === 'taken') hint = HANDLE_TAKEN_MESSAGE;
