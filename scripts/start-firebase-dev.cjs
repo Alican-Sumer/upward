@@ -13,7 +13,7 @@ try {
   const spark = target === 'spark';
   if (spark && (config.EXPO_PUBLIC_FIREBASE_PROJECT_ID !== 'upward-dev-1259d' ||
     config.EXPO_PUBLIC_USE_FIREBASE_EMULATORS !== 'false')) {
-    throw new Error('Set .env.local to the Upward Dev Web SDK configuration with Firebase emulators disabled.');
+    throw new Error('Set .env.local to the Sevel Dev Web SDK configuration with Firebase emulators disabled.');
   }
   if (!spark && (config.EXPO_PUBLIC_FIREBASE_PROJECT_ID !== 'demo-upward' ||
     config.EXPO_PUBLIC_USE_FIREBASE_EMULATORS !== 'true')) {

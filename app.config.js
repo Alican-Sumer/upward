@@ -10,18 +10,18 @@ function requireProductionConfiguration() {
     throw new Error('Spark preview is for development builds only.');
   }
   const firebaseProject = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
-  if (!firebaseProject || firebaseProject.startsWith('demo-') ||
+  if (!firebaseProject || firebaseProject.startsWith('demo-') || firebaseProject === 'upward-dev-1259d' ||
       process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATORS !== 'false') {
-    throw new Error('Production must explicitly use an Upward cloud Firebase project.');
+    throw new Error('Production must explicitly use a dedicated Sevel Firebase project.');
   }
   if (process.env.EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY ||
       [process.env.EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY, process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_API_KEY]
         .some((key) => key?.trim().startsWith('test_'))) {
     throw new Error('Remove Test Store credentials from the production environment.');
   }
-  for (const name of ['EXPO_PUBLIC_PRIVACY_URL', 'EXPO_PUBLIC_TERMS_URL']) {
+  for (const name of ['EXPO_PUBLIC_PRIVACY_URL', 'EXPO_PUBLIC_TERMS_URL', 'EXPO_PUBLIC_SUPPORT_URL']) {
     if (!process.env[name]?.startsWith('https://')) {
-      throw new Error(`Set ${name} to the published Upward HTTPS page before building production.`);
+      throw new Error(`Set ${name} to the published Sevel HTTPS page before building production.`);
     }
   }
 }

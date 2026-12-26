@@ -1,6 +1,6 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 
 import {
@@ -237,11 +237,19 @@ export const completeOnboarding = callable('completeOnboarding', async (request)
 async function deleteSocialData(uid: string) {
   const posts = await db.collection('posts').where('ownerUid', '==', uid).get();
   for (const post of posts.docs) await db.recursiveDelete(post.ref);
-  // Parties it led go; in anyone else's, it has left.
+  // Remove the member's identity and progress from parties other people still use.
   const parties = await db.collection('parties').where('memberUids', 'array-contains', uid).get();
   for (const party of parties.docs) {
     if (party.get('leaderUid') === uid) await db.recursiveDelete(party.ref);
-    else await party.ref.collection('members').doc(uid).set({ state: 'left' }, { merge: true });
+    else {
+      const batch = db.batch();
+      batch.update(party.ref,
+        'memberUids', FieldValue.arrayRemove(uid),
+        new FieldPath('names', uid), FieldValue.delete(),
+        'updatedAt', FieldValue.serverTimestamp());
+      batch.delete(party.ref.collection('members').doc(uid));
+      await batch.commit();
+    }
   }
   const [following, followers] = await Promise.all([
     db.collection('follows').where('followerUid', '==', uid).get(),
@@ -288,9 +296,10 @@ export const deleteAccount = callable('deleteAccount', async (request) => {
   await deletionRef.set({ requestedAt: FieldValue.serverTimestamp() });
   await db.recursiveDelete(db.doc(`users/${uid}`));
   await db.doc(`revenuecatCustomers/${uid}`).delete();
+  await db.doc(`imageChecks/${uid}`).delete();
   await deleteSocialData(uid);
 
-  // Billing event retention is governed by the store and Upward's published retention policy.
+  // Billing event retention is governed by the store and Sevel's published retention policy.
   // Keep the deletion marker past the lifetime of already-issued ID tokens.
   try {
     await auth.deleteUser(uid);

@@ -49,12 +49,12 @@ function useRise(delay: number) {
 
 export function TrialScreen({
   onTry,
-  freeTrial = true,
+  freeTrial = false,
   busy,
   topBar,
 }: {
   onTry: () => void;
-  /** False once the store says the plan has no free trial: the copy then drops "free". */
+  /** True when the store confirms a free trial for this account. */
   freeTrial?: boolean;
   busy?: boolean;
   /** Optional controls for the top right, e.g. the testing skip. */

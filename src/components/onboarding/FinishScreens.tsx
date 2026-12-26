@@ -23,7 +23,7 @@ import { LegalLinks } from '../account/LegalLinks';
 import { TermsAgreement } from '../account/TermsAgreement';
 import { CheckIcon } from '../common/icons';
 import { PAYWALL_SKIP_ALLOWED, useAuth } from '../providers/AuthProvider';
-import { getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
+import { getEligibleTrialProducts, getOfferingForAccount, purchaseForAccount, restoreForAccount } from '../../backend/revenuecat';
 import { type Answers, LOCATIONS, type Program, WEEKDAYS } from '../../onboarding/answers';
 import { fonts } from '../../theme';
 import { useReducedMotion } from '../../useReducedMotion';
@@ -788,9 +788,6 @@ const FEATURES = [
   'PRs, streaks and your complete history',
 ];
 
-// Shown until the store's real prices load, and in builds without subscriptions set up.
-const FALLBACK_PRICES: Record<Plan, string> = { yearly: '$29.99', monthly: '$4.99' };
-
 const PURCHASE_PENDING =
   'Your purchase went through. Access can take a moment to arrive; tap Check access to refresh.';
 
@@ -798,7 +795,8 @@ function cancelled(error: unknown) {
   return typeof error === 'object' && error !== null && 'userCancelled' in error && error.userCancelled === true;
 }
 
-function trialText(item: PurchasesPackage | undefined) {
+function trialText(item: PurchasesPackage | undefined, eligibleProducts: string[]) {
+  if (!item || !eligibleProducts.includes(item.product.identifier)) return null;
   const intro = item?.product.introPrice;
   if (!intro || intro.price !== 0) return null;
   const unit = intro.periodUnit.toLowerCase();
@@ -818,6 +816,7 @@ export function PaywallScreen() {
   const [stage, setStage] = useState<'trial' | 'plans'>('trial');
   const [plan, setPlan] = useState<Plan>('yearly');
   const [packages, setPackages] = useState<Partial<Record<Plan, PurchasesPackage>>>({});
+  const [eligibleProducts, setEligibleProducts] = useState<string[]>([]);
   const web = Platform.OS === 'web';
   const [loading, setLoading] = useState(!web && !!user);
   const [busy, setBusy] = useState<'buy' | 'restore' | 'refresh' | null>(null);
@@ -828,17 +827,22 @@ export function PaywallScreen() {
     if (!user || web) return;
     let active = true;
     getOfferingForAccount(user.uid)
-      .then((offerings) => {
+      .then(async (offerings) => {
         if (!active) return;
         const current = offerings.current;
         if (!current) {
           setError('Subscription plans aren’t set up in RevenueCat yet.');
           return;
         }
-        setPackages({
-          yearly: current.annual ?? undefined,
-          monthly: current.monthly ?? undefined,
-        });
+        const yearly = current.annual ?? undefined;
+        const monthly = current.monthly ?? undefined;
+        const trialIds = [yearly, monthly].flatMap((item) =>
+          item?.product.introPrice?.price === 0 ? [item.product.identifier] : []);
+        const eligible = await getEligibleTrialProducts(user.uid, trialIds).catch(() => []);
+        if (!active) return;
+        setEligibleProducts(eligible);
+        setPackages({ yearly, monthly });
+        if (!yearly && monthly) setPlan('monthly');
       })
       .catch((loadError: unknown) => {
         if (active) {
@@ -854,8 +858,7 @@ export function PaywallScreen() {
   }, [user, web]);
 
   const selected = packages[plan];
-  const price = (which: Plan) => packages[which]?.product.priceString ?? FALLBACK_PRICES[which];
-  const trial = trialText(selected);
+  const trial = trialText(selected, eligibleProducts);
 
   const buy = async () => {
     if (!user || busy) return;
@@ -930,14 +933,13 @@ export function PaywallScreen() {
   ) : null;
 
   if (stage === 'trial') {
-    // Only drop the "free" wording once the store has said the yearly plan has no free trial.
     const yearly = packages.yearly;
     return (
       <TrialScreen
-        freeTrial={!yearly || trialText(yearly) !== null}
+        freeTrial={trialText(yearly, eligibleProducts) !== null}
         topBar={skip}
         onTry={() => {
-          setPlan('yearly');
+          setPlan(packages.monthly && !yearly ? 'monthly' : 'yearly');
           setStage('plans');
         }}
       />
@@ -972,23 +974,26 @@ export function PaywallScreen() {
         </Rise>
         <Rise index={2}>
           <View style={pay_styles.plans} accessibilityRole="radiogroup">
-            <PlanCard
-              title="Yearly"
-              price={price('yearly')}
-              per="/yr"
-              note={trialText(packages.yearly) ?? 'Best value'}
-              badge="SAVE 50%"
-              selected={plan === 'yearly'}
-              onPress={() => setPlan('yearly')}
-            />
-            <PlanCard
-              title="Monthly"
-              price={price('monthly')}
-              per="/mo"
-              note={trialText(packages.monthly) ?? 'Billed monthly'}
-              selected={plan === 'monthly'}
-              onPress={() => setPlan('monthly')}
-            />
+            {packages.yearly && (
+              <PlanCard
+                title="Yearly"
+                price={packages.yearly.product.priceString}
+                per="/yr"
+                note={trialText(packages.yearly, eligibleProducts) ?? 'Billed yearly'}
+                selected={plan === 'yearly'}
+                onPress={() => setPlan('yearly')}
+              />
+            )}
+            {packages.monthly && (
+              <PlanCard
+                title="Monthly"
+                price={packages.monthly.product.priceString}
+                per="/mo"
+                note={trialText(packages.monthly, eligibleProducts) ?? 'Billed monthly'}
+                selected={plan === 'monthly'}
+                onPress={() => setPlan('monthly')}
+              />
+            )}
           </View>
           {loading ? <ActivityIndicator color="#FFFFFF" style={pay_styles.loading} /> : null}
           {error ? (
@@ -1004,17 +1009,19 @@ export function PaywallScreen() {
           label={trial ? 'Start Free Trial' : 'Join Plan'}
           onPress={buy}
           busy={busy === 'buy'}
-          disabled={loading || (busy !== null && busy !== 'buy')}
+          disabled={loading || !selected || (busy !== null && busy !== 'buy')}
         />
         <View style={pay_styles.links}>
           <TextButton label="Restore purchases" onPress={restore} />
           <TextButton label={pending ? 'Check access' : 'Already subscribed?'} onPress={checkAccess} />
         </View>
-        <Text style={pay_styles.legal} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {trial ? `${trial}, then ` : ''}
-          {plan === 'yearly' ? `${price('yearly')} a year` : `${price('monthly')} a month`}. Renews
-          automatically. Cancel anytime in your store settings.
-        </Text>
+        {selected && (
+          <Text style={pay_styles.legal} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {trial ? `${trial}, then ` : ''}
+            {selected.product.priceString} {plan === 'yearly' ? 'a year' : 'a month'}. Renews
+            automatically. Cancel anytime in your store settings.
+          </Text>
+        )}
         <View style={pay_styles.legalLinks}>
           <LegalLinks color="rgba(255, 255, 255, 0.85)" />
         </View>
@@ -1028,7 +1035,6 @@ function PlanCard({
   price,
   per,
   note,
-  badge,
   selected,
   onPress,
 }: {
@@ -1036,7 +1042,6 @@ function PlanCard({
   price: string;
   per: string;
   note: string;
-  badge?: string;
   selected: boolean;
   onPress: () => void;
 }) {
@@ -1044,22 +1049,14 @@ function PlanCard({
     <HapticPressable
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${title}, ${price} ${per === '/yr' ? 'per year' : 'per month'}${badge ? `, ${badge.toLowerCase()}` : ''}`}
+      accessibilityLabel={`${title}, ${price} ${per === '/yr' ? 'per year' : 'per month'}`}
       onPress={onPress}
       style={({ pressed }) => [
         pay_styles.plan,
-        badge && pay_styles.planDeal,
         selected && pay_styles.planOn,
         pressed && pay_styles.planPressed,
       ]}
     >
-      {badge && (
-        <View style={pay_styles.badge}>
-          <Text style={pay_styles.badgeText} maxFontSizeMultiplier={1}>
-            {badge}
-          </Text>
-        </View>
-      )}
       <View style={[pay_styles.radio, selected && pay_styles.radioOn]}>
         {selected && <View style={pay_styles.radioDot} />}
       </View>
@@ -1114,21 +1111,8 @@ const pay_styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.3)',
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
   },
-  // The discount border: the yearly deal is always ringed, selected or not.
-  planDeal: { borderWidth: 2.5, borderColor: '#3BE38B' },
   planOn: { backgroundColor: '#FFFFFF', boxShadow: '0 12px 30px rgba(0, 30, 120, 0.3)' },
   planPressed: { transform: [{ scale: 0.98 }] },
-  badge: {
-    position: 'absolute',
-    top: -12,
-    right: 18,
-    height: 24,
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: '#3BE38B',
-  },
-  badgeText: { fontFamily: fonts.semiBold, fontSize: 11.5, letterSpacing: 0.8, color: '#06381E' },
   radio: {
     width: 24,
     height: 24,

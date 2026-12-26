@@ -7,7 +7,7 @@ if (profile && platform) {
   const { exp } = getConfig(process.cwd());
   const id = platform === 'ios' ? exp.ios?.bundleIdentifier : exp.android?.package;
   if (!id || !exp.extra?.eas?.projectId) {
-    throw new Error('Set the signed Upward app identifier and UPWARD_EAS_PROJECT_ID in this EAS environment.');
+    throw new Error('Set the signed Sevel app identifier and UPWARD_EAS_PROJECT_ID in this EAS environment.');
   }
   if (profile === 'production') {
     const required = [

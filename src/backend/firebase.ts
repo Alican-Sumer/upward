@@ -78,10 +78,10 @@ function readFirebaseConfig(): FirebaseOptions {
   }
   if (SPARK_PREVIEW && (usesEmulators || required.projectId !== 'upward-dev-1259d'
     || process.env.EXPO_PUBLIC_UPWARD_ENV !== 'development')) {
-    throw new FirebaseConfigurationError('Spark preview requires the Upward Dev cloud project and development mode.');
+    throw new FirebaseConfigurationError('Spark preview requires the Sevel Dev cloud project and development mode.');
   }
   if (usesEmulators !== !!required.projectId?.startsWith('demo-')) {
-    throw new FirebaseConfigurationError('Use a demo Firebase project for emulators and an Upward cloud project for live services.');
+    throw new FirebaseConfigurationError('Use a demo Firebase project for emulators and a Sevel cloud project for live services.');
   }
 
   return {

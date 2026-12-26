@@ -638,6 +638,7 @@ describe('Deleting an account', () => {
     const eveParty = await party.createParty({ uid: eve.uid, name: eve.name }, [{ uid: ana.uid, name: ana.name }]);
     as(ana);
     await social.setKudos(ana.uid, `${eve.uid}_e-${run}`, true);
+    const survivingParty = await party.createParty({ uid: ana.uid, name: ana.name }, [{ uid: eve.uid, name: eve.name }]);
 
     await httpsCallable(eve.functions, 'deleteAccount', { timeout: 60_000 })({ confirmation: true });
 
@@ -646,5 +647,9 @@ describe('Deleting an account', () => {
     expect(await gone(ana.db, `follows/${ana.uid}_${eve.uid}`)).toBe(true);
     expect(await gone(ana.db, `posts/${eve.uid}_e-${run}`)).toBe(true);
     expect(await gone(ana.db, `parties/${eveParty}`)).toBe(true);
+    const surviving = await getDoc(doc(ana.db, 'parties', survivingParty));
+    expect(surviving.get('memberUids')).toEqual([ana.uid]);
+    expect(surviving.get('names')).toEqual({ [ana.uid]: ana.name });
+    expect(await gone(ana.db, `parties/${survivingParty}/members/${eve.uid}`)).toBe(true);
   }, 60_000);
 });

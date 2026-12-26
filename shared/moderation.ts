@@ -5,7 +5,9 @@
 // Built on `obscenity`'s English list (profanity, sexual terms and slurs, with look-alike
 // spellings such as "sh1t" or "fvck"), plus a few terms most apps also block.
 
-import {
+// Use the CommonJS entry directly. The package's ESM wrapper expects a default export
+// that Metro cannot resolve from its CommonJS module in web bundles.
+const {
   DataSet,
   RegExpMatcher,
   TextCensor,
@@ -13,7 +15,7 @@ import {
   englishDataset,
   englishRecommendedTransformers,
   pattern,
-} from 'obscenity';
+} = require('obscenity') as typeof import('obscenity');
 
 export const BLOCKED_TEXT_MESSAGE = 'Please keep it friendly. That has words we don’t allow.';
 export const BLOCKED_NAME_MESSAGE = 'That name has words we don’t allow. Please choose another.';
@@ -51,7 +53,7 @@ const EXACT_CODES = /(^|[^a-z0-9])(kkk|1488|88 ?14)(?![a-z0-9])/i;
 /** Ordinary words the English list would otherwise flag. */
 const ALLOWED_TERMS = ['shiitake', 'penistone', 'cumin', 'cum laude', 'retardant', 'wankel'];
 
-let cached: RegExpMatcher | null = null;
+let cached: InstanceType<typeof RegExpMatcher> | null = null;
 function matcher() {
   if (cached) return cached;
   const dataset = new DataSet<{ originalWord: string }>().addAll(englishDataset);
