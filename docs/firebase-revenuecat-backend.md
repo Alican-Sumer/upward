@@ -162,7 +162,7 @@ All callable functions require Firebase Authentication. Use standard callable er
    firebase functions:kits:install --package @revenuecat/firestore-revenuecat-purchases --project <project-id>
    ```
 
-   Set `LOCATION` and `FUNCTION_DEFAULT_REGION` to `us-east4`, set `SET_CUSTOM_CLAIMS` to `ENABLED`, and use separate private collections such as `revenuecatCustomers/{app_user_id}` and `revenuecatEvents`. Generate the shared secret in the RevenueCat Firebase integration; enter it through the CLI/Secret Manager flow only, never in source control or `.env`.
+   Set `LOCATION` and `FUNCTION_DEFAULT_REGION` to `us-east4`, set `SET_CUSTOM_CLAIMS` to `ENABLED`, and use separate private collections such as `revenuecatCustomers` and `revenuecatEvents`. Generate the shared secret in the RevenueCat Firebase integration; enter it through the CLI/Secret Manager flow only, never in source control or `.env`.
 5. Deploy the kit, copy its HTTPS handler URL into the RevenueCat Firebase webhook configuration, and verify a sandbox purchase updates the Firebase Auth `revenueCatEntitlements` claim.
 6. Use an Expo development build for real RevenueCat store purchases. The Firebase Firestore emulator tests also need a compatible local Java runtime; the repository's current Firebase CLI requires JDK 25 or later. Java is not a runtime dependency of the app or deployed Firebase backend.
 
