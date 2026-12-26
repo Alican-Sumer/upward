@@ -423,6 +423,16 @@ export async function blockUser(myUid: string, theirUid: string) {
       blockedUid: theirUid,
       createdAt: serverTimestamp(),
     });
+    // Notify moderation durably and idempotently in the same atomic batch (Guideline 1.2).
+    batch.set(doc(db(), 'reports', `block_${myUid}_${theirUid}`), {
+      reporterUid: myUid,
+      targetUid: theirUid,
+      kind: 'user',
+      targetId: theirUid,
+      reason: 'harassment',
+      detail: 'Auto-created when the user blocked this account.',
+      createdAt: serverTimestamp(),
+    });
     for (const ref of follows) batch.delete(ref);
     try {
       await batch.commit();

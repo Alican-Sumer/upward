@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from '../components/common/icons';
+import { LegalLinks } from '../components/account/LegalLinks';
 import { HapticPressable } from '../components/common/HapticPressable';
 import { useTheme, useThemedStyles } from '../components/providers/ThemeProvider';
 import {
@@ -432,6 +433,10 @@ export default function SettingsRoute() {
               <Text style={styles.optionDetail}>A preview: nothing you pick is saved</Text>
             </View>
           </HapticPressable>
+
+          <View style={styles.legalLinks}>
+            <LegalLinks color={colors.icon} />
+          </View>
         </ScrollView>
       </BlurTargetView>
       <ConfirmDialog
@@ -1081,6 +1086,7 @@ function createStyles(colors: ThemeColors) {
     },
     headerSpacer: { width: 42 },
     sectionSpaced: { marginTop: 34 },
+    legalLinks: { marginTop: 8, paddingHorizontal: 4, alignItems: 'center' },
     sectionTitle: {
       fontFamily: fonts.semiBold,
       fontSize: 26,

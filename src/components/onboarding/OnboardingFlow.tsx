@@ -722,10 +722,7 @@ function questionContent({
           </View>
         ),
         footer: (
-          <>
-            <PrimaryButton label={`Connect ${HEALTH_SOURCE}`} onPress={onHealth} />
-            <TextButton label="Not now" onPress={next} />
-          </>
+          <PrimaryButton label="Continue" onPress={onHealth} />
         ),
       };
     case 'gender':
@@ -929,19 +926,16 @@ function questionContent({
       return {
         content: <NotificationPreview answers={answers} set={set} />,
         footer: (
-          <>
-            <PrimaryButton
-              label="Enable Notifications"
-              onPress={async () => {
-                const { hour, minute } = answers.notifications;
-                // Only on the days they just picked; Profile → This week → Schedule changes them.
-                const enabled = await enableWorkoutPreviews(hour, minute, answers.trainingDays).catch(() => false);
-                set({ notifications: { ...answers.notifications, enabled } });
-                next();
-              }}
-            />
-            <TextButton label="Not now" onPress={next} />
-          </>
+          <PrimaryButton
+            label="Continue"
+            onPress={async () => {
+              const { hour, minute } = answers.notifications;
+              // Only on the days they just picked; Profile → This week → Schedule changes them.
+              const enabled = await enableWorkoutPreviews(hour, minute, answers.trainingDays).catch(() => false);
+              set({ notifications: { ...answers.notifications, enabled } });
+              next();
+            }}
+          />
         ),
       };
     case 'referral':
