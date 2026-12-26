@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Sevel",
-    "slug": "upward",
+    "slug": "sevel",
     "scheme": "upward",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -75,7 +75,11 @@
               "displayName": "Sevel",
               "description": "Your streak, today's workout and your week.",
               "ios": {
-                "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge"],
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "systemLarge"
+                ],
                 "contentMarginsDisabled": true,
                 "initialLayout": "src/widgets/UpwardWidgets.tsx"
               },
@@ -86,7 +90,9 @@
               "displayName": "This week",
               "description": "Workouts this week toward your target. Made for StandBy.",
               "ios": {
-                "supportedFamilies": ["systemSmall"],
+                "supportedFamilies": [
+                  "systemSmall"
+                ],
                 "contentMarginsDisabled": true,
                 "initialLayout": "src/widgets/UpwardWidgets.tsx"
               },
@@ -97,7 +103,11 @@
               "displayName": "Sevel",
               "description": "Your streak, this week's ring and your next workout.",
               "ios": {
-                "supportedFamilies": ["accessoryInline", "accessoryCircular", "accessoryRectangular"],
+                "supportedFamilies": [
+                  "accessoryInline",
+                  "accessoryCircular",
+                  "accessoryRectangular"
+                ],
                 "initialLayout": "src/widgets/UpwardWidgets.tsx"
               },
               "android": null
@@ -122,8 +132,31 @@
         }
       },
       "eas": {
-        "projectId": "162c3180-ef1f-48fb-93fa-59f93d835ccb"
+        "projectId": "2346ad38-1ffd-4b06-b45f-4c6956fa6dd3",
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ExpoWidgetsTarget",
+                  "bundleIdentifier": "com.alicansumer.upward.ExpoWidgetsTarget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.alicansumer.upward"
+                    ]
+                  }
+                },
+                {
+                  "targetName": "NotificationService",
+                  "bundleIdentifier": "com.alicansumer.upward.NotificationService",
+                  "entitlements": {}
+                }
+              ]
+            }
+          }
+        }
       }
-    }
+    },
+    "owner": "sfadev"
   }
 }
